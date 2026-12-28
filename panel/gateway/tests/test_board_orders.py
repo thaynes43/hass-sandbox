@@ -288,6 +288,37 @@ def test_one_is_taken_out_and_then_all(display: Display) -> None:
     assert display.lab.line == display.lab.interrupted == [] and display.lab.shown == "School day"
 
 
+def test_all_is_taken_out_also_if_somebody_takes_one_of_them_meanwhile(display: Display, monkeypatch: pytest.MonkeyPatch) -> None:
+    def three() -> str | None:
+        for text in ("One", "Two", "Three"):
+            display.lab.api.message({"words": text, "minutes": 30, "wait": True, "number": f"{text} {display.lab.now}"})
+        display.lab.go(1)
+        return display.key("Clear the queue")
+
+    does, tell, told = three(), display.keeper.tell, list[str]()
+
+    async def after_one(path: str, **body: Any) -> Any:
+        told.append(path)
+        if len(told) == 2:
+            await happens(body["card"])
+        return await tell(path, **body)
+
+    async def somebody_was_faster(card: str) -> None:
+        await tell("/v1/remove", card=card)
+
+    async def it_goes_away(card: str) -> None:
+        display.lab.close()
+
+    happens = somebody_was_faster
+    monkeypatch.setattr(display.keeper, "tell", after_one)
+    assert display.said("plan", do=does) == "All that waited is taken out." and display.lab.line == display.lab.interrupted == []
+    does = three()
+    told.clear()
+    happens = it_goes_away
+    # One of them is out, so this is not told like a tap that did nothing.
+    assert display.no("plan", do=does) == "unconfirmed" and len(display.lab.line) == 2
+
+
 def test_no_school_today_is_true_at_once_and_can_be_taken_back(display: Display) -> None:
     assert display.tap("No school today") == "Noted: no school today."
     assert display.lab.api.board()["no_school"] is True and "NO SCHOOL" in " ".join(display.ask("read")["board"]["frame"].split())

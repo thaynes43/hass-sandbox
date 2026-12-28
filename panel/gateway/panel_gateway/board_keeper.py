@@ -38,6 +38,8 @@ log = logging.getLogger("panel_gateway")
 
 #: In seconds: between two looks, after how long without an answer nobody knows what hangs there, and how long one answer may take.
 EVERY, STALE, PATIENCE = 10.0, 35.0, 4.0
+#: It may be so many seconds late with the next card before it is asked as seldom as ever.
+LATE = 2.0
 MAX_BYTES = 262_144
 #: Under this key are the hours in which the board sleeps, beside those of the sources.
 QUIET = "quiet"
@@ -93,8 +95,8 @@ class Keeper:
             with contextlib.suppress(ValueError):
                 await self.look()
             pause = EVERY
-            if self.board and self.board.until:  # right after the next card has gone up
-                pause = min(EVERY, max(1.0, (self.board.until - self.wall()).total_seconds() + 1))
+            if self.board and self.board.until and (left := (self.board.until - self.wall()).total_seconds()) > -LATE:
+                pause = min(EVERY, max(1.0, left + 1))  # right after the next card has gone up
             await self._clock.sleep(pause)
 
     # What it says.

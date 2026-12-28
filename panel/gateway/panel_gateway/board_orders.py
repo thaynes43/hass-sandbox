@@ -187,10 +187,7 @@ class _Person:
             return _done(after.no_school is (order == "no_school"), "Noted: " + ("no school today." if after.no_school else "there is school today."))
         if order == "empty":
             _expect(names[0], self.board.queue)
-            gone, after = {one.card.key for one in self.board.waiting}, self.board
-            for key in sorted(gone):
-                after = await self._tell("/v1/remove", card=key)
-            return _done(gone.isdisjoint(one.card.key for one in after.waiting), "All that waited is taken out.")
+            return await self._empty({one.card.key for one in self.board.waiting})
         card = self._seen(names[0])
         if order == "look":
             return await self._look(card.source)
@@ -205,6 +202,19 @@ class _Person:
         after = await self._tell("/v1/earlier", card=card.key, over=over.key)
         line = [one.card.key for one in after.line]
         return _done({card.key, over.key} <= set(line) and line.index(card.key) < line.index(over.key), "")
+
+    async def _empty(self, gone: set[str]) -> dict[str, Any]:
+        """One after the other. Once the first is out, nobody may hear that nothing was done."""
+        after = self.board
+        for key in sorted(gone):
+            try:
+                try:
+                    after = await self._tell("/v1/remove", card=key)
+                except Not:  # somebody else was faster with this one
+                    after = await self.keeper.look()
+            except ValueError as error:
+                raise error if after is self.board else ValueError("unconfirmed") from None
+        return _done(gone.isdisjoint(one.card.key for one in after.waiting), "All that waited is taken out.")
 
     async def _look(self, source: str) -> dict[str, Any]:
         after = await self._tell("/v1/look", source=source)

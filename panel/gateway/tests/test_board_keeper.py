@@ -279,6 +279,27 @@ async def test_it_asks_only_while_somebody_has_home_open_and_right_after_a_chang
 
 
 @async_test
+async def test_a_board_that_is_late_or_away_is_not_asked_every_second(board: Boardkeeper) -> None:
+    clock, asked = FakeClock(), list[float]()
+    keeper = Keeper(board.url, lambda: TOKEN, clock, lambda: None, wall=lambda: board.now + timedelta(seconds=clock.now()))
+    await keeper.look()
+    assert keeper.board and keeper.board.until
+    left = (keeper.board.until - board.now).total_seconds()
+
+    async def nobody(way: str, path: str, told: Any = None) -> dict[str, Any]:
+        asked.append(clock.now() - left)
+        raise ValueError("unavailable")
+
+    keeper._exchange = nobody  # type: ignore[method-assign]
+    keeper.set_open(True)
+    await keeper.start()
+    await clock.advance(left + 60)
+    late = [at for at in asked if at > 0]
+    assert late[0] == 1 and len(late) <= 9, late
+    await keeper.stop()
+
+
+@async_test
 async def test_after_a_while_without_an_answer_nobody_says_what_hangs_there(board: Boardkeeper, caplog: pytest.LogCaptureFixture) -> None:
     clock, changes = FakeClock(), list[str]()
     keeper = line(board, clock, changed=lambda: changes.append("changed"))
