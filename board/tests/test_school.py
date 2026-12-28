@@ -7,10 +7,10 @@ from datetime import date, datetime, time, timedelta
 import pytest
 
 from boardkeeper.card import Card, Level
-from boardkeeper.core import State
+from boardkeeper.core import State, Why
 from boardkeeper.house import Event, House, Menu, SchoolDay, Unread, Weather
 from boardkeeper.sources.birthday import Birthday
-from boardkeeper.sources.calendar import Today
+from boardkeeper.sources.calendar import Reminder, Today
 from boardkeeper.sources.clock import Clock
 from boardkeeper.sources.quote import Quote
 from boardkeeper.sources.riddle import Riddle
@@ -300,6 +300,44 @@ def test_nothing_that_is_less_important_covers_the_school_card_before_it_is_time
     day.run(69.75)
     assert day.went_up[-1][0] == 40 and str(day.shown).startswith("school")
     assert [str(key).split()[0] for minute, key, _ in day.went_up if minute < 40] == ["birthday", "weather", "birthday"]
+
+
+def morning(*starts: int, day: SchoolDay = OPEN) -> list[tuple[float, str]]:
+    """What went up from 7:00 on, if something starts so many minutes after. It is time to leave at 7:30."""
+    source = school(day, events=tuple(Event(f"Event {start}", MORNING + timedelta(minutes=start), MORNING + DAYS / 2) for start in starts))
+    shown = Day([Clock(), source, Reminder(source.house, "family")])
+    shown.run(50)
+    return [(minute, str(key).split()[0]) for minute, key, _ in shown.went_up]
+
+
+@pytest.mark.parametrize("starts, then", [
+    ([30], [(30, "clock")]), ([33], [(30, "reminder"), (33, "clock")]), ([36], [(30, "reminder"), (35, "clock")]),
+    ([39, 40], [(30, "reminder"), (35, "reminder"), (40, "clock")])])
+def test_in_the_last_ten_minutes_nothing_covers_when_to_leave(starts: list[int], then: list[tuple[float, str]]) -> None:
+    """The reminder comes after it if there is still something to remember."""
+    ups = morning(*starts)
+    early = [up for up in ups if up[0] < 30]
+    assert early[-1][1] == "school" and early[-1][0] <= 20 and ups[len(early) :] == then
+
+
+def test_the_school_card_comes_back_after_each_reminder() -> None:
+    """What only takes turns comes back once. This one has something to say until its end."""
+    assert morning(32, 42)[:5] == [(0, "school"), (2, "reminder"), (7, "school"), (12, "reminder"), (17, "school")]
+
+
+def test_a_card_that_does_not_say_when_to_leave_lets_a_reminder_pass() -> None:
+    for day, minute in ((SchoolDay(False, "No School"), 27), (SchoolDay(True, "Star Day"), 27), (SchoolDay(True, "Early Release"), 30)):
+        assert (minute, "reminder") in morning(37, day=day)
+
+
+@pytest.mark.parametrize("notice, later, goes_up", [("", "No School", 27), ("No School", "", 30)])
+def test_what_the_calendars_say_now_counts_and_not_what_they_said_when_the_card_went_up(notice: str, later: str, goes_up: int) -> None:
+    source = school(OPEN, events=(Event("Piano", MORNING + timedelta(minutes=37), MORNING + DAYS / 2),), ours=menu("Star Puffs", notice=notice))
+    day = Day([Clock(), source, Reminder(source.house, "family")])
+    day.run(15)
+    source.house.menus = {**source.house.menus, "ours": menu("Star Puffs", notice=later)}
+    day.run(20)
+    assert goes_up in [minute for minute, _, why in day.went_up if why == Why.REMINDER]
 
 
 @pytest.mark.parametrize("unread, day, error", [

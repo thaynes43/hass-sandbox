@@ -22,7 +22,7 @@ forward.
 | Turn | quote, picture, joke | when the clock has had ten minutes |
 | Its time | the weather at breakfast | at its time |
 | Person | what somebody sent | at once |
-| Reminder | something starts soon | over all others, five minutes at most |
+| Reminder | something starts soon | over all others, five minutes at most. Only when to leave is not covered in the last ten minutes before it |
 
 A higher level interrupts a lower one. The same level waits. Only among the cards that have their time, the one that is over
 soonest goes first: what helps before school does not wait for a birthday. What somebody asks to see now goes up over everything, and after a minute only
@@ -33,15 +33,18 @@ a reminder gets past it.
 - What was interrupted comes back with the rest of its time if that is two minutes or more. What came by itself and was there
   for three quarters of its time was seen, and does not come back. The most important comes first, then the latest.
 - What takes turns comes back once, not after each interruption, and a saved message not at all. The clock has the board instead. Only a
-  riddle comes back until its answer was there.
+  riddle comes back until its answer was there. What has its time comes back after each interruption: a school day, a birthday, a reminder.
+- In the ten minutes before it is time to leave nothing covers the card that says so, not even a reminder. That one comes right after it if there is
+  still something to remember. Only what a person sends or wants to see goes over it, and then the card comes back.
 - It comes back as it is then and not as it was.
 - Time counts only while a card really hangs on an awake board. Drawing it again gives no more time, and a program that stood
   still uses nothing up.
 - Each card has an end. After it, it is not shown, wherever it waits.
 - Nothing from a list comes twice in a day, and nothing comes again before all of the list has been there. What a person sent counts too.
 - By itself nothing interrupts a card in its first minute. A person may.
-- The clock and a reminder do not turn to the next minute, and the clock does not come, if something else follows within half a minute. A
-  board may lose what comes so soon after.
+- By itself the board does not turn twice within half a minute, because it may lose what comes so soon after. Whatever comes then waits for these
+  seconds, and the clock does not come at all if it is known that something follows so soon. What a person does shows at once, and at its
+  bedtime the board goes dark at once.
 - While the board sleeps nothing is asked, made or used up. What people sent is there in the morning. What was to
   stay for the day is not.
 - A source rests from the end of its last card. The one that has waited longest comes first. If somebody only looks at a card, that is

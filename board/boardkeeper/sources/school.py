@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 
 from boardkeeper.card import Card, Level, Seen
@@ -17,6 +18,8 @@ from boardkeeper.sources.calendar import clock_time, day_name, in_two, two_lines
 from boardkeeper.sources.dish import dish
 
 EVENING = (time(18, 30), time(20))
+#: So long before it is time to leave nothing covers the card that says so, unless a person sends something.
+LAST = timedelta(minutes=10)
 _WEAR = {
     "SNOWY": "Boots, mittens", "SNOW AND RAIN": "Boots, mittens", "RAINY": "Rain jacket", "HEAVY RAIN": "Rain jacket", "THUNDERSTORM": "Rain jacket",
     "HAIL": "Rain jacket",
@@ -76,7 +79,13 @@ class School:
 
     def _before_school(self, now: datetime) -> Card | None:
         leave = datetime.combine(now.date(), self.leave, now.tzinfo)
-        return self._card(now.date(), "Until it is time to leave", leave, now) if leave - self.before <= now < leave else None
+        card = self._card(now.date(), "Until it is time to leave", leave, now) if leave - self.before <= now < leave else None
+        return replace(card, firm=LAST) if card and self._leaves(now.date()) else card
+
+    def _leaves(self, day: date) -> bool:
+        """Whether the card says when to leave. What the school says in other words may be about the morning."""
+        told = self.house.school.get(day)
+        return bool(told and self._open(day) and (not _words(told.note) or _EARLY.fullmatch(_words(told.note))))
 
     def _card(self, day: date, about: str, until: datetime, now: datetime) -> Card | None:
         cells = self._face(day, now)
@@ -121,8 +130,7 @@ class School:
         early = _EARLY.fullmatch(note)
         if early and not any(map(str.isdigit, note)):  # with a number it may say when, and then it knows better
             note = f"OUT EARLY AT {self._short(day, self.early)}" if self.early else "EARLY RELEASE"
-        # What the school says in other words may be about the morning.
-        leave = f"Leave {self._short(day, self.leave)}" if today and is_open and (early or not note) else ""
+        leave = f"Leave {self._short(day, self.leave)}" if today and self._leaves(day) else ""
         head = [(_ends(f"{day:%A}", leave) if today else f"Tomorrow is {day:%A}").upper(), *(_flag(note) if note else [])]
         wear = [_lines("o", "Wear", self._wear(now))] if today and self._wear(now) else []
         rows = _fitting(lunch, [*wear, *events], ROWS - len(head))

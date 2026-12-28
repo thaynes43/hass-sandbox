@@ -47,6 +47,8 @@ class Card:
     minutes: float | None = 30
     #: So often it goes on after something else came between, if it only takes its turn. More would look as if the board repeats itself.
     returns: int = 1
+    #: So long before its end nothing covers it by itself, not even a reminder.
+    firm: timedelta = timedelta(0)
 
     @property
     def thing(self) -> str:

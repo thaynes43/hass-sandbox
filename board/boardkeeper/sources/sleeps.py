@@ -23,7 +23,7 @@ MOST = 21
 
 class Sleeps:
     def __init__(self, house: House, calendar: str, words: Sequence[str] = WORDS) -> None:
-        self.house, self.calendar, self.words = house, calendar, [f" {' '.join(plain(word).split())} " for word in words]
+        self.house, self.calendar, self.words = house, calendar, [f" {' '.join(_words(word))} " for word in words]
         self.key, self.name = f"sleeps {calendar}", "Sleeps"
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
@@ -50,11 +50,16 @@ class Sleeps:
         return {f"{self.key} {now:%Y-%m-%d} {title}": (sleeps, title) for title, sleeps in soonest.items() if 1 <= sleeps <= MOST}
 
     def _nice(self, title: str) -> bool:
-        said = [word.strip("!?.,:;()") for word in plain(title).split()]
-        if not any(said) or _OFF.search(plain(title)):
+        said = _words(title)
+        if not said or _OFF.search(plain(title)):
             return False
         there = f" {' '.join(said)} "
         return title.rstrip().endswith("!") or (any(word in there for word in self.words) and said[0].lower() not in TO_DO)
+
+
+def _words(text: str) -> list[str]:
+    """Without the signs around them, so that "St. Patrick's Day" is found with its dot and without."""
+    return [word for word in (word.strip("!?.,:;()") for word in plain(text).split()) if word]
 
 
 def _sleeps(number: int) -> str:

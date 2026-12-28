@@ -343,6 +343,7 @@ def _told(state: State) -> dict[str, Any]:
         "at": state.at.isoformat(), "shown": state.shown and _told_held(state.shown), "why": state.why.name,
         "interrupted": [_told_held(held) for held in state.interrupted], "line": [_told_held(held) for held in state.line],
         "done": _told_times(state.done), "last": _told_times(state.last), "calm": state.calm.total_seconds(), "awake": state.awake,
+        "turned": state.turned.isoformat(),
     }  # fmt: skip
 
 
@@ -352,7 +353,7 @@ def _state(told: Mapping[str, Any] | None, seen: Seen) -> State | None:
     return State(
         datetime.fromisoformat(told["at"]), told["shown"] and _held(told["shown"]), Why[told["why"]],
         tuple(map(_held, told["interrupted"])), tuple(map(_held, told["line"])), _times(told["done"]), seen, _times(told["last"]),
-        timedelta(seconds=told["calm"]), told["awake"])  # fmt: skip
+        timedelta(seconds=told["calm"]), told["awake"], datetime.fromisoformat(told.get("turned", told["at"])))  # fmt: skip
 
 
 def _told_times(times: Mapping[str, datetime]) -> dict[str, str]:
@@ -368,12 +369,12 @@ def _told_held(held: Held) -> dict[str, Any]:
     return {
         "key": card.key, "source": card.source, "title": card.title, "about": card.about, "cells": card.cells, "level": card.level.name,
         "fresh_until": card.fresh_until.isoformat(), "minutes": card.minutes, "hung": held.hung.total_seconds(), "this_time": held.this_time.total_seconds(),
-        "returns": card.returns, "cut": held.cut,
+        "returns": card.returns, "firm": card.firm.total_seconds(), "cut": held.cut,
     }  # fmt: skip
 
 
 def _held(told: Mapping[str, Any]) -> Held:
     until = datetime.fromisoformat(told["fresh_until"])
     card = Card(told["key"], told["source"], told["title"], told["about"], cells(told["cells"]), Level[told["level"]], until, told["minutes"],
-                told.get("returns", 1))  # fmt: skip
+                told.get("returns", 1), timedelta(seconds=told.get("firm", 0)))  # fmt: skip
     return Held(card, timedelta(seconds=told["hung"]), timedelta(seconds=told["this_time"]), told.get("cut", 0))

@@ -223,6 +223,12 @@ def test_nobody_counts_to_what_does_not_take_place_or_is_work(title: str) -> Non
     assert Sleeps(born(title, days=3), "family").offer(MORNING, {}) is None
 
 
+def test_a_word_to_count_to_is_found_with_its_dot_and_without() -> None:
+    for title in ("St. Patrick's Day", "St Patrick\u2019s Day", "St. Patrick's Day (parade)"):
+        for word in ("St. Patrick's Day", "st patrick's day"):
+            assert Sleeps(born(title, days=3), "family", (word,)).offer(MORNING, {})
+
+
 @pytest.mark.parametrize("title, counts", [
     ("New Year's Day", True), ("New Year’s Day", True), ("Brunch on New Year's day", True), ("New Year's Eve", False), ("Halloween", True), ("Halloweens", False),
     ("Birthday of the old king", False), ("Lake party!", True), ("Buy Halloween candy", False), ("Halloween canceled", False)])
