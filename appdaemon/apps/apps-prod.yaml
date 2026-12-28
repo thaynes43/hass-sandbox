@@ -889,6 +889,36 @@ movie_room_sonos_health_checker:
   auto_repair_enabled_default: true
   auto_repair_delay_min_default: 10
 
+# Cuts the power of a real server when Proxmox says it is gone. Read
+# health_checks/checker_apps/proxmox_host_checker/README.md before you change anything here.
+pve04_health_checker:
+  module: health_checks.checker_apps.proxmox_host_checker.proxmox_host_checker
+  class: ProxmoxHostChecker
+  disable: true
+  ha_url_env: HA_URL
+  ha_token_env: TOKEN
+  prometheus_url_env: PROMETHEUS_HEALTH_URL
+  checker_id: pve04
+  checker_name: pve04 Server
+  node: pve04
+  # Every other node of the Proxmox cluster. All of them must be online.
+  other_nodes: [twin-top, twin-bottom, HaynesIntelligence, pve-filet02]
+  # The storage cluster on these hosts, and the disks that sit in pve04. If a
+  # disk moves, change the list: the repair holds while a disk is down that is
+  # not in it, and a disk that is wrongly in it is not looked at.
+  ceph_cluster: external-pve-ceph
+  ceph_osds_on_node: [osd.6, osd.7]
+  repair_switch: switch.usp_pdu_pro_pve04
+  repair_off_duration_s: 30
+  repair_recovery_wait_s: 900
+  repair_min_interval_s: 21600         # automatic: at least 6 h apart
+  repair_max_per_24h: 2
+  check_interval_s: 60
+  auto_repair_enabled_default: true
+  auto_repair_delay_min_default: 15    # a normal reboot has to fit into it
+  alerting:
+    alertname: Pve04Offline
+
 fan_health_checker:
   module: health_checks.checker_apps.fan_health_checker.fan_health_checker
   class: FanHealthChecker

@@ -10,13 +10,34 @@ because HA removed helpers from the Config Entry Flow REST API.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from contextlib import contextmanager
+from typing import Any, Iterator, Optional
 
 import aiohttp
+from multidict import CIMultiDict, CIMultiDictProxy
 
 logger = logging.getLogger(__name__)
 
 _MSG_ID_START = 10
+
+
+@contextmanager
+def _errors_without_the_token() -> Iterator[None]:
+    """aiohttp errors carry the request with all its headers, and ``repr()`` shows them.
+
+    So an app that logs ``{exc!r}`` would log the token. The error goes on as it is, only without
+    the headers of the request.
+    """
+    try:
+        yield
+    except aiohttp.ClientResponseError as exc:
+        asked = exc.request_info
+        if asked is not None:
+            exc.request_info = aiohttp.RequestInfo(
+                asked.url, asked.method, CIMultiDictProxy(CIMultiDict()), asked.real_url
+            )
+            exc.args = (exc.request_info, exc.history)
+        raise
 
 
 class HaRestClient:
@@ -68,23 +89,25 @@ class HaRestClient:
     async def get(self, path: str, params: Optional[dict[str, str]] = None) -> Any:
         url = f"{self.base_url}{path}"
         logger.debug("GET %s params=%s", path, params)
-        async with self.session.get(url, headers=self._headers(), params=params) as resp:
-            data = await resp.json()
-            logger.debug("GET %s -> %d", path, resp.status)
-            resp.raise_for_status()
-            return data
+        with _errors_without_the_token():
+            async with self.session.get(url, headers=self._headers(), params=params) as resp:
+                data = await resp.json()
+                logger.debug("GET %s -> %d", path, resp.status)
+                resp.raise_for_status()
+                return data
 
     async def post(self, path: str, *, json: Any = None) -> Any:
         url = f"{self.base_url}{path}"
         logger.debug("POST %s  body=%s", path, json)
-        async with self.session.post(url, json=json, headers=self._headers()) as resp:
-            try:
-                data = await resp.json()
-            except aiohttp.ContentTypeError:
-                data = await resp.text()
-            logger.debug("POST %s -> %d", path, resp.status)
-            resp.raise_for_status()
-            return data
+        with _errors_without_the_token():
+            async with self.session.post(url, json=json, headers=self._headers()) as resp:
+                try:
+                    data = await resp.json()
+                except aiohttp.ContentTypeError:
+                    data = await resp.text()
+                logger.debug("POST %s -> %d", path, resp.status)
+                resp.raise_for_status()
+                return data
 
     # ------------------------------------------------------------------
     # WebSocket (short-lived connection per call)

@@ -24,6 +24,7 @@ This architecture means adding a new health check is often just a YAML config ch
 | MQTT devices | Zigbee2MQTT device availability + linkquality | `MqttDeviceChecker` |
 | Environmental sensors | Temperature and humidity with threshold alerts | `TempHumidityChecker` |
 | Smart devices | Vestaboard, any entity + optional ping | `BasicDeviceChecker` |
+| Servers | The Proxmox server `pve04`, by what Proxmox itself says about it — repaired by a power cycle under strict rules | `ProxmoxHostChecker` |
 | Powered devices | The printer and the Movie Room Sonos Port — repaired by power-cycling their smart plug or PDU outlet | `RepairableDeviceChecker` |
 | Device groups | Cielo AC controllers, TP-Link plugs — related devices as one unit | `DeviceGroupChecker` |
 | Ceiling fans | Modern Forms fans with per-fan repair; the outdoor Pavilion fan has no relay, so it is watched but never power-cycled (it is powered off and left out of the check over the winter) | `FanHealthChecker` |
@@ -122,6 +123,7 @@ Some checkers support automatic repair, typically via smart switch power cycling
 - **Unknown does not trigger repair** — if AppDaemon itself is restarting, repair actions are suppressed
 - **Cancellable** — a pending repair can be cancelled via the detail popup before the power cycle executes
 - **Power comes back on, or it says so** — a repair that switches a smart plug or power-strip outlet off and on (the printer, the Movie Room Sonos Port, the hot tub) checks that the switch really reports on again before it starts waiting for the device, tries the turn-on a second time if it doesn't, and if the outlet still won't come back the repair fails straight away with "did not turn back on — check the outlet" (or, if Home Assistant has lost track of the outlet altogether, a pointer to reload the integration that owns it). A repair must never quietly leave a device switched off
+- **A server is not a printer** — cutting the power of the Proxmox server `pve04` needs more than a red light. Proxmox itself must have said "offline" for 15 minutes without a break, every other server and the storage must be fine, and somebody who has switched the outlet off by hand is never overruled. Missing data never cuts the power. There is one attempt per outage, and if the health check itself dies in the middle, Home Assistant switches the power back on
 
 The repair state machine:
 
