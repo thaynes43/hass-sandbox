@@ -508,10 +508,14 @@ class AppDaemon:
         self.line.dead = True
         self.ticking.cancel()
 
-    async def stop(self) -> None:
+    async def stop(self, cancel_after_s: float = 0) -> None:
         """A proper stop, as AppDaemon 4.5 does it: ``terminate()``, then it cancels the app's tasks
-        and running callbacks (``futures.cancel_futures``). Nothing of the app runs after that."""
+        and running callbacks (``futures.cancel_futures``). Nothing of the app runs after that.
+
+        In between AppDaemon awaits things of its own, so the app's tasks may go on for a moment.
+        """
         await self.app.terminate()
+        await asyncio.sleep(cancel_after_s)
         for task in self.tasks:
             task.cancel()
         self.die()
@@ -1174,7 +1178,10 @@ class TestThePowerComesBack:
 
         play(scenario())
 
-    def test_a_proper_stop_during_the_last_look_does_not_use_up_the_attempt(self):
+    #: 0.4 s lands in the next write after the last look: without the check of "stopping" before it,
+    #: the record would say "cut" and the attempt would be lost.
+    @pytest.mark.parametrize("cancel_after_s", [0, 0.2, 0.4])
+    def test_a_proper_stop_during_the_last_look_does_not_use_up_the_attempt(self, cancel_after_s):
         """AppDaemon is stopped while it looks at everything once more, and cancels the app's tasks.
         Nothing was switched, so the next run gives this outage its power cycle."""
 
@@ -1184,7 +1191,7 @@ class TestThePowerComesBack:
 
             def stop(number, what, data):
                 if number is not None and what == "read" and data["entity_id"] == OUTLET and not ad.line.dead:
-                    asyncio.get_running_loop().create_task(ad.stop())
+                    asyncio.get_running_loop().create_task(ad.stop(cancel_after_s))
 
             ad.line.fault = stop
             await an_outage(house, ad)
@@ -1209,7 +1216,8 @@ class TestThePowerComesBack:
             pytest.param("missing", "off", 1, id="missing: not sure, power on"),
         ],
     )
-    def test_a_run_stopped_between_its_record_and_its_off(self, outlet, power, attempts):
+    @pytest.mark.parametrize("read_late", [False, True], ids=["read at the start", "read in a later round"])
+    def test_a_run_stopped_between_its_record_and_its_off(self, outlet, power, attempts, read_late):
         """The record says "armed": the last run wrote its attempt down and never sent the off."""
 
         async def scenario():
@@ -1224,7 +1232,17 @@ class TestThePowerComesBack:
                 house.states[OUTLET] = {"state": outlet, "changed": START - HOUR}
             if outlet == "unavailable":
                 asyncio.get_running_loop().call_later(2 * MINUTE, house._outlet_back)
-            ad = await AppDaemon(house).start()
+            ad = AppDaemon(house)
+            if read_late:
+                asked = []
+
+                def first_read_fails(number, what, data):
+                    if what == "read" and data["entity_id"] == RECORD and not asked:
+                        asked.append(1)
+                        return "fails"
+
+                ad.line.fault = first_read_fails
+            await ad.start()
             await asyncio.sleep(2 * HOUR)
             assert house.power == "on"
             if outlet == "on":

@@ -37,6 +37,8 @@ Read `checkers.pve04` from `sensor.health_check_status`: `checks[0].detail` and
 | `failed`, `pve04 is not online 15 min after …` | the power cycle did not help. There is no second one | escalate |
 | the same with `it may be off: check it` | Home Assistant never saw the outlet change. **The server may have no power** | escalate at once: somebody has to look at the outlet in the UniFi app |
 | `failed`, `The outlet was switched off by hand …` | a person is working on it | escalate, change nothing |
+| `idle`, `the outlet is off, switched off by hand or left off by an interrupted power cycle: check it` | **the server may have no power**: a person switched it off, or a power cycle was cut short when Home Assistant crashed | escalate at once: somebody has to decide whether it should be off |
+| `idle`, `the safety automation in Home Assistant is missing or off` | no power cycle without it | escalate: it must be on |
 
 Status `unknown` means there is no fresh data from Proxmox. Look at the exporter
 (`prometheus-pve-exporter` in `observability`) and at Prometheus, whose own disk
@@ -47,7 +49,7 @@ Logs: `{namespace="home-automation", app="appdaemon"} |= "pve04"`, last 1 h.
 
 ## Remediation
 
-None by the Shepherd. No `start_repair`, no switch, no `script.pve04_health_power_back_on`.
+None by the Shepherd. No `start_repair`, no switch, no `script.pve04_health_power_back_on`, no change to `automation.pve04_health_power_back_on_after_restart`.
 `force_recheck` cannot shorten the waiting time. It can only start a repair that is
 due anyway a few seconds earlier.
 
