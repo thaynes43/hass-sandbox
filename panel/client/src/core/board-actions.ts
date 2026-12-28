@@ -11,8 +11,9 @@ export interface BoardField { key: string; label: string; min?: number; max?: nu
 /** `next` is in seconds. `show` is on its key, if it can be shown now, and `off` is asked before it is turned off. */
 export interface BoardAuto { auto: string; name: string; about: string; show: string; off: string; frame?: string | null; rev: string; on: boolean; next: number | null; settings: Record<string, Setting>; fields: BoardField[] }
 export interface BoardRead {
-  /** `warn` says why a send will not behave as expected. `waits` is there while the frame does not hang on the board yet, and says why. */
-  board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean; warn?: string; waits?: string }
+  /** `warn` says why a send will not behave as expected. `waits` is there while the frame does not hang on the board yet, and says why.
+   * `done` is what can be said of a send that was taken: not every controller tells whether it hangs there. */
+  board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean; warn?: string; waits?: string; done: string }
   library: { message: number; art: number } | null
   creators: string[]
   /** The AI desk by kind, or `off`: the sentence that says why there is none. */
@@ -210,9 +211,10 @@ const PLAIN = new Map([
   ['rejected', 'The board did not accept that.'],
   ['unavailable make', 'AI is not there right now. Try again later.'],
   ['unavailable live', 'The board or a live value is not reporting. Try again later, or take the value out.'],
-  ['unavailable', 'The board controller is unavailable.'],
+  // It is certain that it never went out.
+  ['unavailable', 'Not sent. Try again.'],
 ])
 export const explain = (code = '', op?: unknown, live?: unknown) => PLAIN.get(code + ' ' + op) ?? PLAIN.get(code + (live ? ' live' : '')) ?? PLAIN.get(code) ?? 'No change seen yet. Check the board before trying again.'
 
 /** Why something could not be read. Nothing was changed, so there is nothing to check on the board. */
-export const unread = (error: unknown) => explain(failure(error) === 'unconfirmed' ? 'unavailable' : failure(error))
+export const unread = (error: unknown) => /^un/.test(failure(error)) ? 'The board controller is unavailable.' : explain(failure(error))

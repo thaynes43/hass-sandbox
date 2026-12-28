@@ -255,12 +255,14 @@ test('failures map to plain text without echoing the server', () => {
   assert.match(explain('unconfirmed'), /before trying again/)
   assert.equal(explain('constructor'), explain(undefined))
   // A list that did not come changed nothing on the board.
-  assert.deepEqual([null, new Error('busy')].map(unread), [explain('unavailable'), explain('busy')])
+  const away = 'The board controller is unavailable.'
+  assert.deepEqual([null, new Error('unavailable'), new Error('busy')].map(unread), [away, away, explain('busy')])
 })
 
 test('a message with a live value that is refused says what else can be missing', () => {
   assert.match(explain('unavailable', 'save', { text: '[Gate]' }), /live value is not reporting.*take the value out/)
-  assert.equal(explain('unavailable', 'save'), 'The board controller is unavailable.')
+  // Of a change it is certain that it never went out. A list that did not come says that nobody answers, as everywhere on the panel.
+  for (const op of [undefined, 'save', 'send', 'plan', 'show']) assert.equal(explain('unavailable', op), 'Not sent. Try again.')
   for (const [code, op] of [['conflict', 'save'], ['conflict', 'send'], ['busy', 'send'], ['unconfirmed', 'edit']]) assert.equal(explain(code, op, {}), explain(code, op))
 })
 

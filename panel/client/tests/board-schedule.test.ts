@@ -46,7 +46,7 @@ test('each automation says whether it is on and when it shows next, beside its o
   const [weather, art, other] = rows([
     auto({}), auto({ auto: 'art', name: 'Art library', on: false }), auto({ auto: 'made-up', name: 'Made up', next: NOW / 1000 - 60 }),
   ])
-  assert.match(weather, /On · next Jan 6, 1:00\sPM · 1:00:00 left/)
+  assert.match(weather, /On · next 1:00\sPM · 1 h left/)
   // An automation that is off has no next time to promise, and a time already past is not one.
   assert.match(art, />Off</)
   assert.doesNotMatch(art, /next|left/)

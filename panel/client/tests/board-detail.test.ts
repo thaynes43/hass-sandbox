@@ -27,12 +27,12 @@ before(async () => {
 })
 after(() => vite?.close())
 
-/** What the program that keeps the board tells, as the gateway sends it. */
+/** What the program that keeps the board tells, as the gateway sends it to a display with controls. A viewer gets the rows, bare. */
 const PLAN = {
-  why: 'Right on time', tip: 'Tap one, then a key',
-  keys: [['Take it off', '', 'remove one'], ['No school today', 'No school today?', 'no_school']],
-  rows: [{ id: 'made-up', name: 'Weather', note: 'Goes on · 1:00 PM', does: ['show made-up', null, null, 'remove made-up'] }, { name: 'The board sleeps', note: '10:00 PM' }],
-  all: [['Show it now', '', null], ['Sooner', '', null], ['Later', '', null], ['Take it out', '', null], ['Clear the queue', 'Take out all that waits?', 'empty all']],
+  why: 'Right on time', tip: 'Tap a card to change it',
+  keys: [['Skip this one', '', 'remove one'], ['No school today', 'No school today?', 'no_school']],
+  rows: [{ id: 'made-up', name: 'Weather', note: 'Continues at 1:00 PM', does: ['show made-up', null, null, 'remove made-up'] }, { name: 'The board sleeps', note: '10:00 PM' }],
+  all: [['Show it now', '', null], ['Sooner', '', null], ['Later', '', null], ['Remove', '', null], ['Clear the queue', 'Remove all that waits?', 'empty all']],
 }
 function draw(status: Record<string, unknown> = {}, props: Record<string, unknown> = {}) {
   const raw = { kind: 'sensor', group: 'board', state: 'ok', boardStatus: {
@@ -44,7 +44,7 @@ function draw(status: Record<string, unknown> = {}, props: Record<string, unknow
 
 test('a viewer sees the board, its source, time left and queue, and no way to change it', () => {
   const html = draw()
-  assert.match(html, /On the board now[\s\S]*Calendar clock[\s\S]*5:00 left[\s\S]*data-testid="board-frame"/)
+  assert.match(html, /On the board now[\s\S]*Calendar clock[\s\S]*5 min left[\s\S]*data-testid="board-frame"/)
   assert.match(html, /Queue · 2/)
   assert.match(html, /Up next[\s\S]*Weather[\s\S]*1 · Pending<[\s\S]*Upcoming automations[\s\S]*AI art/)
   assert.doesNotMatch(html, /Holidays/, 'a time that has passed is not upcoming')
@@ -52,14 +52,16 @@ test('a viewer sees the board, its source, time left and queue, and no way to ch
   assert.deepEqual([...html.matchAll(/<button[^>]*data-testid="([^"]+)"/g)].map(match => match[1]), ['board-info', 'board-queue'])
 })
 
-test('a viewer sees why it hangs there and what comes, and one list only', () => {
+test('with the other program there is one list only, and no key without the tabs', () => {
   // The gateway sends one of the two. Were there both, the old one would stay away.
   const html = draw({ source: 'School day', now: 'School day, until 12:05 PM. Then Weather', plan: PLAN })
-  assert.match(html, /On the board now · Right on time[\s\S]*School day[\s\S]*5:00 left[\s\S]*What comes[\s\S]*Weather<span class="muted[^"]*">Goes on · 1:00 PM<[\s\S]*The board sleeps<span class="muted[^"]*">10:00 PM</)
+  assert.match(html, /On the board now · Right on time[\s\S]*School day[\s\S]*5 min left[\s\S]*Coming\sup[\s\S]*Weather<span class="muted[^"]*">Continues at 1:00 PM<[\s\S]*The board sleeps<span class="muted[^"]*">10:00 PM</)
   assert.doesNotMatch(html, /Up next|Upcoming automations|AI art|Queue ·|board-queue|board-schedule/)
   // Nothing to tap but what everybody has, and no word of keys that are not there.
-  assert.deepEqual([...html.matchAll(/<button(?![^>]* disabled)[^>]*>([^<]*)/g)].map(match => match[1]), ['More info'])
-  assert.doesNotMatch(html, /Take it|No school|Show it now|Clear the queue|Tap one/)
+  const bare = draw({ source: 'School day', plan: { why: '', keys: [], all: [], rows: PLAN.rows.map(({ name, note }) => ({ name, note })) } })
+  assert.deepEqual([...bare.matchAll(/<button(?![^>]* disabled)[^>]*>([^<]*)/g)].map(match => match[1]), ['More info'])
+  assert.match(bare, /On the board now<\/p>[\s\S]*School day[\s\S]*Weather<span class="muted[^"]*">Continues at 1:00 PM</)
+  assert.doesNotMatch(html, /Skip|Remove|No school|Show it now|Clear the queue|Tap a card/)
 })
 
 test('missing, sleeping and offline readings are said plainly', () => {

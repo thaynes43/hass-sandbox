@@ -1,4 +1,4 @@
-import { boardSleep, span, type Entry } from './view-model.ts'
+import { boardSleep, type Entry } from './view-model.ts'
 
 interface Slot { source: string; at?: number; zone?: string }
 /** A key as the gateway sends it: what it says, what it asks first, and what it does. Of those below the list the chosen card has what they do. */
@@ -31,12 +31,15 @@ export function boardDetail(raw: unknown) {
   }
 }
 
+/** `8:00 AM · 29 min left`, with the date when that is not today. */
 export function boardTime(at: number, now: number, offline: boolean, estimate = false) {
   // None was sent, or a number no calendar reaches.
   if (!new Date(at).getTime()) return ''
-  if (estimate && !offline && at <= now) return 'Estimate passed'
-  const count = offline ? '' : at > now ? ' · ' + span(at - now) + ' left' : ' · Expired'
-  return (estimate ? 'Est. ' : '') + homeTime.format(at) + count
+  const left = Math.ceil((at - now) / 60_000), minutes = left % 60
+  if (estimate && !offline && left < 1) return 'Estimate passed'
+  const [today] = homeTime.format(now).split(/(?<=, )/)
+  return (estimate ? 'Est. ' : '') + homeTime.format(at).replace(today, '')
+    + (offline ? '' : left < 1 ? ' · Expired' : ' · ' + (left > 59 ? (left - minutes) / 60 + ' h ' : '') + (minutes ? minutes + ' min ' : '') + 'left')
 }
 
 /** The board's sources for More info, in words. A bare "ok" or a time under the board's name says nothing. */

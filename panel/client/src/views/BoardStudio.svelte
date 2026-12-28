@@ -127,7 +127,7 @@
     begun = true
   })
 
-  async function run(what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string, pauses = QUICK) {
+  async function run(what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done?: string, pauses = QUICK) {
     if (locked) return false
     const origin = tab
     busyTab = origin
@@ -143,7 +143,7 @@
     // It was taken if the last reading has it, whether it hangs there already or not.
     const taken = outcome.done || sends && outcome.code === 'unconfirmed' && (seen as Seen)(read)
     const no = !taken && outcome.code !== 'unconfirmed'
-    note = { text: outcome.said || (taken ? done : explain(outcome.code, body.op, body.live)), bad: !taken, tab: origin, ...sends && { of, no, rev: no ? body.rev as string : read.board.rev } }
+    note = { text: outcome.said || (taken ? done ?? read.board.done : explain(outcome.code, body.op, body.live)), bad: !taken, tab: origin, ...sends && { of, no, rev: no ? body.rev as string : read.board.rev } }
     return outcome.done
   }
 
@@ -151,14 +151,14 @@
     const { rev } = read.board
     const of = ai && kind
     if (tab === 'library' && picked?.live) {
-      void run('Sending…', { op: 'send_saved', rev, item: picked.item, minutes }, showsSent(read), 'It is on the board now.')
+      void run('Sending…', { op: 'send_saved', rev, item: picked.item, minutes }, showsSent(read))
     } else if (draft) {
       const cells = draft
       const mark = (sent: boolean) => { if (of && wishes[of]?.made?.frame === cells) wishes = { ...wishes, [of]: { ...wishes[of]!, sent } } }
       // Marked at once, for whoever closes the popup before the answer.
       mark(true)
       // The board fills in live values itself, so what it shows can differ from the preview.
-      if (await run('Sending…', { op: 'send', rev, frame: cells, minutes, stay, ...later && { wait: true }, ...live }, showsSent(read, live ? undefined : cells), 'It is on the board now.') === false) mark(false)
+      if (await run('Sending…', { op: 'send', rev, frame: cells, minutes, stay, ...later && { wait: true }, ...live }, showsSent(read, live ? undefined : cells)) === false) mark(false)
     }
   }
   async function save() {

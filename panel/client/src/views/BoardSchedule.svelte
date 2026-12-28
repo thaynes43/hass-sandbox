@@ -40,7 +40,7 @@
   const toggle = (auto: BoardAuto) => void run(auto.on ? 'Turning off…' : 'Turning on…', { op: 'toggle', auto: auto.auto, rev: auto.rev, on: !auto.on },
     isSet(auto.auto, {}, !auto.on), auto.name + (auto.on ? ' is off.' : ' is on.'))
   const show = (auto: BoardAuto) => void run('Showing…', { op: 'show', auto: auto.auto, rev: auto.rev, board: read.board.rev },
-    showsAuto(read, auto.auto), auto.name + ' is on the board now.')
+    showsAuto(read, auto.auto))
 </script>
 
 <section class="card autos" data-testid="board-automations">
@@ -52,7 +52,7 @@
       <p class="muted">{auto.about}</p>
       <p>{auto.on ? next > now ? 'On · next ' + boardTime(next, now, false) : 'On' : 'Off'}</p>
       <div class="choices">
-        {#if auto.show}<BoardTap text={auto.show} confirm="Replace the board now?" label="{auto.name}: {auto.show}" disabled={locked} act={() => show(auto)} />{/if}
+        {#if auto.show}<BoardTap text={auto.show} confirm="Replace the board now?" of={read.board.rev} label="{auto.name}: {auto.show}" disabled={locked} act={() => show(auto)} />{/if}
         <button type="button" class="chip" aria-expanded={opened?.auto === auto.auto} aria-label="{auto.name} settings" disabled={dirty}
           onclick={() => open(opened?.auto === auto.auto ? undefined : auto)}>Settings</button>
         <BoardTap text={auto.on ? 'Turn off' : 'Turn on'} confirm={auto.on ? auto.off : undefined} label="Turn {auto.on ? 'off' : 'on'} {auto.name}" main={!auto.on} disabled={locked} act={() => toggle(auto)} />

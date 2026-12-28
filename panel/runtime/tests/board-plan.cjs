@@ -61,7 +61,8 @@ async function run() {
 
     const viewer = await display(controls.spectatorAgent, [1920, 1080])
     const wall = await display(controls.wallAgent, [1280, 720])
-    look = async () => ({ wall: await wall.id('detail').innerText().catch(String), faults: wall.faults, asked: wall.asked.map(call => JSON.stringify(call).slice(0, 160)) })
+    const seen = async one => (await one.id('detail').innerText().catch(String)).replace(/\n+/g, ' | ')
+    look = async () => ({ wall: await seen(wall), viewer: await seen(viewer), faults: wall.faults, asked: wall.asked.map(call => JSON.stringify(call).slice(0, 160)) })
     const { id, page, tap, tab, says, row, names, hangs } = wall
     const panel = id('board-detail'), key = name => button(panel, name), can = async name => key(name).isEnabled()
 
@@ -75,17 +76,20 @@ async function run() {
 
     // Everybody sees it, with why it hangs there and what comes back after it. Only the wall has keys.
     await tab('Queue')
-    for (const { id, notOld, hangs } of [wall, viewer]) {
-      await hangs('A picture')
-      assert.match(await id('board-detail').innerText(), /On the board now · Somebody sent it[\s\S]*What comes\s[\s\S]*Weather\s+Goes on · 8:01 AM/)
+    for (const [{ id, notOld, hangs }, name, why] of [[wall, 'A picture', ' · Somebody sent it'], [viewer, 'A message', '']]) {
+      await hangs(name)
+      assert.match(await id('board-detail').innerText(), new RegExp(`On the board now${why}\\n[\\s\\S]*8:01 AM · 30 min left[\\s\\S]*Coming\\sup\\s[\\s\\S]*Weather\\s+Continues at 8:01 AM`))
       await notOld()
       assert.deepEqual(await legible(id('board-detail')), [], 'the Board with what comes')
     }
     assert.deepEqual(await viewer.page.getByTestId('board-detail').locator('button:enabled').allInnerTexts(), ['More info'])
     assert.deepEqual(viewer.asked, [], 'a viewer asks the program for nothing')
+    // It reads what kinds of cards come. Whose birthday it is stands only where somebody can do something about it.
+    assert.ok((await names()).includes('Robo\u2019s 7th birthday') && (await viewer.names()).includes('Family: birthday'))
+    assert.doesNotMatch(await viewer.page.locator('body').innerText(), /Robo|Somebody sent it|Tap a card/)
 
     // No key below the list does anything until one is chosen, and then only what it can.
-    const below = ['Show it now', 'Sooner', 'Later', 'Take it out']
+    const below = ['Show it now', 'Sooner', 'Later', 'Remove']
     for (const name of below) assert.equal(await can(name), false, name)
     await row('Weather').tap()
     assert.deepEqual(await Promise.all(below.map(can)), [true, false, false, true])
@@ -97,9 +101,9 @@ async function run() {
     // Whoever taps on and on takes one card off, not each that comes under the finger.
     const before = await names(), sent = () => wall.asked.filter(({ body }) => body.op === 'plan').length, count = sent()
     await page.waitForTimeout(1100)
-    const place = await key('Take it off').boundingBox()
+    const place = await key('Skip this one').boundingBox()
     for (let taps = 0; taps < 4; taps++) await page.touchscreen.tap(place.x + place.width / 2, place.y + place.height / 2)
-    await says('It is taken out.')
+    await says('It is skipped.')
     await page.waitForTimeout(500)
     assert.deepEqual([sent(), (await keeper()).shown], [count + 1, 'A picture'], before.join())
 
@@ -127,8 +131,8 @@ async function run() {
     assert.deepEqual([await can('Sooner'), await can('Later')], [false, true], 'the first one can only go back')
     await tap(key('Later'))
     await order('MADE UP ONE,MADE UP THREE,MADE UP TWO')
-    await tap(key('Take it out'))
-    await says('It is taken out.')
+    await tap(key('Remove'))
+    await says('It is removed.')
     await order('MADE UP ONE,MADE UP TWO')
 
     // Somebody else was faster, between the tap and its request. Nothing is done, and nothing is said to be.
@@ -141,8 +145,8 @@ async function run() {
     // All that waits goes only after a question.
     await tap(key('Clear the queue'))
     assert.deepEqual((await keeper()).line, ['MADE UP TWO'])
-    await tap(key('Take out all that waits?'))
-    await says('All that waited is taken out.')
+    await tap(key('Remove all that waits?'))
+    await says('All that waited is removed.')
     const { shown, line, interrupted } = await keeper()
     assert.deepEqual([shown, line, interrupted], ['MADE UP ONE', [], []])
     assert.equal(await can('Clear the queue'), false)
@@ -179,6 +183,19 @@ async function run() {
     await tap(button(autos, 'Replace the board now?'))
     await note.getByText('It is on the board for a minute.').waitFor()
 
+    // What the row names is what comes up, also of a source with several cards. The viewer reads only of which kind it is.
+    await keeper('go 9:45')
+    await tab('Queue')
+    await row('Chores: what comes').waitFor({ timeout: 15_000 })
+    await tap(row('Family: what comes'))
+    await tap(key('Show it now'))
+    await says('It is on the board for a minute.')
+    await hangs('Family: what comes')
+    assert.equal((await keeper()).shown, 'Family: what comes')
+    await viewer.hangs('Family')
+    await tap(key('Skip this one'))
+    await says(/^It is skipped\./)
+
     // The board sleeps: it says until when, and a message says when it shows.
     await keeper('go 20:31')
     await tab('Pictures')
@@ -186,21 +203,21 @@ async function run() {
     await tap(id('board-timing').getByRole('switch', { name: 'After this one' }))
     await button(id('board-studio'), 'Rocket').tap()
     await tap(button(id('board-compose'), 'Send to board'))
-    await id('board-note').getByText('The board sleeps. It shows at Tue 6:00 AM.').waitFor()
+    await id('board-note').getByText('The board sleeps. It shows Tue at 6:00 AM.').waitFor()
     await tab('Queue')
     await hangs('The board sleeps')
-    assert.equal(await can('Take it off'), false)
+    assert.equal(await can('Skip this one'), false)
     assert.deepEqual(await legible(id('board-detail')), [], 'the Board at night')
 
     // Without the program nobody pretends to know, and the old list does not come back.
     await keeper('away')
     await tap(row('A picture'))
-    await tap(key('Take it out'))
-    await says('The board controller is unavailable.')
+    await tap(key('Remove'))
+    await says('Not sent. The board does not answer.')
     await wall.notOld()
     await keeper('back')
-    await tap(key('Take it out'))
-    await says('It is taken out.')
+    await tap(key('Remove'))
+    await says('It is removed.')
     assert.deepEqual([...wall.faults, ...viewer.faults], [])
     console.log(JSON.stringify({ requests: wall.asked.length, plan: sent() }))
   } catch (error) {

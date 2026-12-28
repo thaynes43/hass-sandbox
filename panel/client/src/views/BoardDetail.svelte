@@ -55,11 +55,12 @@
   const chosen = $derived(plan?.rows.find(one => one.id === row))
   let said = $state.raw<Partial<Answer>>({})
   let busy = $state.raw(false)
-  /** One tap. What the board is like after it comes to every display by itself. */
-  const tell = (does?: string | null) => async () => {
+  /** One tap. What the board is like after it comes to every display by itself. With a key that is not about the chosen card the choice ends. */
+  const tell = (does?: string | null, own?: string | null) => async () => {
     ending(1000) // the same key then stands for the next card
     busy = true
     said = {}
+    if (own) row = ''
     said = await lasting({ op: 'plan', do: does }).catch(error => ({ said: explain(failure(error)), no: true })) as Answer
     busy = false
   }
@@ -114,13 +115,13 @@
   </section>
   <section class="card stack">
   {#if plan}
-    <div class="choices">
-      <h2 class="grow">What comes</h2>
-      {#if tabs.length}<p role="status" class:warn={said.no} class:tint={said.said && !said.no} class:muted={!said.said}>{said.said || plan.tip}</p>{/if}
+    <div class="next">
+      <h2 class="grow">Coming&nbsp;up</h2>
+      {#if tabs.length}<p role="status" class:warn={said.no} class:tint={said.said} class:muted={!said.said}>{said.said || plan.tip}</p>{/if}
     </div>
-    <div class="scroll stack" role="group" aria-label="What comes" data-testid="board-plan">
+    <div class="scroll stack" role="group" aria-label="Coming up" data-testid="board-plan">
       {#each plan.rows as { id, name, note }, place (place)}
-        <button type="button" class="pick" aria-pressed={row === id} disabled={!id || !tabs.length} onclick={() => row = id!}>{name}<span class="muted">{note}</span></button>
+        <button type="button" class="pick" aria-pressed={row === id} disabled={!id} onclick={() => row = id!}>{name}<span class="muted">{note}</span></button>
       {/each}
     </div>
     {#if tabs.length}<div class="choices taps all">{@render taps(plan.all, chosen?.does)}</div>{/if}
@@ -154,7 +155,7 @@
 {#snippet taps(keys: BoardPlan['keys'], those?: BoardPlan['rows'][0]['does'])}
   {#each keys as [text, confirm, own], place (place)}
     {@const does = own ?? those?.[place]}
-    {@const act = tell(does)}
+    {@const act = tell(does, own)}
     <BoardTap {text} {confirm} {act} disabled={!does || offline || !fresh || busy} />
   {/each}
 {/snippet}
@@ -181,7 +182,9 @@
   /* Not at the right edge: the small board that comes there would push them from under the finger. */
   .board .big + .calm { margin-left: 14px; }
   .board :global(.calm:where(:not([aria-pressed='true'], [aria-expanded='true']))) { background: none; }
-  .live { display: flex; align-items: center; gap: 10px; width: 290px; min-height: 52px; text-align: right; }
+  /* An answer of two lines has its room beside the heading, so the list below never moves under a finger. */
+  .live, .next { display: flex; align-items: center; gap: 10px; min-height: 52px; }
+  .live { width: 290px; text-align: right; }
   .live > .grow { display: grid; }
   .live :global(.vb) { width: 118px; }
   /* The same two columns for the queue and the editors, so the board stays where it is when they come. */

@@ -154,7 +154,7 @@ async function board(wall) {
     }
     return {
       board: { rev: 'abc'[sent].repeat(24), source: sent ? 'user' : 'clock',
-        frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
+        frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent, done: 'It is on the board now.' },
       grants: ['send', 'schedule', 'library'], ai: desk, creators: ['Guest'], library: { message: 1, art: 0 },
       autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', show: 'Show 30 s', off: 'Turn off and remove?', frame: null, rev, on: false, settings,
         fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
@@ -292,7 +292,7 @@ async function makers(wall, pass) {
   const { id, page } = wall
   /** A finger on the place where a key was. */
   const press = ({ x, y, width, height }) => page.touchscreen.tap(x + width / 2, y + height / 2)
-  const board = { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }
+  const board = { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false, done: 'It is on the board now.' }
   const picture = color => color.repeat(3).padEnd(132)
   let asked = [], kept = {}, saves, out, sent
   /** The end of the request that waits, as the app reports it. */
@@ -543,7 +543,7 @@ async function newWords(wall, pass) {
     if (['make', 'send', 'edit', 'save', 'keep'].includes(body.op)) return { requested: true }
     if (body.op === 'saved') return { saved: true }
     if (body.op === 'library') return { page: 0, pages: 1, items: [rule], filters: [] }
-    return { board: { rev: `${sends}`.repeat(24), source: 'clock', frame: sent ?? empty, sleeping: false, manual: !!sent }, grants: ['send', 'library'], creators: ['Guest'],
+    return { board: { rev: `${sends}`.repeat(24), source: 'clock', frame: sent ?? empty, sleeping: false, manual: !!sent, done: 'It is on the board now.' }, grants: ['send', 'library'], creators: ['Guest'],
       library: { message: 1, art: 0 }, autos: [], ai: { ...desk, message: { asked, kept } } }
   }, async calls => {
     const note = id('board-note'), compose = id('board-compose'), studio = id('board-studio'), naming = compose.getByPlaceholder('Name')
@@ -619,11 +619,11 @@ async function unwritten(wall, pass, send) {
   const { id, observed, page } = wall
   const NONE = 'The board does not answer. It is tried again by itself.', LATER = 'It shows when the board wakes, if its time has not ended.'
   const THERE = 'It is on the board now.', UNSEEN = 'No change seen yet. Check the board before trying again.'
-  const others = 'c'.repeat(3).padEnd(132), clock = { rev: 'a'.repeat(24), source: 'clock', frame: others, manual: false, sleeping: false, waits: '' }
+  const others = 'c'.repeat(3).padEnd(132), clock = { rev: 'a'.repeat(24), source: 'clock', frame: others, manual: false, sleeping: false, waits: '', done: THERE }
   let chosen, sends = 0, arrives, held, reads = 0
   const house = async (...words) => { for (const word of words) await send('board ' + word); await pass(0) }
   /** The controller chooses what was sent. */
-  const takes = (frame, more) => { chosen = { rev: String(++sends).padStart(24, 'b'), source: 'user', frame, manual: true, sleeping: false, waits: '', ...more } }
+  const takes = (frame, more) => { chosen = { rev: String(++sends).padStart(24, 'b'), source: 'user', frame, manual: true, sleeping: false, waits: '', done: THERE, ...more } }
   await house('update')
   // The house shows this one from here on, so sending it leaves nothing to tell the preview from the board.
   const { boardFrame: own } = observed.messages('received', 'diff').findLast(({ changes }) => changes.board_status).changes.board_status
@@ -785,13 +785,38 @@ async function unwritten(wall, pass, send) {
     await show.tap()
     await pass(1200)
     await button(id('board-automations'), 'Replace the board now?').or(show).tap()
-    await until(NONE, ['Synthetic clock is on the board now.', UNSEEN])
+    await until(NONE, [THERE, UNSEEN])
     chosen = { ...chosen, waits: '' }
     await house('trying', 'written')
-    await says('Synthetic clock is on the board now.')
+    await says(THERE)
     // It is not said for longer than it is true, even if the same automation goes on showing.
     await pass(22_000)
-    assert.equal(await note.getByText('Synthetic clock is on the board now.').count(), 0)
+    assert.equal(await note.getByText(THERE).count(), 0)
+  })
+
+  // An older controller does not tell whether the board has taken a frame. Then nobody says that it hangs there.
+  chosen = { ...clock, done: 'Sent. Check the board.' }
+  arrives = ({ frame }) => { takes(frame, { done: 'Sent. Check the board.' }) }
+  await checkCard(wall, 'board', 'board', reply, async () => {
+    await tab('Library').waitFor()
+    await sendOwn()
+    await until('Sent. Check the board.', [THERE, UNSEEN])
+  })
+
+  // A question is about what hangs there. Another reading of the same leaves it, and another message ends it: the answer would replace that one.
+  chosen = clock
+  await checkCard(wall, 'board', 'board', reply, async () => {
+    await tab('Automations').tap()
+    const show = button(id('board-automations'), 'Synthetic clock: Show 30 s'), question = button(id('board-automations'), 'Replace the board now?')
+    await show.tap()
+    await question.waitFor()
+    await house('trying')
+    await pass(0)
+    assert.equal(await question.count(), 1)
+    takes(own)
+    await house('written')
+    await question.waitFor({ state: 'detached' })
+    await show.waitFor()
   })
 
   // A reading that nobody answers holds back nothing that somebody taps. When it is answered at last, it tells of the time before.
