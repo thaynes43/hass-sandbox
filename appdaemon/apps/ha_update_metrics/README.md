@@ -5,7 +5,7 @@ Publishes what Home Assistant knows about waiting updates, its own backup and de
 ## How it works
 
 1. 120 seconds after the app starts, and then every 10 minutes, it asks Home Assistant to render one template (`POST /api/template`). The answer holds all five sources, so all numbers are of the same moment.
-2. Each source becomes a set of series. If a source cannot be read, its series are removed and `source_readable` says 0 for it. The other sources are not affected.
+2. Each source becomes a set of series. If a source cannot be read, its series are removed and `source_readable` says 0 for it. The other sources are not affected. When the app stops, which AppDaemon also does while Home Assistant is away, all sources become unreadable and only the time of the last answer stays.
 3. The series go to the exporter in `providers/metrics`, which already serves `/metrics` on port 9100.
 
 **A zero is always a real zero.** A value that cannot be read has no series. An empty answer, such as no update entities at all, counts as unreadable, because an integration that is not loaded looks the same.

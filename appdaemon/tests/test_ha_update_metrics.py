@@ -292,6 +292,15 @@ class TestFailedRead:
         assert house.series("source_readable") == {(source,): 0 for source in SOURCES}
         assert house.value("last_read_timestamp_seconds") == NOW
 
+    def test_a_stopped_app_leaves_only_the_time_of_its_last_reading(self, house):
+        """The exporter belongs to the process and keeps what nobody removes."""
+        house.reads(_answer())
+        house.now += 600
+        house.app.terminate()
+        assert {name: house.series(name) for name in VALUES} == {name: {} for name in VALUES}
+        assert set(house.series("source_readable").values()) == {0}
+        assert house.value("last_read_timestamp_seconds") == NOW
+
     def test_it_comes_back(self, house):
         house.reads(None)
         assert house.series("last_read_timestamp_seconds") == {}, "never read is not 1970"

@@ -188,6 +188,7 @@ class HaUpdateMetrics(hass.Hass):
     def initialize(self) -> None:
         args = self.args or {}
         self._id: str = str(args.get("metrics_id", "ha_updates"))
+        self._last_read: float | None = None
         interval_s = int(args.get("read_interval_s", 600))
         delay_s = int(args.get("first_read_delay_s", 120))
         self._max_listed: int = int(args.get("max_listed", 50))
@@ -197,7 +198,6 @@ class HaUpdateMetrics(hass.Hass):
             f"{{%- set backup_entity = {json.dumps(backup_entity)} -%}}"
             f"{{%- set zigbee_queue_entity = {json.dumps(queue_entity)} -%}}{READ_TEMPLATE}"
         )
-        self._last_read: float | None = None
         self._said: Any = None
         self.log(
             f"HaUpdateMetrics initialized: metrics_id={self._id!r} read_interval_s={interval_s} "
@@ -218,13 +218,24 @@ class HaUpdateMetrics(hass.Hass):
         except Exception as exc:  # noqa: BLE001 - whatever failed, the old numbers must go
             self.log(f"Reading Home Assistant failed: {type(exc).__name__}", level="WARNING")
         answered = isinstance(document, dict)
-        metrics, unreadable = read(document if answered else {}, self._max_listed)
         if answered:
             self._last_read = time.time()
+        metrics, unreadable = read(document if answered else {}, self._max_listed)
+        self._publish(metrics)
+        self._tell(metrics, unreadable)
+
+    def terminate(self) -> None:
+        """The exporter outlives the app. Leave no old numbers in it, only the time of the last answer.
+
+        AppDaemon also stops the app while Home Assistant is away.
+        """
+        metrics, _ = read({}, 0)
+        self._publish(metrics)
+
+    def _publish(self, metrics: list[Metric]) -> None:
         if self._last_read is not None:
             metrics.append(("last_read_timestamp_seconds", self._last_read, {}))
         get_metrics().replace_custom(self._id, metrics)
-        self._tell(metrics, unreadable)
 
     def _tell(self, metrics: list[Metric], unreadable: dict[str, str]) -> None:
         """Log a reading when it differs from the last one."""
