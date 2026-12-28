@@ -31,6 +31,7 @@ _CHECKERS: tuple[tuple[str, str, bool], ...] = (
     ("vestaboard", "Vestaboard", False),
     ("printer", "Printer", False),
     ("movie_room_sonos", "Movie Room Sonos", False),
+    ("pve04", "pve04 Server", False),
     ("fans", "Ceiling Fans", False),
     ("cigar_humidity", "Cigars", False),
     ("cloud", "Cloud", True),
@@ -374,7 +375,7 @@ def _details(entry: Mapping[str, Any]) -> _Details | None:
 def compact_checkers(raw: object) -> CheckerReport | None:
     """The table rows a published ``checkers`` value reports, or ``None`` when it has none.
 
-    Only the 26 table IDs are looked up, so the size of the published value never matters.
+    Only the 27 table IDs are looked up, so the size of the published value never matters.
     A status outside ok, warning, degraded and critical reads as unreported (``None``). A
     failed repair shows as at least a warning.
     """
