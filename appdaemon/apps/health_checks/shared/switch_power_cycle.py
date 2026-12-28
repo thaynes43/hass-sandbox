@@ -1,7 +1,8 @@
 """Power-cycle a repair switch and confirm it came back on.
 
 Shared by ``RepairableDeviceChecker``, ``RepairableDeviceGroupChecker`` and
-``SpaHealthChecker``
+``SpaHealthChecker``, and its second half, :func:`turn_on_and_confirm`, by
+``ProxmoxHostChecker``
 (``appdaemon/apps/`` may not hold shared libraries, with
 ``health_checks/shared/`` as the package's established exception — see
 ``auto_repair_config.py``).  Import it the same way::
@@ -267,6 +268,25 @@ async def power_cycle_switch(
 
     await asyncio.sleep(off_duration_s)
 
+    return await turn_on_and_confirm(app, switch, cycle_started, target)
+
+
+async def turn_on_and_confirm(
+    app: Any,
+    switch: str,
+    cycle_started: datetime.datetime,
+    target: str = "",
+    if_not_on: str = "ending the repair without waiting for recovery",
+) -> PowerCycleResult:
+    """The second half of :func:`power_cycle_switch`: turn on, and make sure.
+
+    For a caller that must be able to begin here: ``ProxmoxHostChecker``
+    finishes a power cycle that a restart of AppDaemon has cut in two, and
+    does not give up after a ``switch_on=False``.  *cycle_started* is when the
+    cycle began (aware, UTC); *if_not_on* is what the ERROR line says the
+    caller does then.
+    """
+    label = f"{switch} for {target}" if target else switch
     app.log(f"Turning on {label}", level="INFO")
     app.call_service("switch/turn_on", entity_id=switch)
     confirmed, state, never_off, saw_off, read_ok = await _confirm_on(
@@ -297,8 +317,7 @@ async def power_cycle_switch(
         note = ""
     app.log(
         f"{label} still not on after a second turn_on (state: {state!r})"
-        f"{' — ' + note if note else ''} — ending the repair without waiting "
-        f"for recovery",
+        f"{' — ' + note if note else ''} — {if_not_on}",
         level="ERROR",
     )
     return PowerCycleResult(switch_on=False, note=note)

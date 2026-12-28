@@ -171,6 +171,13 @@ class TestDelayBounds:
             "value": "5",
         }
 
+    def test_the_note_of_the_checker_is_shown_as_text(self, harness):
+        """pve04 says there that its auto-repair switch is the maintenance pause."""
+        note = harness["auto_repair_note"]
+        assert "Switch auto-repair off first" in note
+        assert "<pve04>" not in note
+        assert harness["auto_repair_note_absent"] is True
+
     def test_a_delay_below_the_client_floor_is_refused(self, harness):
         """1 is the one bound the card enforces itself.
 

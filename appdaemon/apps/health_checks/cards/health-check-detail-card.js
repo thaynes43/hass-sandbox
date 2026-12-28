@@ -808,12 +808,19 @@ class HealthCheckDetailCard extends HTMLElement {
       </div>
     `;
 
+    // What the checker wants said next to its auto-repair switch, e.g. that it is
+    // also the maintenance pause (pve04). Most checkers send nothing.
+    const noteHtml = rs.auto_repair_note
+      ? `<div class="repair-note">${hcdEscapeHtml(rs.auto_repair_note)}</div>`
+      : "";
+
     return `
       <div class="repair-section">
         ${statusHtml}
         ${deviceRepairsHtml}
         ${lastAttemptHtml}
         ${controlsHtml}
+        ${noteHtml}
       </div>
     `;
   }
@@ -1490,6 +1497,12 @@ class HealthCheckDetailCard extends HTMLElement {
         color: var(--hcd-muted);
         font-weight: 500;
         cursor: pointer;
+      }
+
+      .repair-note {
+        margin-top: 4px;
+        font-size: 12px;
+        color: var(--hcd-muted);
       }
 
       .repair-auto-toggle {
