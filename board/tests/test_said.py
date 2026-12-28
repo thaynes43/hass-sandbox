@@ -102,9 +102,9 @@ def test_what_only_looks_like_a_day_is_no_error(row: str) -> None:
 
 def test_a_card_that_only_says_how_many_there_are_tells_of_none() -> None:
     long = [f"{number} spring concert of the whole school" for number in ("First", "Second", "Third", "Fourth", "Fifth", "Sixth")]
-    for source in (Reminder(house(*((title, 7.5) for title in long)), "family", "Family"), Today(house(*((title, MONDAY) for title in long)), "family", "Family")):
+    for source in (Reminder(house(*((title, 7.5) for title in long)), "family"), Today(house(*((title, MONDAY) for title in long)), "family", "Family")):
         assert events(new(source), ZONE) == []
-    assert events(new(Reminder(house(("3 events", 7.5)), "family", "Family")), ZONE) == [Said("3 EVENTS", MONDAY, time(7, 30))]
+    assert events(new(Reminder(house(("3 events", 7.5)), "family")), ZONE) == [Said("3 EVENTS", MONDAY, time(7, 30))]
 
 
 def test_a_day_with_the_name_of_its_month_is_in_the_next_year() -> None:
@@ -114,7 +114,7 @@ def test_a_day_with_the_name_of_its_month_is_in_the_next_year() -> None:
 
 
 def test_a_card_with_several_titles_tells_of_each() -> None:
-    card = new(Reminder(house(("Chess club", 7.5), ("Rock and roll", 7.5)), "family", "Family"))
+    card = new(Reminder(house(("Chess club", 7.5), ("Rock and roll", 7.5)), "family"))
     assert card.title == "Chess club · Rock and roll" and events(card, ZONE) == [Said("CHESS CLUB", MONDAY, time(7, 30)), Said("ROCK AND ROLL", MONDAY, time(7, 30))]
     home = house(("Clean the filters of the pool and the hot tub (monthly)", MONDAY), ("Zoo", MONDAY), ("Robo's 5th birthday", MONDAY), ("Noodle's birthday", MONDAY))
     card = new(Today(home, "family", "Family"))
@@ -126,8 +126,8 @@ def test_a_card_with_several_titles_tells_of_each() -> None:
 
 def test_a_reminder_before_midnight_is_of_the_next_day() -> None:
     late = MORNING + timedelta(hours=16, minutes=45)
-    assert events(new(Reminder(house(("Fireworks", 24)), "family", "Family"), late), ZONE) == [Said("FIREWORKS", MONDAY + DAY, time())]
-    assert events(new(Reminder(house(("Chess club", 7.5)), "family", "Family")), ZONE) == [Said("CHESS CLUB", MONDAY, time(7, 30))]
+    assert events(new(Reminder(house(("Fireworks", 24)), "family"), late), ZONE) == [Said("FIREWORKS", MONDAY + DAY, time())]
+    assert events(new(Reminder(house(("Chess club", 7.5)), "family")), ZONE) == [Said("CHESS CLUB", MONDAY, time(7, 30))]
 
 
 def test_a_birthday_and_the_nights_until_something() -> None:

@@ -68,6 +68,10 @@ def test_a_short_look_at_a_riddle_has_its_answer_too() -> None:
     assert last_row(day) == "ANSWER.AT.7:03"
     day.run(1.25)
     assert last_row(day) == "ggg.A.CLOCK.ggg"
+    day.run(5)
+    day.state = show(day.state, card, 1)  # the answer has only the last seconds, and they are its own
+    day.run(0.75)
+    assert last_row(day) == "ggg.A.CLOCK.ggg"
 
 
 def test_every_riddle_fits_and_is_there_once() -> None:

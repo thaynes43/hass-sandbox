@@ -126,6 +126,15 @@ def test_the_same_request_twice_is_one_message(home: Home) -> None:
     assert home.shown == "Hello"
 
 
+def test_what_somebody_has_just_sent_does_not_come_by_itself_soon_after(tmp_path: Path) -> None:
+    things = [Thing("one", "Hello", HELLO), Thing("two", "Be kind", words("Be kind"))]
+    home = Home(tmp_path, [clock(), Shelf("messages", "Messages", lambda: things)])
+    home.run(1)
+    home.keeper.message(HELLO, "Hello", 5)
+    home.run(10 * 60)
+    assert [one.title for one in home.hung() if one.source == "messages"] == ["Be kind"]
+
+
 def test_a_message_can_wait_and_two_displays_do_not_move_it_twice(home: Home) -> None:
     home.run(1)
     home.keeper.message(HELLO, "Hello", 30)

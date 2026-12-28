@@ -32,13 +32,16 @@ a reminder gets past it.
 
 - What was interrupted comes back with the rest of its time if that is two minutes or more. What came by itself and was there
   for three quarters of its time was seen, and does not come back. The most important comes first, then the latest.
+- What takes turns comes back once, not after each interruption, and a saved message not at all. The clock has the board instead. Only a
+  riddle comes back until its answer was there.
 - It comes back as it is then and not as it was.
 - Time counts only while a card really hangs on an awake board. Drawing it again gives no more time, and a program that stood
   still uses nothing up.
 - Each card has an end. After it, it is not shown, wherever it waits.
-- Nothing from a list comes twice in a day, and nothing comes again before all of the list has been there.
+- Nothing from a list comes twice in a day, and nothing comes again before all of the list has been there. What a person sent counts too.
 - By itself nothing interrupts a card in its first minute. A person may.
-- The clock does not turn its flaps if something else comes within half a minute. A board may lose what comes so soon after.
+- The clock and a reminder do not turn to the next minute, and the clock does not come, if something else follows within half a minute. A
+  board may lose what comes so soon after.
 - While the board sleeps nothing is asked, made or used up. What people sent is there in the morning. What was to
   stay for the day is not.
 - A source rests from the end of its last card. The one that has waited longest comes first. If somebody only looks at a card, that is
@@ -72,7 +75,7 @@ that in. It only asks. Of what gives no answer the house keeps what it knew, but
 | Birthday | a cake with a candle for each year, confetti, a short name as high as the board, balloons | four times on the day, from breakfast on |
 | Sleeps | how many nights until a birthday, a party, a vacation, or what else its calendar counts to (`count_to`), and until any event with an exclamation mark at its end | each once a day, up to three weeks before |
 | Today | what else belongs to the whole day | once, on the day |
-| Reminder | what starts within half an hour. What starts together is one card | once, over all others |
+| Reminder | what starts within half an hour. What starts together is one card, also from two calendars | half an hour before and ten minutes before, over all others |
 | Riddle | a riddle of our own list. The answer comes after two thirds of its time, and the card says when | takes turns |
 | Quote | a sentence from an old book, with who wrote it. The same one in the morning and in the afternoon | takes turns |
 | School day | when to leave, the main dish at lunch, what to wear, what the day brings. A day off with its reason and the day when school begins again. An early release | until it is time to leave, and in the evening for tomorrow |

@@ -6,7 +6,7 @@ network, and it cannot write to a board.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -23,8 +23,10 @@ WORTH_IT = timedelta(minutes=2)
 ENOUGH = 3 / 4
 #: So long the clock has the board between two cards that take turns.
 CALM = timedelta(minutes=10)
-#: The clock does not turn its flaps if it goes so soon after. The board would have two things to turn to, one right after the other.
+#: What only counts the time does not turn its flaps if it goes so soon after, and the clock does not come for so short a time. The board would
+#: have two things to turn to, one right after the other.
 MOMENT = timedelta(seconds=30)
+_COUNTS = Level.CLOCK, Level.REMINDER
 #: Two taps so close are one.
 TWICE = timedelta(seconds=1.5)
 #: A reminder holds the board no longer than this.
@@ -64,6 +66,8 @@ class Held:
     hung: timedelta = timedelta(0)
     #: The same since it last went up.
     this_time: timedelta = timedelta(0)
+    #: How often something else came between.
+    cut: int = 0
 
     @property
     def rank(self) -> tuple[int, float]:
@@ -123,11 +127,18 @@ class Board:
 def step(state: State, now: datetime, board: Board, sources: Sequence[Source], settings: Mapping[str, Setting]) -> State:
     """The state at *now*, which is the time of the house."""
     before, after = state.shown, _step(state, now, board, sources, settings)
-    if before and after.shown and after.awake and before.card.level is after.shown.card.level is Level.CLOCK and before.card.cells != after.cells:
-        later = _step(after, now + MOMENT, board, sources, settings).shown
-        if later and later.card.level is not Level.CLOCK:
-            return replace(after, shown=replace(after.shown, card=replace(after.shown.card, cells=before.card.cells)))
-    return after
+    if before is None or after.shown is None or not after.awake:
+        return after
+    same, level = before.card.key == after.shown.card.key, after.shown.card.level
+    if (before.card.cells == after.cells or level not in _COUNTS) if same else level is not Level.CLOCK:
+        return after
+    # A minute goes by on the card, or the clock goes up. Does something else follow at once?
+    later = _step(after, now + MOMENT, board, sources, settings).shown
+    if later is None or later.card.key == after.shown.card.key:
+        return after
+    if same:
+        return replace(after, shown=replace(after.shown, card=replace(after.shown.card, cells=before.card.cells)))
+    return _step(replace(state, calm=state.calm + MOMENT), now, board, sources, settings)  # perhaps it can come now
 
 
 def _step(state: State, now: datetime, board: Board, sources: Sequence[Source], settings: Mapping[str, Setting]) -> State:
@@ -240,6 +251,11 @@ def remove(state: State, key: str) -> State:
         if held.card.key == key:
             state = _ended(_without(state, key), held)
     return state
+
+
+def was_there(state: State, keys: Iterable[str]) -> State:
+    """These count as seen now, because the same letters come in another way."""
+    return replace(state, seen={**state.seen, **dict.fromkeys(keys, state.at)})
 
 
 # The steps of the calculation.
@@ -372,11 +388,13 @@ def _up(state: State, held: Held, why: Why) -> State:
 
 
 def _leave(state: State) -> State:
-    """What hangs there goes. It comes back later if it still has time."""
+    """What hangs there goes. It comes back later if it still has time, and what takes turns only as often as it may."""
     shown = state.shown
     if shown is None or shown.over or shown.card.level is Level.CLOCK or not shown.worth_it:
         return _finish(state)
-    return replace(state, shown=None, why=Why.NOTHING, interrupted=(*state.interrupted, shown))
+    if shown.card.level is Level.TURN and shown.cut >= shown.card.returns:
+        return _finish(state)
+    return replace(state, shown=None, why=Why.NOTHING, interrupted=(*state.interrupted, replace(shown, cut=shown.cut + 1)))
 
 
 def _finish(state: State) -> State:

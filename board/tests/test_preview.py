@@ -62,10 +62,10 @@ def test_the_board_is_calm(day: list[Moment]) -> None:
 
 
 def test_no_card_comes_so_often_that_it_is_stale(day: list[Moment]) -> None:
-    """By itself the same picture goes up twice a day at most, and what was interrupted comes back once."""
+    """By itself the same picture goes up twice a day at most. What was interrupted comes back once, and what a person sent each time."""
     ups = [now for before, now in itertools.pairwise(day) if now.awake and now.key != before.key and now.level is not Level.CLOCK and not now.act]
     new, back = ([up for up in ups if (up.why == "It was interrupted and goes on") is again] for again in (False, True))
-    assert max(Counter(up.cells for up in new).values()) <= 2 and max(Counter(up.key for up in back).values()) == 1
+    assert max(Counter(up.cells for up in new).values()) <= 2 and max(Counter(up.key for up in back if up.level is not Level.PERSON).values()) == 1
     assert max(Counter(up.title for up in new if up.at.date() == day[0].at.date()).values()) <= 4
 
 

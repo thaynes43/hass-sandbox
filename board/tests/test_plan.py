@@ -13,6 +13,8 @@ from boardkeeper.ai.studio import Studio
 from boardkeeper.card import Setting
 from boardkeeper.house import Event, House, Weather
 from boardkeeper.plan import Calendar, Making, Plan, read
+from boardkeeper.sources.drawings import Drawings
+from boardkeeper.sources.shelf import Shelf
 from boardkeeper.store import Store
 from tests.day import MORNING
 from tests.test_studio import studio, words
@@ -28,8 +30,8 @@ def keys(plan: Plan) -> list[str]:
 def test_the_example_has_all_there_is() -> None:
     plan = read(EXAMPLE)
     assert keys(plan) == [
-        "clock", "weather", "quote", "riddle", "drawings", "messages", "agenda family", "today family", "reminder family", "birthday family", "sleeps family",
-        "agenda chores", "reminder chores", "today holidays", "sleeps holidays", "school", "ai message", "ai picture"]
+        "clock", "weather", "quote", "riddle", "drawings", "messages", "agenda family", "today family", "birthday family", "sleeps family",
+        "agenda chores", "today holidays", "sleeps holidays", "reminder", "school", "ai message", "ai picture"]
     assert plan.quiet == (time(22), time(6)) and plan.settings["riddle"] == Setting(rest=timedelta(hours=3), hours=(time(15, 30), time(20)))
     assert plan.calendars[1] == Calendar("chores", "calendar.chores", "Chores", ("agenda", "reminder"), days=2) and plan.schools == ("Hillside",)
     reader = plan.reader("a token")
@@ -49,6 +51,20 @@ def test_the_weather_comes_when_this_house_looks_for_it() -> None:
     text = text.replace("[15:00:00, 16:30:00]", "[17:00:00, 19:00:00]")
     for hour, there in ((7, True), (15, False), (18, True)):
         assert ("weather" in cards(read(text), house, MORNING.replace(hour=hour, minute=30))) is there
+
+
+def test_what_starts_together_in_two_calendars_is_one_reminder() -> None:
+    def event(title: str) -> tuple[Event, ...]:
+        return (Event(title, MORNING + timedelta(minutes=20), MORNING + timedelta(hours=1)),)
+
+    house = House(calendars={"family": event("Chess"), "chores": event("Water the plants"), "holidays": event("Halloween")})
+    assert cards(read(EXAMPLE.split("[school]")[0]), house, MORNING)["reminder"] == "Chess · Water the plants"
+    assert "reminder" not in cards(read(EXAMPLE.split("[school]")[0].replace(', "reminder"', "")), house, MORNING)
+
+
+def test_a_saved_message_does_not_go_on_after_something_else() -> None:
+    shelf = next(source for source in read(LEAST).sources(House(), Store(":memory:"), Studio(None, Memory(lambda known: None, lambda: MORNING))) if source.key == "messages")
+    assert isinstance(shelf, Shelf) and shelf.returns == 0 and Drawings().returns == 1
 
 
 def test_each_calendar_looks_as_far_ahead_as_it_says_and_counts_to_its_own_days() -> None:

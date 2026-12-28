@@ -28,8 +28,8 @@ from boardkeeper.sources.sleeps import WORDS, Sleeps
 from boardkeeper.sources.weather import TIMES, Weather
 from boardkeeper.store import Store
 
-#: What a calendar can give, and an agenda and the sleeps, which have settings of their own.
-_OF_A_CALENDAR = {"today": Today, "reminder": Reminder, "birthday": Birthday}
+#: What a calendar can give, and an agenda and the sleeps, which have settings of their own, and reminders, which are of all calendars together.
+_OF_A_CALENDAR = {"today": Today, "birthday": Birthday}
 #: Under this name the store has what an AI made last, for each kind.
 _PIECE = "ai piece "
 
@@ -86,11 +86,13 @@ class Plan:
         return HomeAssistant(self.address, token, self.weather, calendars, self.school, self.menus, self.schools, self.ai.values if self.ai else {})
 
     def sources(self, house: House, store: Store, studio: Studio) -> list[Source]:
-        found: list[Source] = [Clock(), Weather(house, self.weather_times), Quote(), Riddle(), Drawings(), Shelf("messages", "Messages", store.shelf)]
+        found: list[Source] = [Clock(), Weather(house, self.weather_times), Quote(), Riddle(), Drawings(), Shelf("messages", "Messages", store.shelf, returns=0)]
         for one in self.calendars:
             found += [Agenda(house, one.key, one.name, timedelta(days=one.days))] if "agenda" in one.gives else []
             found += [_OF_A_CALENDAR[what](house, one.key, one.name) for what in one.gives if what in _OF_A_CALENDAR]
             found += [Sleeps(house, one.key, one.count_to)] if "sleeps" in one.gives else []
+        if told := [one.key for one in self.calendars if "reminder" in one.gives]:
+            found.append(Reminder(house, *told))
         if self.lessons:
             found.append(School(house, **self.lessons))
         if self.ai:
@@ -119,7 +121,7 @@ def read(text: str) -> Plan:
 
 def _calendar(key: str, told: Mapping[str, Any]) -> Calendar:
     one = Calendar(key, told["entity"], told["name"], tuple(told["gives"]), told.get("days", 7), tuple(told.get("count_to", WORDS)))
-    if unknown := {*one.gives} - {*_OF_A_CALENDAR, "agenda", "sleeps"} | told.keys() - {"entity", "name", "gives", "days", "count_to"}:
+    if unknown := {*one.gives} - {*_OF_A_CALENDAR, "agenda", "sleeps", "reminder"} | told.keys() - {"entity", "name", "gives", "days", "count_to"}:
         raise ValueError(f"a calendar has no {', '.join(sorted(unknown))}")
     if not one.days > 0 or not all(map(str.strip, one.count_to)):
         raise ValueError("an agenda looks some days ahead, and one counts to something")

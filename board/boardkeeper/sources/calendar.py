@@ -1,4 +1,4 @@
-"""A calendar has two sources: what comes in the next days, and a reminder when something starts soon."""
+"""Of the calendars: what comes in the next days, what belongs to this day, and a reminder when something starts soon."""
 
 from __future__ import annotations
 
@@ -64,11 +64,14 @@ class Today:
 
 
 class Reminder:
-    """Something starts within the next half hour. Once, over all else, for five minutes. What starts together is one card."""
+    """Something starts within the next half hour, and once more ten minutes before. Each time over all else, for five minutes. What starts
+    together is one card, whatever calendars it is in."""
 
-    def __init__(self, house: House, calendar: str, name: str, before: timedelta = timedelta(minutes=30)) -> None:
-        self.house, self.calendar, self.name, self.before = house, calendar, name, before
-        self.key = f"reminder {calendar}"
+    key, name = "reminder", "Reminders"
+
+    def __init__(self, house: House, *calendars: str, before: tuple[timedelta, ...] = (timedelta(minutes=30), timedelta(minutes=10))) -> None:
+        #: *before* begins with the longest.
+        self.house, self.calendars, self.before = house, calendars, before
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
         for key, (start, titles) in self._soon(now).items():
@@ -78,15 +81,25 @@ class Reminder:
         return None
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
-        found = self._soon(now).get(card.key)
-        return _starts(found[1], found[0], now) if found else None
+        if found := self._soon(now).get(card.key):
+            return _starts(found[1], found[0], now)
+        self.house.needs(*self.calendars)  # perhaps it is in one that nobody has read yet
+        return None
 
     def _soon(self, now: datetime) -> dict[str, tuple[datetime, list[str]]]:
-        together: dict[datetime, list[str]] = {}
-        for event in _ahead(self.house, self.calendar, now):
-            if not event.all_day and now < event.start <= now + self.before:
-                together.setdefault(event.start, []).append(event.title or "Something")
-        return {f"{self.key} {start.isoformat()} {', '.join(titles)}": (start, titles) for start, titles in together.items()}
+        """When it starts, and the titles. A calendar that nobody has read yet keeps no other one back."""
+        read = [calendar for calendar in self.calendars if calendar not in self.house.unread]
+        if not read:
+            self.house.needs(*self.calendars)
+        together: dict[datetime, dict[str, None]] = {}  # the same title is told once, also if it is in two calendars
+        for event in sorted({event for calendar in read for event in _ahead(self.house, calendar, now)}, key=lambda event: (event.start, event.title)):
+            if not event.all_day and now < event.start <= now + self.before[0]:
+                together.setdefault(event.start, {})[event.title or "Something"] = None
+        soon = {}
+        for start, titles in together.items():
+            before = min(before for before in self.before if start - now <= before)
+            soon[f"{self.key} {before // timedelta(minutes=1)} {start.isoformat()} {', '.join(titles)}"] = start, list(titles)
+        return soon
 
 
 def _ahead(house: House, calendar: str, now: datetime) -> list[Event]:
