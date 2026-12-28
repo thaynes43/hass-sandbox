@@ -363,10 +363,7 @@
       width: 96px;
       height: 28px;
       min-height: 28px;
-      padding: 0;
-      border: 0;
       border-radius: var(--pill);
-      background: transparent;
       touch-action: none;
       cursor: grab;
     }
@@ -422,7 +419,6 @@
       height: 48px;
       display: grid;
       place-items: center;
-      padding: 0;
       color: #fff;
       background: #000a;
       border-radius: 4px;

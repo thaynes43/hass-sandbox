@@ -603,8 +603,8 @@
   .foot > [aria-pressed] { min-width: 9.1em; }
   .foot > :global(.primary) { flex: 1; font-size: calc(var(--word, 16px) * 1.4); }
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .tile { display: flex; align-items: center; gap: 9px; min-height: var(--tile, 60px); padding: 6px 8px; border-radius: var(--control); background: var(--high); text-align: left; font: 500 var(--name, 16px)/1.2 var(--font); }
-  .tile :global(svg) { flex: none; width: var(--sign, 28px); height: var(--sign, 28px); }
+  .tile { display: flex; align-items: center; gap: 9px; min-height: var(--tile, 60px); padding: 6px 8px; border-radius: var(--control); background: var(--high); font: 500 var(--name, 16px)/1.2 var(--font); }
+  .tile :global(svg) { width: var(--sign, 28px); height: var(--sign, 28px); }
   .tile > span { display: contents; }
   .pics > * { flex-direction: column; justify-content: center; gap: 5px; text-align: center; }
   img { width: 100%; border-radius: 5px; }

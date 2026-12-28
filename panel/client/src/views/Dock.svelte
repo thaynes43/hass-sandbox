@@ -32,7 +32,6 @@
   :global(.rail a) {
     --tint: #77c7a7;
     display: grid;
-    grid-template-rows: auto auto;
     place-content: center;
     justify-items: center;
     gap: clamp(4px, .55vh, 6px);
@@ -45,7 +44,6 @@
     font: 400 clamp(11px, .71vw, 14px)/1.2 var(--font);
     text-align: center;
     text-wrap: balance;
-    overflow-wrap: normal;
   }
   :global(.rail a:nth-child(2)) { --tint: #e69b86; }
   :global(.rail a:nth-child(3)) { --tint: #a6d288; }

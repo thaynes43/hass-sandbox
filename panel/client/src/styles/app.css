@@ -331,10 +331,6 @@ h2,
   letter-spacing: -0.01em;
 }
 
-small {
-  font: var(--detail);
-}
-
 .muted {
   color: var(--muted);
 }
@@ -346,7 +342,6 @@ a {
 }
 
 button {
-  margin: 0;
   padding: 0;
   border: none;
   background: none;

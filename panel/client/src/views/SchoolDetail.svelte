@@ -216,7 +216,6 @@
     }
 
     .school-heading {
-      font: var(--value);
       letter-spacing: -0.015em;
     }
 
@@ -234,12 +233,10 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 8px 12px;
-      font: var(--title);
       letter-spacing: -0.01em;
     }
 
     .school-text {
-      font: 400 26px/34px var(--font);
       white-space: pre-line;
     }
 
@@ -307,7 +304,7 @@
   .cycle [role='row'] > [data-tag]:not([data-tag='']) { background: var(--selected); color: var(--on-selected); }
   .cycle [role='row'] > [data-tag='Today'][role='columnheader'] { background: var(--primary); color: var(--on-primary); }
   .cycle [role='row'] > [data-tag='Today'][role='cell'] { box-shadow: inset 3px 0 var(--primary); }
-  .subject :global(svg) { flex: none; width: 1.7em; height: 1.7em; color: var(--primary); }
+  .subject :global(svg) { width: 1.7em; height: 1.7em; color: var(--primary); }
   .subject span span { display: block; font: 400 0.83em/1.2 var(--font); opacity: 0.8; }
   /* Lunch and Advisory are there, one step behind the classes. */
   .subject[data-quiet] { font-weight: 400; }
