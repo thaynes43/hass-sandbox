@@ -17,7 +17,8 @@ type Raw = { kind?: string; state?: string | null; attributes?: Record<string, u
 
 function health(model: Record<string, Raw>): readonly Entry[] {
   const raw = Object.fromEntries(Object.entries(model).map(([key, { kind = 'sensor', state = null, attributes = {}, label }]) =>
-    [key, { label: label ?? `Made-up ${key}`, group: 'health', kind, state, attributes }]))
+    // The gateway sends the moment beside the state of a date that it can read.
+    [key, { label: label ?? `Made-up ${key}`, group: 'health', kind, state, ...(kind === 'input_datetime' && state === stamp && { beat: at / 1000 }), attributes }]))
   return readView('home', raw).byGroup.health ?? []
 }
 
@@ -294,7 +295,7 @@ test('a lost source or missing, invalid or expired heartbeat clears the entire c
     healthReadings(rows, at, true),
     healthReadings(rows, at + 180_001, false),
     healthReadings(rows.filter((row) => !row.healthHeartbeat), at, false),
-    healthReadings(rows.map((row) => row.healthHeartbeat ? { ...row, state: 'bad' } : row), at, false),
+    healthReadings(rows.map((row) => row.healthHeartbeat ? { ...row, state: 'bad', beat: undefined } : row), at, false),
   ]) {
     assert.deepEqual(lost.filter((row) => !row.healthHeartbeat).map((row) => row.state), [null, null, null, 'warning', null])
   }

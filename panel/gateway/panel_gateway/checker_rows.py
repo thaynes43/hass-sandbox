@@ -110,6 +110,22 @@ def wall_seconds(stamp: str) -> int:
     return int(datetime.fromisoformat(stamp).replace(tzinfo=_HOME_ZONE).timestamp())
 
 
+def beat_seconds(state: object, changed: int | None) -> int | None:
+    """When the controller last reported, in epoch seconds. Home Assistant keeps it as the home's wall time.
+
+    A time that the clock skips in spring is none. One that it shows twice in autumn is the
+    second only when Home Assistant took the state over then.
+    """
+    stamp = _stamp(state.replace(" ", "T")) if type(state) is str and "T" not in state else None
+    if stamp is None:
+        return None
+    wall = datetime.fromisoformat(stamp)
+    first, second = (int(wall.replace(tzinfo=_HOME_ZONE, fold=fold).timestamp()) for fold in (0, 1))
+    if datetime.fromtimestamp(first, _HOME_ZONE).replace(tzinfo=None) != wall:
+        return None
+    return second if changed is not None and changed >= second - 5 else first
+
+
 def _since(results: Collection[_Result]) -> int | None:
     """When the longest running fault began, in epoch seconds, as the deployed card counts it."""
     stamps = [r.changed for r in results if r.state not in (None, "ok") and r.changed is not None]

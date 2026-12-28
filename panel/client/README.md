@@ -386,14 +386,13 @@ and once a minute elsewhere. The Movies card
 cycles through populated shelves in category order, showing up to four
 titles as space allows. A shelf that was touched, or that a sheet or a room
 covered, stays for a while, and the shelf after it is always the next one. Tap the card to browse all four shelves. A changed heartbeat also
-refreshes the clock. Health reads the helper in the display's local time
-zone, which must match Home Assistant. The first clock update more than
-180 seconds after a heartbeat marks it stale. The detail shows the reported
-time. If the helper leads the display clock by up to five seconds, the
-reading says “Within 5s”. A larger lead or an invalid timestamp gives an
-unknown age. When local clocks turn back, the same helper time can refer
-to two instants. Once both are possible, the age reads “Unknown” until
-both are overdue. It then reads “Stale” without guessing an elapsed time.
+refreshes the clock. The gateway reads the helper's wall time in the home's
+time zone and sends its moment as `beat`. When the clocks turn back, the hour that runs
+twice is told apart by when Home Assistant took the time over. The first
+clock update more than 180 seconds after a heartbeat marks it stale. The
+detail shows the reported time. If the helper leads the display clock by up
+to five seconds, the reading says “Within 5s”. A larger lead or no `beat`
+gives an unknown age.
 
 ### Home layout
 

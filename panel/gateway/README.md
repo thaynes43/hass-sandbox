@@ -111,6 +111,8 @@ and the local time `changed`. A missing reading or time is null. The publisher
 can omit individual passing results for large groups.
 A failing report also carries `since`, the epoch second its oldest failing
 result began, so the panel can count the time on any clock.
+The group's one `input_datetime` is the controller's heartbeat. It carries its
+moment as `beat`, an epoch second, and nothing where its text is no time.
 A dependency carries its `icon`, path data that is fixed here (`_SIGNS`).
 
 Names, readings, notes and what a checker says about its repair go through
