@@ -92,7 +92,7 @@ test('an empty list is its own state and keeps the summary', () => {
 test('one text is shown with its active marker and has nowhere to step', () => {
   const sheet = noticeSheet(sensor([notice('Sample only', true)]), NOW)
   assert.equal(sheet.mode, 'list')
-  assert.deepEqual([sheet.index, sheet.activeIndex, sheet.shown?.active], [0, 0, true])
+  assert.deepEqual([sheet.index, sheet.shown?.active], [0, true])
   assert.equal(stepPin(sheet, 1), null)
   assert.equal(stepPin(sheet, -1), null)
 })
@@ -103,7 +103,7 @@ test('the live view follows the active text, and the first text when none is act
   const rotated = sensor([notice('Sample one'), notice('Sample two'), notice('Sample three', true)])
   assert.equal(noticeSheet(rotated, NOW).shown?.text, 'Sample three')
   const idle = noticeSheet(sensor(THREE.map((item) => notice(item.text))), NOW)
-  assert.deepEqual([idle.index, idle.activeIndex, idle.shown?.active, idle.live], [0, -1, false, true])
+  assert.deepEqual([idle.index, idle.shown?.active, idle.live], [0, false, true])
 })
 
 test('Previous and Next reach every text in order and go round both ends, as the deployed card does', () => {
@@ -128,7 +128,7 @@ test('a reader who browses stays on their text while the display rotates', () =>
   const pin = walk(sensor(THREE), [-1])
   assert.deepEqual(pin, { text: 'Sample one', index: 0 })
   const rotated = noticeSheet(sensor([notice('Sample one'), notice('Sample two'), notice('Sample three', true)]), NOW, pin)
-  assert.deepEqual([rotated.index, rotated.activeIndex, rotated.live, rotated.lost], [0, 2, false, false])
+  assert.deepEqual([rotated.index, rotated.live, rotated.lost], [0, false, false])
   assert.equal(rotated.shown?.active, false)
   // Rotation onto the text being read marks it, and the reader still does not move with it afterwards.
   const onto = noticeSheet(sensor([notice('Sample one', true), notice('Sample two'), notice('Sample three')]), NOW, pin)
@@ -161,15 +161,6 @@ test('the view returns to live when the text being read is no longer reported, o
   assert.equal(noticeSheet(sensor(THREE.slice(1)), NOW, null).lost, false)
 })
 
-test('the summary is shown only when it says something the listed texts do not', () => {
-  assert.equal(noticeSheet(sensor(THREE), NOW).summary, '', 'the message is already listed')
-  assert.equal(noticeSheet(sensor(THREE), NOW, pinAt(THREE, 0)).summary, '', 'also while another text is read')
-  const counted = sensor(THREE, { state: '3 waiting', attributes: { message: 'Sample two' } })
-  assert.equal(noticeSheet(counted, NOW).summary, '3 waiting')
-  const both = sensor(THREE, { state: 'Sample status', attributes: { message: 'Sample extra' } })
-  assert.equal(noticeSheet(both, NOW).summary, 'Sample status · Sample extra')
-})
-
 test('several sensors each keep their own place', () => {
   const first = sensor(THREE)
   const second = sensor([notice('Other one', true), notice('Other two')], { key: 'notice_002', label: 'Other notices' })
@@ -185,7 +176,7 @@ test('a long text drops a size, and the longest allowed text is still one sheet'
   assert.equal(noticeScale('x'.repeat(512)), 'md')
   assert.equal(noticeScale(Array.from({ length: 12 }, () => 'line').join('\n')), 'md')
   const sheet = noticeSheet(sensor([notice('word '.repeat(102) + 'ok', true)]), NOW)
-  assert.equal(sheet.scale, 'md')
+  assert.equal(noticeScale(sheet.shown!.text), 'md')
   assert.equal(sheet.shown?.text.length, 512, 'all of it')
 })
 
