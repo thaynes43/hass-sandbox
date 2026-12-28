@@ -72,7 +72,7 @@ class Api:
         keeper = self.keeper
         state, now, names = keeper.state, keeper.clock(), {source.key: source.name for source in keeper.sources}
         # While the board sleeps the old flaps stay, whatever waits for the morning.
-        shown, coming, hangs = state.shown, keeper.next(state), keeper.store.last(OWN)
+        shown, (coming, lost), hangs = state.shown, keeper.ahead(state), keeper.store.last(OWN)
 
         def card(card: Card) -> _Told:
             return {
@@ -82,7 +82,7 @@ class Api:
 
         def waits(held: Held) -> _Told:
             at = next((one.at for one in coming if one.card and one.card.key == held.card.key), None)
-            return {**card(held.card), "at": _iso(at), "back": bool(held.hung)}
+            return {**card(held.card), "at": _iso(at), "back": bool(held.hung), "lost": held.card.key in lost}
 
         def comes(one: Next) -> _Told:
             if one.card is None:

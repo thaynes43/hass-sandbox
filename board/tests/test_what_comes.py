@@ -225,6 +225,16 @@ def test_a_look_ahead_is_good_until_something_is_new(family: Family, monkeypatch
     assert keeper.next(keeper.state) is late or late[0].at > family.now
 
 
+def test_what_waits_and_cannot_come_back_in_time_is_lost(family: Family) -> None:
+    """The time to leave is over at eight."""
+    family.until(7, 31)
+    family.tell("message", words="Hello", minutes=10, number="1")
+    assert {one["title"]: (one["lost"], one["at"] is None) for one in family.told["interrupted"]}["School day"] == (False, False)
+    told = family.tell("message", words="Hello again", minutes=30, number="2")
+    assert {one["title"]: (one["lost"], one["at"] is None) for one in told["interrupted"]}["School day"] == (True, True)
+    assert not any(one["title"] == "School day" for one in told["next"]) and family.run(12 * 60) != "School day"
+
+
 def test_a_source_that_fails_has_nothing_to_look_at(family: Family, monkeypatch: pytest.MonkeyPatch) -> None:
     told = family.coming("drawings")
     card = next(one.card for one in family.keeper.next(family.keeper.state) if one.card and one.card.key == told["card"])

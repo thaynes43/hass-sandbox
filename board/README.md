@@ -176,7 +176,7 @@ JSON over HTTP, each request with `Authorization: Bearer …`. Only `/healthz` n
 
 | | |
 |---|---|
-| `GET /v1/board` | what hangs there, since when, until when and why. What was interrupted, what waits, and the next cards with their times. Of each of these `look` is whether one can see it now, and `again` whether something with its name was there today already. While the board sleeps `cells` are still the old flaps, and `shown` is what goes on in the morning |
+| `GET /v1/board` | what hangs there, since when, until when and why. What was interrupted, what waits, and the next cards with their times. Of each of these `look` is whether one can see it now, and `again` whether something with its name was there today already. What waits and is `lost` never goes up by itself, because its time is over before. While the board sleeps `cells` are still the old flaps, and `shown` is what goes on in the morning |
 | `GET /v1/sources` | each source with its settings, and which are fun |
 | `GET /v1/history?day=2026-01-05` | what hung there on a day. `&who=old` for the old program |
 | `GET /v1/shelf` | the saved messages and pictures |

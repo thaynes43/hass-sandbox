@@ -87,7 +87,7 @@ class Keeper:
         self.state = self.store.state() or State(now, seen={card: at for card, at in self.store.seen.items() if now - at < MEMORY})
         self.store.missed(OWN, self.state.at, now)
         self._saved = datetime.min.replace(tzinfo=now.tzinfo)
-        self._ahead: tuple[object, datetime, tuple[Next, ...]] | None = None
+        self._ahead: tuple[object, datetime, tuple[Next, ...], frozenset[str]] | None = None
         #: The sources and titles of what has hung there today.
         self._today, self._were = now.date(), self._hung_today(now)
 
@@ -336,28 +336,33 @@ class Keeper:
             return core.soon(state, now + within, lambda at: _awake(quiet, at), self.sources, settings, one)
 
     def next(self, state: State) -> tuple[Next, ...]:
+        return self.ahead(state)[0]
+
+    def ahead(self, state: State) -> tuple[tuple[Next, ...], frozenset[str]]:
         """From this state on the next cards, and when each of those that wait goes up. It is the same calculation run forward, so it is
-        what will be."""
+        what will be. Then the cards that wait and never go up, because their time is over before."""
         with self._looking:
             with self._lock:
                 now, settings, quiet = self.clock(), self.settings, self.quiet
             mark = _mark(state), settings, quiet, self._known()
             if self._ahead and self._ahead[0] == mark:
-                _, since, found_then = self._ahead
-                if timedelta(0) <= now - since < (FRESH if found_then and now < found_then[0].at else DUE):
-                    return found_then
+                _, since, coming, gone = self._ahead
+                if timedelta(0) <= now - since < (FRESH if coming and now < coming[0].at else DUE):
+                    return coming, gone
             waiting = {held.card.key for held in (*state.interrupted, *state.line)}
-            found = list[Next]()
+            found, lost = list[Next](), set[str]()
             for later in core.ahead(state, now + FAR, lambda at: _awake(quiet, at), self.sources, settings):
                 card = later.shown.card if later.shown and later.awake else None
                 key = card.key if card else ""
                 if len(found) < NEXT or key in waiting:
                     found.append(Next(later.at.astimezone(now.tzinfo), card, later.awake, card is not None and later.why is Why.BACK))
-                waiting &= {held.card.key for held in (*later.interrupted, *later.line)}
+                still = waiting & {held.card.key for held in (*later.interrupted, *later.line)}
+                lost |= waiting - still - {key}
+                waiting = still
                 if len(found) >= NEXT and not waiting:
                     break
-            self._ahead = mark, now, tuple(found)
-            return self._ahead[2]
+            self._ahead = mark, now, tuple(found), frozenset(lost)
+            return self._ahead[2], self._ahead[3]
 
     def _known(self) -> tuple[object, ...]:
         """What the sources know of. If somebody has read the same weather again that is nothing new."""
