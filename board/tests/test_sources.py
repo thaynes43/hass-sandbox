@@ -10,7 +10,7 @@ from datetime import datetime, time, timedelta
 import pytest
 
 from boardkeeper.card import Card, Level, Seen, Setting, Source
-from boardkeeper.core import State, ahead, show
+from boardkeeper.core import State, Why, ahead, show
 from boardkeeper.flaps import EMPTY, picture, plain, words
 from boardkeeper.house import WET, Event, House, Menu, SchoolDay, Unread, Weather
 from boardkeeper.sources.birthday import Birthday
@@ -204,7 +204,7 @@ def test_a_look_at_a_reminder_before_its_time_does_not_use_it_up(later: float) -
     day.state = show(day.state, next(card for card in coming if card.level is Level.REMINDER))
     day.look(day.now + timedelta(seconds=later))
     day.run(3 * 60)
-    assert [round(minute) for minute, key, _ in day.went_up if key and key.startswith("reminder")] == [150, 170]
+    assert [round(minute) for minute, _, why in day.went_up if why == Why.REMINDER] == [150, 170]
 
 
 def test_a_reminder_counts_the_minutes_and_comes_twice() -> None:

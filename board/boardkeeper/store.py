@@ -343,6 +343,7 @@ def _told(state: State) -> dict[str, Any]:
         "at": state.at.isoformat(), "shown": state.shown and _told_held(state.shown), "why": state.why.name,
         "interrupted": [_told_held(held) for held in state.interrupted], "line": [_told_held(held) for held in state.line],
         "done": _told_times(state.done), "last": _told_times(state.last), "calm": state.calm.total_seconds(), "awake": state.awake,
+        "turned": state.turned.isoformat(),
     }  # fmt: skip
 
 
@@ -352,7 +353,7 @@ def _state(told: Mapping[str, Any] | None, seen: Seen) -> State | None:
     return State(
         datetime.fromisoformat(told["at"]), told["shown"] and _held(told["shown"]), Why[told["why"]],
         tuple(map(_held, told["interrupted"])), tuple(map(_held, told["line"])), _times(told["done"]), seen, _times(told["last"]),
-        timedelta(seconds=told["calm"]), told["awake"])  # fmt: skip
+        timedelta(seconds=told["calm"]), told["awake"], datetime.fromisoformat(told.get("turned", told["at"])))  # fmt: skip
 
 
 def _told_times(times: Mapping[str, datetime]) -> dict[str, str]:

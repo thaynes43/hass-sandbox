@@ -8,7 +8,7 @@ from typing import cast
 
 import pytest
 
-from boardkeeper.card import Card, Level, Seen, Setting
+from boardkeeper.card import SHOWN, Card, Level, Seen, Setting
 from boardkeeper.core import State, Why, ahead, earlier, remove, show, show_next, soon
 from boardkeeper.flaps import EMPTY, Cells
 from tests.day import MORNING, NIGHT, TICK, ZONE, Day, Told, clock, flaps, message
@@ -617,17 +617,243 @@ def test_the_clock_does_not_come_for_a_moment_only(tram: float, clocks: int) -> 
 def test_what_comes_soon_lets_nothing_else_go_before_it() -> None:
     day = Day([clock(), Told("picture"), Told("tram", Level.ITS_TIME, 5, between=(5, 60)), Told("bus", Level.ITS_TIME, 5, between=(10.25, 50))])
     day.run(12)
-    assert [key for _, key, _ in day.went_up] == ["clock", "tram", "clock", "bus"]
+    assert day.went_up == [(0, "clock", Why.CLOCK), (5, "tram", Why.ITS_TIME), (10.25, "bus", Why.ITS_TIME)]  # the tram stays for these seconds
 
 
-def test_a_reminder_does_not_turn_its_flaps_right_before_it_ends() -> None:
-    """A reminder counts each minute, and its last one begins with its end."""
-    countdown = Told("bus", Level.REMINDER, 5, between=(10.25, 60), drawn=lambda _card, now, _hung: flaps(20 + now.minute))
-    day, seen = Day([Told("picture", minutes=60), countdown]), list[int]()
+@pytest.mark.parametrize("known, comes", [(0.25, 0.5), (0.5, 0.5), (3, 3)])
+def test_by_itself_the_board_does_not_turn_twice_within_half_a_minute(known: float, comes: float) -> None:
+    """Nobody knew that the bus comes, and the clock has just turned to the next five minutes."""
+    bus = Told("bus", Level.REMINDER, 5, between=(0, 0))
+    day = Day([clock(), bus])
+    day.run(5)
+    assert day.state.cells == flaps(2)
+    while day.minute < 9:
+        bus.between = (0, 60 if day.minute + 0.25 >= 5 + known else 0)
+        day.look(day.now + TICK)
+    assert day.went_up == [(0, "clock", Why.CLOCK), (5 + comes, "bus", Why.REMINDER)]
+
+
+def test_flaps_that_have_just_turned_stay_for_half_a_minute() -> None:
+    """The weather was read again right after it went up."""
+    sky = Told("weather", Level.ITS_TIME, 20, between=(0, 60), drawn=lambda _card, now, _hung: flaps(5 if now < MORNING + timedelta(seconds=15) else 6))
+    day = Day([sky])
+    day.look()
+    day.look(MORNING + timedelta(seconds=15))
+    assert day.state.cells == flaps(5)
+    day.look(MORNING + timedelta(seconds=30))
+    assert day.state.cells == flaps(6)
+
+
+def test_a_fault_is_told_while_the_flaps_stay() -> None:
+    def fails(_card: Card, now: datetime, _hung: timedelta) -> Cells:
+        if now > MORNING:
+            raise OSError("no answer")
+        return flaps(5)
+
+    day = Day([clock(), Told("weather", Level.ITS_TIME, 20, drawn=fails)])
+    day.look()
+    day.look(MORNING + timedelta(seconds=15))
+    assert day.shown == "weather" and day.state.faults
+    day.look(MORNING + timedelta(seconds=30))
+    assert day.shown == "clock"
+
+
+@pytest.mark.parametrize("known, then", [(True, [(0, "weather"), (5.25, "bus")]), (False, [(0, "weather"), (5, None), (5.5, "bus")])])
+def test_without_a_clock_a_black_board_is_a_turn_too(known: bool, then: list[tuple[float, str | None]]) -> None:
+    bus = Told("bus", Level.REMINDER, 5, between=(5.25, 60 if known else 0))
+    day = Day([Told("weather", Level.ITS_TIME, 5, between=(0, 5)), bus])
+    day.run(5)
+    bus.between = (5.25, 60)
+    day.run(2)
+    assert [(minute, key) for minute, key, _ in day.went_up] == then
+
+
+@pytest.mark.parametrize("sources, then", [([], None), ([clock()], "clock")])
+def test_what_a_person_takes_away_goes_at_once_and_what_comes_then_stays_for_half_a_minute(sources: list[Told], then: str | None) -> None:
+    day = Day([Told("weather", Level.ITS_TIME, 5, between=(0, 5)), Told("bus", Level.REMINDER, 5, between=(2.25, 60)), *sources])
+    day.run(2)
+    day.state = remove(day.state, "weather")
+    day.run(2)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "weather"), (2, then), (2.5, "bus")]
+
+
+def test_a_reminder_comes_back_after_each_look_at_something_else() -> None:
+    day = Day([clock(), Told("bus", Level.REMINDER, 5, between=(5, 60))])
+    for minute in (6, 8):
+        day.run(minute - day.minute)
+        card = Told("weather", Level.ITS_TIME, 5).offer(day.now, {})
+        assert card
+        day.state = show(day.state, card, 1)
+    day.run(6)
+    assert [(minute, str(key).partition(SHOWN)[0]) for minute, key, _ in day.went_up] == [
+        (0, "clock"), (5, "bus"), (6, "weather"), (7, "bus"), (8, "weather"), (9, "bus"), (12, "clock")]  # fmt: skip
+
+
+@pytest.mark.parametrize("minutes, ends", [(2, 60), (20, 2)])
+def test_a_short_rest_ends_though_the_card_hangs_on(minutes: float, ends: float) -> None:
+    """The clock does not come for half a minute only, and the rest does not begin anew each moment."""
+    tram = Told("tram", Level.ITS_TIME, minutes, between=(0, ends), every=1)
+    day = Day([clock(), tram], {"tram": Setting(rest=timedelta(seconds=30))})
+    day.run(1)
+    tram.between = (0, 60)
+    day.run(3)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "tram 0"), (2.5, "tram 2")]
+
+
+def test_after_what_a_person_sent_the_board_does_not_turn_at_once_either() -> None:
+    day = Day([clock()])
+    day.run(1)
+    day.send(message("hello", 0.25))
+    day.run(2)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "clock"), (1, "hello"), (1.5, "clock")]
+
+
+def test_what_a_person_switches_off_goes_at_once() -> None:
+    day = Day([clock(), Told("weather", Level.ITS_TIME, 20, between=(5, 60))])
+    day.run(5)
+    day.look(day.now + timedelta(seconds=5))
+    assert day.shown == "weather"
+    day.settings["weather"] = Setting(on=False)
+    day.look()
+    assert day.shown == "clock"
+
+
+def test_what_hangs_there_when_the_board_wakes_up_stays_for_half_a_minute() -> None:
+    """It is the rest of a message from the evening. The board has turned from black to it."""
+    waking = 23 * 60
+    day = Day([clock(), Told("bus", Level.REMINDER, 5, between=(waking + 0.25, 10_000))], sleep=NIGHT)
+    day.look(MORNING + timedelta(hours=17))
+    day.send(message("hello", 60))
+    day.run(5)
+    day.look(MORNING + timedelta(minutes=waking - 0.25))
+    day.run(2)
+    assert day.went_up[-1] == (waking + 0.5, "bus", Why.REMINDER)
+
+
+def test_what_waits_for_half_a_minute_takes_nothing_from_what_hangs_there() -> None:
+    """The rest of the weather does not begin when the bus wants to come, but at its own end."""
+    sky = Told("weather", Level.ITS_TIME, 20, between=(0, 60), drawn=lambda _card, now, _hung: flaps(5 if now.minute < 5 else 6))
+    day = Day([clock(), sky, Told("bus", Level.REMINDER, 5, between=(5.25, 60))])
+    day.run(5.25)
+    assert day.shown == "weather" and not day.state.done and not day.state.last
+    day.run(20)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "weather"), (5.5, "bus"), (10.5, "weather"), (25, "clock")]
+
+
+def test_a_look_ahead_ends_even_if_the_state_stands_still(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = iter(range(100))
+
+    def still(state: State, *_: object) -> State:
+        next(calls)
+        return state
+
+    day = Day([clock()])
+    monkeypatch.setattr("boardkeeper.core.step", still)
+    assert list(ahead(day.state, MORNING + timedelta(hours=1), day.awake, day.sources, {})) == [] and next(calls) == 60
+
+
+def test_a_person_waits_for_nothing() -> None:
+    day = Day([clock()])
+    day.run(5)
+    day.send(message("one", 10))
+    assert day.shown == "one" and day.state.cells == flaps(1)
+    day.look(day.now + timedelta(seconds=5))
+    day.send(message("two", 10))
+    assert day.shown == "two"
+    day.look(day.now + timedelta(seconds=5))
+    day.state = remove(remove(day.state, "one"), "two")
+    day.look()
+    assert day.shown == "clock"
+
+
+@pytest.mark.parametrize("firm, then", [(10, [(60, "bus 50"), (65, "clock")]), (0, [(50, "bus 50"), (55, "clock")])])
+def test_nothing_covers_a_card_right_before_its_end_if_it_says_so(firm: float, then: list[tuple[float, str]]) -> None:
+    """The bus at 20 may, the one at 50 may not. It comes when the other one is over."""
+    leave = Told("leave", Level.ITS_TIME, 60, between=(0, 60), firm=firm)
+    day = Day([clock(), leave, *(Told(f"bus {minute}", Level.REMINDER, 5, between=(minute, 70)) for minute in (20, 50))])
+    day.run(68)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "leave"), (20, "bus 20"), (25, "leave"), *then]
+
+
+def test_a_card_that_nothing_covers_takes_its_place_when_its_last_minutes_begin() -> None:
+    leave = Told("leave", Level.ITS_TIME, 60, between=(0, 60), firm=10)
+    day = Day([clock(), leave, Told("bus", Level.REMINDER, 5, between=(47, 70))])
+    day.run(58)
+    assert day.state.shown and day.state.shown.this_time == timedelta(minutes=8)
+    day.run(8)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "leave"), (47, "bus"), (50, "leave"), (60, "bus"), (62, "clock")]
+
+
+def test_what_a_person_sends_covers_it_all_the_same_and_it_comes_back_until_its_end() -> None:
+    """Also if it was there for three quarters of its time. A reminder waits, because it would only take time from both."""
+    day = Day([clock(), Told("leave", Level.ITS_TIME, 60, between=(0, 60), firm=10), Told("bus", Level.REMINDER, 5, between=(57, 70))])
+    day.run(56)
+    day.send(message("hello", 2))
+    day.run(8)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "leave"), (56, "hello"), (58, "leave"), (60, "bus")]
+
+
+@pytest.mark.parametrize("sent, wait, look, buses, then", [
+    (51, False, 52, [], [(51, "hello"), (52, "weather"), (53, "hello"), (60, "clock")]),
+    (49, False, None, [48], [(48, "bus 48"), (53, "hello"), (61, "clock")]),
+    (45, False, None, [47, 51], [(45, "hello"), (47, "bus 47"), (52, "hello"), (58, "leave"), (60, "bus 51"), (65, "clock")]),
+    (52.5, True, 52, [], [(52, "weather"), (53, "hello"), (61, "clock")])])  # fmt: skip
+def test_what_a_person_sent_goes_before_it_also_if_it_waits_or_was_interrupted(
+    sent: float, wait: bool, look: float | None, buses: list[int], then: list[tuple[float, str]]) -> None:  # fmt: skip
+    leave = Told("leave", Level.ITS_TIME, 60, between=(0, 60), firm=10)
+    day = Day([clock(), leave, *(Told(f"bus {minute}", Level.REMINDER, 5, between=(minute, 70)) for minute in buses)])
+    acts = [(sent, message("hello", 8), wait), *([(look, message("weather", 1), False)] if look else [])]
+    for minute, card, waits in sorted(acts, key=lambda act: act[0]):
+        day.run(minute - day.minute)
+        day.send(card, waits)
+    day.run(66 - day.minute)
+    assert [(minute, key) for minute, key, _ in day.went_up][1:] == then
+
+
+def test_somebody_who_wants_to_see_it_now_has_it_until_its_end() -> None:
+    day = Day([clock(), Told("leave", Level.ITS_TIME, 60, between=(0, 60), firm=10), Told("bus", Level.REMINDER, 5, between=(48, 70))])
+    day.run(49)
+    day.state = show_next(day.state, "leave")
+    day.run(9)
+    assert day.state.shown and day.state.shown.this_time == timedelta(minutes=9)
+    day.run(3)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "leave"), (48, "bus"), (49, "leave"), (60, "bus")]
+
+
+@pytest.mark.parametrize("setting", [Setting(), Setting(minutes=5)])
+def test_it_is_there_until_its_end_whatever_its_minutes_say(setting: Setting) -> None:
+    """Or its time would be over before its last minutes begin."""
+    leave = Told("leave", Level.ITS_TIME, 20, between=(0, 60), firm=10)
+    day = Day([clock(), leave, Told("bus", Level.REMINDER, 5, between=(52, 60))], {"leave": setting})
+    day.run(61)
+    assert [(minute, key) for minute, key, _ in day.went_up] == [(0, "leave"), (60, "clock")]
+
+
+def test_a_look_at_it_is_a_look_like_any_other() -> None:
+    """A reminder covers it, and what is left of it after another tap is not worth it."""
+    leave = Told("leave", Level.ITS_TIME, 60, between=(0, 60), firm=10)
+    day = Day([clock(), Told("bus", Level.REMINDER, 5, between=(21.5, 40)), leave], settings={"leave": Setting(on=False)})
+    for minute, look in ((21, 5), (55, 1)):
+        day.run(minute - day.minute)
+        card = leave.offer(day.now, {})
+        assert card
+        day.state = show(day.state, card, look)
+        day.run(0.5)
+    day.send(message("hello", 1))
+    day.run(3)
+    keys = [str(key).partition(SHOWN)[0] for _, key, _ in day.went_up]
+    assert keys == ["clock", "leave", "bus", "leave", "clock", "leave", "hello", "clock"]
+
+
+@pytest.mark.parametrize("others, before", [([Told("picture", minutes=60)], 2), ([], 0)])
+def test_a_reminder_does_not_turn_its_flaps_right_before_it_ends(others: list[Told], before: int) -> None:
+    """A reminder counts each minute, and its last one begins with its end. Without a picture the board is black before and after it."""
+    countdown = Told("bus", Level.REMINDER, 5, between=(10.25, 15.25), drawn=lambda _card, now, _hung: flaps(20 + now.minute))
+    day, seen = Day([*others, countdown]), list[int]()
     while day.minute < 20:
         day.run(0.25)
         seen += [day.state.cells[0][0]] if [day.state.cells[0][0]] != seen[-1:] else []
-    assert seen == [2, 30, 31, 32, 33, 34, 2]
+    assert seen == [before, 30, 31, 32, 33, 34, before]
 
 
 def test_the_clock_turns_a_little_later_if_what_should_have_come_does_not() -> None:
