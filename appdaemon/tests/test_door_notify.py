@@ -1237,3 +1237,222 @@ class TestStableNotificationImage:
         assert kwargs["data"]["image"] == "/media/local/detection-summary/garage/r-push.png"
         assert "One person walked to the car." in kwargs["message"]
         assert app._door_already_sent_run("r-push", "cover.wagoneer")
+
+
+# ---------------------------------------------------------------------------
+# OP1542: a run finalized with no bundle must not hold the push back
+# ---------------------------------------------------------------------------
+
+_WAGONEER = "cover.ratgdov25i_dbfa50_door"
+_TESLA = "cover.ratgdov25i_4a0325_door"
+_RUN_PUBLISHED = "a6828bfe-daf7-4857-99a3-80d8645646cb"
+_RUN_SKIPPED = "527441c0-828d-41b1-b9cc-4d5f137a8063"
+_PHONES = [
+    "notify.mobile_app_toms_iphone_15_pro",
+    "notify.mobile_app_toms_iphone_air",
+    "notify.mobile_app_kellies_iphone_air",
+]
+
+
+def _et(clock: str) -> float:
+    """Epoch of an ET wall-clock time on 2026-12-28 (EST, UTC-5): 10:00:00 ET = 1798470000."""
+    h, m, s = clock.split(":")
+    return 1798470000.0 + (int(h) - 10) * 3600 + int(m) * 60 + float(s)
+
+
+class _Clock:
+    """Fake time.time(); tests move it by hand, nothing sleeps."""
+
+    def __init__(self, t: float):
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def _forbid(*a, **kw):
+    raise AssertionError(f"unexpected wait: args={a} kwargs={kw}")
+
+
+def _logged(app, text: str) -> bool:
+    return any(text in str(c.args[0]) for c in app.log.call_args_list if c.args)
+
+
+class TestSkippedRunDoesNotDelayTheAlert:
+    """OP1542: on 2026-12-28 two garage alerts waited 180 s for run 527441c0, which was skipped."""
+
+    def _app(self, monkeypatch, clock: _Clock) -> DoorNotify:
+        monkeypatch.setattr(sys.modules["door_notify.door_notify"].time, "time", clock)
+        monkeypatch.setattr(sys.modules["door_notify.door_notify"].threading, "Thread", _ImmediateThread)
+        app = _make_app(
+            dict(
+                _GARAGE_AI_ARGS,
+                doors=[_TESLA, _WAGONEER],
+                door_names={_WAGONEER: "Wagoneer Garage Door", _TESLA: "Tesla Garage Door"},
+                notify_services=list(_PHONES),
+            )
+        )
+
+        def _run_in(cb, delay, **kw):
+            if delay == 0:  # the push, scheduled back on the AppDaemon thread
+                cb(kw)
+                return "now"
+            return f"timer-{kw.get('entity_id')}"
+
+        app.run_in.side_effect = _run_in
+        app.sent_at = []
+        app.call_service.side_effect = lambda *a, **kw: app.sent_at.append((clock.t, a, kw))
+        return app
+
+    def test_replay_2026_12_28_sends_at_once_with_the_published_image(self, tmp_path, monkeypatch):
+        """Times and run_ids from the AppDaemon log. Any store wait fails the test."""
+        clock = _Clock(_et("10:03:08.03"))
+        store = _real_store(tmp_path, monkeypatch)
+        app = self._app(monkeypatch, clock)
+
+        def at(t: str, fn, *args):
+            clock.t = _et(t)
+            fn(*args)
+
+        at(
+            "10:03:08.03",
+            app._on_detection_summary_run_started,
+            "detection_summary/run_started",
+            {"bundle_key": "garage", "run_id": _RUN_PUBLISHED, "started_ts": _et("10:03:08.03")},
+            {},
+        )
+        at("10:03:36.99", app._on_door_state, _WAGONEER, "state", "opening", "open", {})
+        at("10:03:48.79", app._on_door_state, _TESLA, "state", "opening", "open", {})
+        at("10:04:33.86", app._on_door_state, _WAGONEER, "state", "closing", "closed", {})
+        at("10:04:56.36", app._on_door_state, _TESLA, "state", "closing", "closed", {})
+        # a6828bfe captured until 10:05:25 and published its run image at 10:07:20.
+        at(
+            "10:07:20.12",
+            store.publish_bundle,
+            "garage",
+            _garage_bundle(_RUN_PUBLISHED, _et("10:07:20.12"), capture_ended=_et("10:05:25.85")),
+        )
+        at(
+            "10:09:05.13",
+            app._on_detection_summary_run_started,
+            "detection_summary/run_started",
+            {"bundle_key": "garage", "run_id": _RUN_SKIPPED, "started_ts": _et("10:09:05.13")},
+            {},
+        )
+        # It started more than 305 s after both doors' first events, so neither adopted it.
+        assert app._pending[_WAGONEER]["ai_run_id"] is None
+        assert app._pending[_TESLA]["ai_run_id"] is None
+
+        # 10:09:34 Wagoneer's 300 s consolidation ends; 527441c0 is still processing.
+        at("10:09:34.26", app._on_delay_expired, {"entity_id": _WAGONEER})
+        # 10:09:38 527441c0 is finalized with no bundle (best_person_score 0 < 2).
+        at("10:09:38.60", store.mark_run_skipped, "garage", _RUN_SKIPPED)
+        # 10:09:56 Tesla's consolidation ends.
+        at("10:09:56.37", app._on_delay_expired, {"entity_id": _TESLA})
+
+        assert len(app.sent_at) == 2 * len(_PHONES)
+        wagoneer, tesla = app.sent_at[: len(_PHONES)], app.sent_at[len(_PHONES):]
+        for pushes, sent, door in ((wagoneer, "10:09:34.26", "Wagoneer"), (tesla, "10:09:56.37", "Tesla")):
+            assert sorted(a[0] for _, a, _ in pushes) == sorted(s.replace(".", "/", 1) for s in _PHONES)
+            for when, _args, kw in pushes:
+                assert when == _et(sent)  # no wait at all, not 180 s
+                assert kw["title"] == f"{door} Garage Door Opened & Closed"
+                assert kw["data"]["image"] == _RUN_URL.format(run_id=_RUN_PUBLISHED)
+                assert "One person walked to the car." in kw["message"]
+        assert _logged(app, f"run_id={_RUN_SKIPPED} is still processing; using run_id={_RUN_PUBLISHED}")
+        assert _logged(app, f"run_id={_RUN_SKIPPED} was finalized with no bundle; not waiting for it")
+
+    def test_wait_ends_when_the_awaited_run_is_skipped_mid_wait(self, tmp_path, monkeypatch):
+        """Nothing published in the window: the skip ends the wait and the push goes text-only."""
+        clock = _Clock(_et("10:09:34.26"))
+        store = _real_store(tmp_path, monkeypatch, forbid_waits=False)
+        monkeypatch.setattr(store, "wait_for_bundle", _forbid)  # nor a window wait after it
+        app = self._app(monkeypatch, clock)
+        app._latest_run_started = {"garage": {"run_id": _RUN_SKIPPED, "started_ts": _et("10:09:05.13")}}
+        waits = []
+
+        def _skip_arrives(timeout=None):
+            waits.append(timeout)
+            clock.t = _et("10:09:38.60")
+            store.mark_run_skipped("garage", _RUN_SKIPPED)
+
+        store._cv.wait = _skip_arrives
+        got = app._get_detection_summary(_et("10:03:31.99"), _et("10:09:34.26"), door_entity_id=_WAGONEER)
+
+        assert got is None
+        assert waits == [pytest.approx(180.0)]
+        assert clock.t == _et("10:09:38.60")  # ended 4 s in
+        assert _logged(app, f"run_id={_RUN_SKIPPED} was finalized with no bundle after")
+        assert _logged(app, "no newer run is processing; not waiting bundle_key=garage")
+
+    @pytest.mark.parametrize("attached", [True, False])
+    def test_run_that_finishes_is_still_awaited_and_attached(self, tmp_path, monkeypatch, attached):
+        clock = _Clock(_et("10:09:34.26"))
+        store = _real_store(tmp_path, monkeypatch, forbid_waits=False)
+        monkeypatch.setattr(store, "wait_for_bundle", _forbid)
+        # An earlier event's run, published before this window and already sent: not a candidate.
+        store.publish_bundle("garage", _garage_bundle("r-earlier", _et("09:40:00")))
+        store.mark_consumed("garage", "r-earlier")
+        app = self._app(monkeypatch, clock)
+        app._latest_run_started = {"garage": {"run_id": _RUN_SKIPPED, "started_ts": _et("10:09:05.13")}}
+        waits = []
+
+        def _publish_arrives(timeout=None):
+            waits.append(timeout)
+            clock.t = _et("10:11:04.26")
+            store.publish_bundle(
+                "garage", _garage_bundle(_RUN_SKIPPED, clock.t, capture_ended=_et("10:09:27.05"))
+            )
+
+        store._cv.wait = _publish_arrives
+        got = app._get_detection_summary(
+            _et("10:03:31.99"),
+            _et("10:09:34.26"),
+            preferred_run_id=_RUN_SKIPPED if attached else None,
+            door_entity_id=_WAGONEER,
+        )
+
+        assert got is not None and got["run_id"] == _RUN_SKIPPED
+        assert got["image"] == _RUN_URL.format(run_id=_RUN_SKIPPED)
+        assert len(waits) == 1
+        assert clock.t - _et("10:09:34.26") == pytest.approx(90.0)
+        assert store.get_bundle_by_run_id("garage", _RUN_SKIPPED) is None  # consumed
+
+    def test_attached_run_still_processing_also_yields_to_a_published_run(self, tmp_path, monkeypatch):
+        clock = _Clock(_et("10:09:34.26"))
+        store = _real_store(tmp_path, monkeypatch)
+        store.publish_bundle(
+            "garage", _garage_bundle(_RUN_PUBLISHED, _et("10:07:20.12"), capture_ended=_et("10:05:25.85"))
+        )
+        app = self._app(monkeypatch, clock)
+
+        got = app._get_detection_summary(
+            _et("10:03:31.99"), _et("10:09:34.26"), preferred_run_id=_RUN_SKIPPED, door_entity_id=_WAGONEER
+        )
+
+        assert got is not None and got["run_id"] == _RUN_PUBLISHED
+        assert store.get_bundle_by_run_id("garage", _RUN_PUBLISHED) is None  # consumed
+
+    def test_skipped_run_with_a_newer_run_processing_keeps_the_window_wait(self, tmp_path, monkeypatch):
+        """Only "no run is processing" skips the window wait; a newer run may still publish."""
+
+        class _StopAtWindowWait(Exception):
+            pass
+
+        clock = _Clock(_et("10:09:34.26"))
+        store = _real_store(tmp_path, monkeypatch, forbid_waits=False)
+        monkeypatch.setattr(store, "wait_for_run_id", _forbid)
+
+        def _stop(*a, **kw):
+            raise _StopAtWindowWait
+
+        monkeypatch.setattr(store, "wait_for_bundle", _stop)
+        store.mark_run_skipped("garage", _RUN_SKIPPED)
+        app = self._app(monkeypatch, clock)
+        app._latest_run_started = {"garage": {"run_id": "r-newer", "started_ts": _et("10:09:30.00")}}
+
+        with pytest.raises(_StopAtWindowWait):
+            app._get_detection_summary(
+                _et("10:03:31.99"), _et("10:09:34.26"), preferred_run_id=_RUN_SKIPPED, door_entity_id=_WAGONEER
+            )
+        assert _logged(app, f"run_id={_RUN_SKIPPED} was finalized with no bundle; not waiting for it")

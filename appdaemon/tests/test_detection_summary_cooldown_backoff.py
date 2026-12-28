@@ -329,6 +329,58 @@ class TestComputeBackoffCooldownIntegration:
         assert app._effective_cooldown_s == 60.0
         assert app._last_image_generated_ts == 12345.0
 
+    def _initialized_app(self) -> DetectionSummary:
+        with patch("detection_summary_app.manager.HAProvisioner") as MockProv:
+            mock_prov = AsyncMock()
+            mock_prov.ensure_helper.return_value = False
+            mock_prov._helper_slug = MagicMock(return_value="garage_detection_summary")
+            MockProv.return_value = mock_prov
+            with patch("providers.secrets.resolve_secret", return_value="test-key"):
+                app = self._make_app(self._minimal_args())
+                app.initialize()
+        return app
+
+    def test_b4b_skipped_run_wakes_store_waiters(self):
+        """OP1542: a run finalized with no bundle tells the store, so a waiter stops at once."""
+        app = self._initialized_app()
+        app._active = MagicMock()
+        app._active.capture.run_id = "527441c0"
+        app._active.bundle = None
+
+        with patch("detection_summary_app.manager.DETECTION_SUMMARY_STORE") as mock_store:
+            app._finalize({"run_id": "527441c0"})
+
+        mock_store.mark_run_skipped.assert_called_once_with("garage", "527441c0")
+        mock_store.publish_bundle.assert_not_called()
+        assert app._active is None and app._in_flight is False
+
+    def test_b4c_store_failure_on_skip_still_finalizes(self):
+        app = self._initialized_app()
+        app._effective_cooldown_s = 240.0
+        app._active = MagicMock()
+        app._active.capture.run_id = "run-x"
+        app._active.bundle = None
+
+        with patch("detection_summary_app.manager.DETECTION_SUMMARY_STORE") as mock_store:
+            mock_store.mark_run_skipped.side_effect = RuntimeError("boom")
+            app._finalize({"run_id": "run-x"})
+
+        assert app._effective_cooldown_s == 60.0
+        assert app._active is None and app._in_flight is False
+        assert any("failed to mark run_id=run-x skipped" in str(c.args[0]) for c in app.log.call_args_list)
+
+    def test_b4d_published_run_is_not_marked_skipped(self):
+        app = self._initialized_app()
+        app._active = MagicMock()
+        app._active.capture.run_id = "a6828bfe"
+        app._active.bundle = {"bundle": "data", "created_at_epoch": 100.0}
+
+        with patch("detection_summary_app.manager.DETECTION_SUMMARY_STORE") as mock_store:
+            app._finalize({"run_id": "a6828bfe"})
+
+        mock_store.publish_bundle.assert_called_once()
+        mock_store.mark_run_skipped.assert_not_called()
+
     def test_b5_cooldown_skip_logs_warning(self):
         import time as time_module
 

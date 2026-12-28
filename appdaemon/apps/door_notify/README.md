@@ -71,6 +71,8 @@ When `ai_enabled: true`, the app coordinates with `detection_summary_app` via:
    - Capture time is used, not publish time. A slow run can publish after the next event begins even though it only saw the previous one.
    - A door never sends a run its own previous notification already sent. The app keeps a bounded per-door record of sent runs.
    - A consumed run captured before this event, or one already sent for this door, goes straight to the window search instead of a full-timeout wait.
+   - While the chosen run is still processing, a run already published in this notification's window (and usable under the rules above) is sent at once instead of waiting. The chosen run might be skipped (OP1542).
+   - A run finalized with no bundle (skipped because no person or animal scored high enough, or its build failed) ends the wait at once. DetectionSummary marks it skipped in the store, and the store wakes every waiter. The window search follows. If it finds nothing and no newer run is processing, the push goes out without the window wait (OP1542).
 2. **Window-based** (fallback): Searches the bundle store for bundles created within the door event time window. It prefers unconsumed bundles, and also accepts one consumed for this event under the same rules, so two doors searching at once both get it. If a `run_started` arrives during the wait, it switches to waiting for that run.
 
 The generated illustration is attached as an image in the push notification. The attachment is the run's own image,

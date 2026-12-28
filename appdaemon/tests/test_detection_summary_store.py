@@ -84,3 +84,100 @@ def test_get_bundle_by_run_id_respects_include_consumed():
         assert got is not None
         assert got["run_id"] == "a"
 
+
+
+# --- OP1542: a run finalized without a bundle ends wait_for_run_id at once ---------
+
+
+def _store(td: str, *, max_bundles_per_key: int = 50) -> DetectionSummaryStore:
+    return DetectionSummaryStore(
+        config=StoreConfig(state_path=Path(td) / "store.json", max_bundles_per_key=max_bundles_per_key)
+    )
+
+
+def test_wait_for_run_id_returns_none_at_once_for_a_run_already_skipped():
+    with TemporaryDirectory() as td:
+        store = _store(td)
+        store.mark_run_skipped("garage", "527441c0")
+
+        def _no_wait(*a, **kw):
+            raise AssertionError("waited for a run that was already skipped")
+
+        store._cv.wait = _no_wait
+        assert store.wait_for_run_id("garage", "527441c0", timeout_s=180, include_consumed=True) is None
+        assert store.run_skipped("garage", "527441c0")
+
+
+def test_skip_during_the_wait_wakes_the_waiter_with_no_bundle():
+    """No threads or sleeps: the skip lands while the waiter is inside its wait."""
+    with TemporaryDirectory() as td:
+        store = _store(td)
+        waits = []
+
+        def _skip_arrives(timeout=None):
+            waits.append(timeout)
+            store.mark_run_skipped("garage", "r-skip")
+
+        store._cv.wait = _skip_arrives
+        assert store.wait_for_run_id("garage", "r-skip", timeout_s=180) is None
+        assert len(waits) == 1 and waits[0] > 170
+
+
+def test_skip_wakes_a_waiter_blocked_on_another_thread():
+    """The real condition variable: a blocked 180 s waiter returns as soon as the run is skipped."""
+    import threading
+
+    with TemporaryDirectory() as td:
+        store = _store(td)
+        in_wait = threading.Event()
+        real_wait = store._cv.wait
+
+        def _wait_and_signal(timeout=None):
+            in_wait.set()  # still holding the lock; mark_run_skipped can only run once we release it
+            return real_wait(timeout)
+
+        store._cv.wait = _wait_and_signal
+        out = {}
+
+        def _waiter():
+            t = time.monotonic()
+            out["got"] = store.wait_for_run_id("garage", "r-skip", timeout_s=180)
+            out["elapsed"] = time.monotonic() - t
+
+        th = threading.Thread(target=_waiter, daemon=True)
+        th.start()
+        assert in_wait.wait(timeout=10)
+        store.mark_run_skipped("garage", "r-skip")
+        th.join(timeout=10)
+
+        assert not th.is_alive()
+        assert out["got"] is None
+        assert out["elapsed"] < 10
+
+
+def test_a_published_run_is_still_returned_and_other_runs_are_not_skipped():
+    with TemporaryDirectory() as td:
+        store = _store(td)
+        store.publish_bundle("garage", _bundle("a6828bfe", 1000.0, 8))
+        store.mark_run_skipped("garage", "527441c0")
+
+        got = store.wait_for_run_id("garage", "a6828bfe", timeout_s=0)
+        assert got is not None and got["run_id"] == "a6828bfe"
+        assert not store.run_skipped("garage", "a6828bfe")
+        # Skips are per bundle_key.
+        assert not store.run_skipped("front_door", "527441c0")
+
+
+def test_skipped_runs_are_bounded_per_key_and_not_persisted():
+    with TemporaryDirectory() as td:
+        store = _store(td, max_bundles_per_key=3)
+        for i in range(5):
+            store.mark_run_skipped("garage", f"r{i}")
+        assert not store.run_skipped("garage", "r0")
+        assert not store.run_skipped("garage", "r1")
+        assert all(store.run_skipped("garage", f"r{i}") for i in (2, 3, 4))
+        # Memory only: the state file is not written for a skip.
+        assert not (Path(td) / "store.json").exists()
+        # An empty run_id is ignored.
+        store.mark_run_skipped("garage", "")
+        assert not store.run_skipped("garage", "")
