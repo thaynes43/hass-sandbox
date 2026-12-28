@@ -97,7 +97,7 @@ def _forms(keeper: Keeper, board: Board, kinds: list[Kind]) -> list[dict[str, An
     """The quiet hours and each kind of card, for the page of the automations."""
     now, (start, end) = keeper.wall(), keeper.hours.get(QUIET, _NIGHT)
     rows: list[dict[str, Any]] = [{
-        "auto": QUIET, "name": "Quiet hours", "frame": None, "next": None, "on": board.quiet is not None, "rev": token(board.quiet), "show": "",
+        "auto": QUIET, "name": "Quiet hours", "frame": None, "next": None, "on": board.quiet is not None, "rev": token(board.quiet), "show": "", "off": "Turn off?",
         "about": f"The board sleeps from {of_day(start)} to {of_day(end)}." if board.quiet else "The board never sleeps.",
         "settings": {"from": start, "to": end}, "fields": _FIELDS[-2:],
     }]
@@ -108,7 +108,7 @@ def _forms(keeper: Keeper, board: Board, kinds: list[Kind]) -> list[dict[str, An
             about.append(f"Only from {of_day(hours[0])} to {of_day(hours[1])}")
         rows.append({
             "auto": kind.token, "name": kind.name, "frame": None, "next": int(coming[0].timestamp()) if coming else None,
-            "on": kind.setting["on"], "rev": kind.rev, "show": "Show 1 min",
+            "on": kind.setting["on"], "rev": kind.rev, "show": "Show 1 min", "off": "Turn off and remove?",
             "about": " · ".join(about), "settings": _setting(keeper, kind), "fields": _FIELDS,
         })
     return rows
@@ -129,8 +129,8 @@ async def _read(ctx: CardContext, keeper: Keeper) -> dict[str, Any]:
             "warn": "" if board.awake else board_ideas.ASLEEP, "waits": "",
         },
         "autos": _forms(keeper, board, kinds),
-        "stay": "Until the board sleeps",
-        "grants": ["send", *(["library"] if shelf["library"] is not None else []), "schedule", "wait"],
+        "stay": "Until the board sleeps", "after": "After this one",
+        "grants": ["send", *(["library"] if shelf["library"] is not None else []), "schedule"],
     }
 
 

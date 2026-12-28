@@ -277,4 +277,4 @@ def _plan(board: Board, now: datetime) -> dict[str, Any]:
         ("Show it now", "", None), ("Sooner", "", None), ("Later", "", None), ("Take it out", "", None),
         ("Clear the queue", "Take out all that waits?", f"empty {board.queue}" if board.waiting else None),
     ]
-    return {"why": board.why if board.awake else "", "keys": keys, "rows": rows, "all": every}
+    return {"why": board.why if board.awake else "", "tip": "Tap one, then a key", "keys": keys, "rows": rows or [{"name": "Nothing", "note": ""}], "all": every}

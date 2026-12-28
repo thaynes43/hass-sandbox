@@ -226,6 +226,15 @@ test('a failed repeat send stays unconfirmed while the old manual message is vis
   assert.deepEqual(requests, ['send', 'read', 'read'])
 })
 
+test('what the board itself answers needs no proof, and a refusal in its words is none of ours', async () => {
+  for (const [answer, done] of [[{ status: 'sent', said: 'It shows at 8:00 AM.' }, true], [{ status: 'sent', said: '' }, true], [{ status: 'refused', said: 'This board knows no school.', no: true }, false]] as const) {
+    const sent: unknown[] = []
+    const outcome = await settle(async body => { sent.push(body.op); return body.op === 'read' ? raw() : answer }, { op: 'send' }, () => assert.fail('looked for'), [1, 1], alive, now)
+    assert.deepEqual([outcome.done, outcome.said, outcome.code, outcome.read?.board.rev], [done, answer.said, undefined, read().board.rev])
+    assert.deepEqual(sent, ['send', 'read'])
+  }
+})
+
 test('a refusal is reported with one fresh reading, and leaving stops the readings', async () => {
   const sent: unknown[] = []
   const refused = await settle(async body => {
@@ -332,15 +341,15 @@ test('settings keep to the gateway bounds and send only what changed', () => {
     { key: 'low', label: 'Shortest', min: 1, max: 1440, unit: 'min', longest: 'high' },
     { key: 'high', label: 'Longest', min: 1, max: 1440, unit: 'min' },
     { key: 'min_stars', label: 'Lowest rating', min: 0, max: 5, unit: 'stars' },
-    { key: 'should_expire', label: 'Leave' },
+    { key: 'should_expire', label: 'Leave' }, { key: 'from', label: 'From' },
   ]
-  const good: Record<string, Setting> = { time_list: ['07:30', '15:00'], low: 1, high: 1440, min_stars: 0, should_expire: true }
+  const good: Record<string, Setting> = { time_list: ['07:30', '15:00'], low: 1, high: 1440, min_stars: 0, should_expire: true, from: '22:00' }
   assert.equal(settingsProblem(fields, good), '')
   assert.equal(settingsProblem(fields, { ...good, low: 1440 }), '')
   const wrong: [Record<string, Setting>, string][] = [
     [{ low: NaN }, 'Shortest must be 1 to 1440'], [{ low: 0 }, 'Shortest must be 1 to 1440'], [{ high: 1.5 }, 'Longest must be 1 to 1440'],
     [{ min_stars: 6 }, 'Lowest rating must be 0 to 5'], [{ low: 9, high: 8 }, 'Shortest is over the longest'],
-    [{ time_list: [] }, 'Keep at least one time'], [{ time_list: [''] }, 'Each time must be set and different'],
+    [{ from: '' }, 'Each time must be set and different'], [{ time_list: [] }, 'Keep at least one time'], [{ time_list: [''] }, 'Each time must be set and different'],
     [{ time_list: ['07:30', '07:30'] }, 'Each time must be set and different'],
     [{ time_list: Array.from({ length: 13 }, (_, hour) => String(hour).padStart(2, '0') + ':00') }, 'Keep to 12 times'],
   ]

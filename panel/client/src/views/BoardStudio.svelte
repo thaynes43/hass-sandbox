@@ -456,8 +456,8 @@
         {/each}
         <p class="choices"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min</p>
         {#if !saved}
-          <button type="button" class="chip" role="switch" aria-checked={stay} onclick={() => stay = !stay}>{read.stay ?? 'Then stay until replaced'}</button>
-          {#if read.can('wait')}<button type="button" class="chip" role="switch" aria-checked={later} onclick={() => later = !later}>After this one</button>{/if}
+          <button type="button" class="chip" role="switch" aria-checked={stay} onclick={() => stay = !stay}>{read.stay}</button>
+          {#if read.after}<button type="button" class="chip" role="switch" aria-checked={later} onclick={() => later = !later}>{read.after}</button>{/if}
         {/if}
       </div>
     {/if}
@@ -521,7 +521,7 @@
         {#if fold === 'border'}{@render swatches(made?.words?.border ?? border, code => made?.words ? put(made.words.text, code, true) : border = code, '')}{/if}
         {#if layout.over && !ai}<p class="fail" role="status">Lines that do not fit: {layout.over}</p>{/if}
         {#if layout.missing.length && !ai}<p class="warn" role="status">Not on the board, left blank: {layout.missing.join(' ')}</p>{/if}
-        {#if live && !read.can('wait')}
+        {#if live && !read.after}
           <p class="choices">New values every <input class="time" type="text" inputmode="numeric" maxlength="2" aria-label="Minutes between new values" value={every} onchange={pace} /> min <span class="muted">Empty: only when it is sent</span></p>
         {/if}
         {#if rows}

@@ -44,8 +44,12 @@ class Boardkeeper:
         self.go(begin)
 
     @property
+    def port(self) -> int:
+        return int(self.server.server_port)
+
+    @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.server.server_port}"
+        return f"http://127.0.0.1:{self.port}"
 
     def go(self, to: datetime | float) -> None:
         """To a time, or so many minutes on."""

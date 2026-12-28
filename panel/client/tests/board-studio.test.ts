@@ -10,7 +10,7 @@ import { layoutText } from '../src/core/board-text.ts'
 const TAPS = [
   ['BoardStudio.svelte', 'text', "''"], ['BoardStudio.svelte', 'forms', '{}'],
   ['BoardStudio.svelte', 'art', 'BLANK'], ['BoardStudio.svelte', 'picked', ''], ['BoardLibrary.svelte', 'list', ''],
-  ['BoardStudio.svelte', 'chosen', "''"], ['BoardStudio.svelte', 'subject', "''"], ['BoardStudio.svelte', 'fold', "''"], ['BoardStudio.svelte', 'sample', "''"],
+  ['BoardStudio.svelte', 'chosen', "''"], ['BoardStudio.svelte', 'subject', "''"], ['BoardStudio.svelte', 'fold', "''"], ['BoardStudio.svelte', 'later', 'false'], ['BoardStudio.svelte', 'stay', 'false'], ['BoardStudio.svelte', 'sample', "''"],
   ['BoardStudio.svelte', 'list', 'had'], ['BoardStudio.svelte', 'values', 'new Map()'], ['BoardStudio.svelte', 'every', '5'], ['BoardStudio.svelte', 'rows', ''], ['BoardStudio.svelte', 'at', '0'],
 ] as const
 // The icons ask the page for its address.
@@ -50,8 +50,8 @@ const FRAME = 'MADE UP'.padEnd(132)
 function draw(tab: string, board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}, offline = false, paused = false) {
   const first = readBoard({
     board: { rev: token('a'), source: 'clock', frame: FRAME, sleeping: false, manual: false, ...board },
-    library: { message: 2, art: 1 }, creators: ['Ada', 'Guest'], ai: { picture: { asked: [], kept: {} }, message: { asked: [], kept: {} } }, grants: ['send', 'library', 'schedule'],
-    autos: [{ auto: 'weather', name: 'Weather', about: '', frame: null, rev: token('c'), on: true, next: null, settings: { ttl_minutes: 60 }, fields: [{ key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }] }], ...patch,
+    library: { message: 2, art: 1 }, creators: ['Ada', 'Guest'], ai: { picture: { asked: [], kept: {} }, message: { asked: [], kept: {} } }, grants: ['send', 'library', 'schedule'], stay: 'Then stay until replaced',
+    autos: [{ auto: 'weather', name: 'Weather', about: '', show: 'Show 30 s', off: 'Turn off and remove?', frame: null, rev: token('c'), on: true, next: null, settings: { ttl_minutes: 60 }, fields: [{ key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }] }], ...patch,
   })
   // Drawing a tab never sends anything.
   return render(Studio, { props: { ask: () => assert.fail('asked'), first, tab, offline, paused, now: 0, source: 'Calendar clock', shown: FRAME } }).body
@@ -328,6 +328,18 @@ test('timing, warnings and actions stay outside the fitted preview', () => {
     assert.ok(timingAt < compose.indexOf('Then stay until replaced'), tab)
     assert.ok(compose.indexOf('is asleep') < compose.indexOf('Send to board'), tab)
   }
+})
+
+test('a message can wait for the present one only where the board knows how', () => {
+  const time = (patch: Record<string, unknown>, state: Record<string, unknown> = {}) => {
+    taps.boardTaps = { fold: 'time', ...state }
+    try { return draw('pic', {}, patch) } finally { delete taps.boardTaps }
+  }
+  assert.doesNotMatch(time({}), /After this one/)
+  const fold = time({ stay: 'Until the board sleeps', after: 'After this one' })
+  assert.match(fold, /Until the board sleeps<\/button>[\s\S]*?role="switch" aria-checked="false">After this one</)
+  // What was chosen stays in sight once the fold is closed.
+  assert.match(time({ after: 'After this one' }, { fold: '', later: true, stay: true }), /30 min \+, later<\/button>/)
 })
 
 test('the line above the preview tells of trouble', () => {

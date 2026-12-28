@@ -99,13 +99,12 @@
 <div class="board-panel" data-testid="board-detail">
   <section class="card stack preview">
     <div class="choices">
-      <div class="grow"><p class="muted">{offline ? 'Last reported frame' : report.waits || 'On the board now'}</p><h2 class="ell">{report.source ?? 'Unavailable'}</h2></div>
+      <div class="grow"><p class="muted">{offline ? 'Last reported frame' : report.waits || 'On the board now'}{plan?.why ? ' · ' + plan.why : ''}</p><h2 class="ell">{report.source ?? 'Unavailable'}</h2></div>
       <div class="end" data-testid="board-ttl"><p class="muted">Until</p><p>{boardTime(report.expires, now, offline) || 'No expiry reported'}</p></div>
     </div>
-    {#if plan?.why}<p class="muted">{plan.why}</p>{/if}
     <div class="hung"><BoardFrame {frame} {note} /></div>
-    <div class="choices">
-      {#if plan && ask && first}{@render taps(plan.keys)}{/if}
+    <div class="choices" class:taps={plan}>
+      {#if plan && tabs.length}{@render taps(plan.keys)}{/if}
       {#if report.sleep && report.sleep !== note}<p class="warn">{report.sleep}</p>{/if}
       <span class="grow"></span>
       <button type="button" class="chip" data-testid="board-info" onclick={more}>More info</button>
@@ -115,14 +114,14 @@
   {#if plan}
     <div class="choices">
       <h2 class="grow">What comes</h2>
-      {#if ask && first}<p role="status" class:warn={said.no} class:tint={said.said && !said.no} class:muted={!said.said}>{said.said || 'Tap one, then a key'}</p>{/if}
+      {#if tabs.length}<p role="status" class:warn={said.no} class:tint={said.said && !said.no} class:muted={!said.said}>{said.said || plan.tip}</p>{/if}
     </div>
     <div class="scroll stack" role="group" aria-label="What comes" data-testid="board-plan">
       {#each plan.rows as { id, name, note }, place (place)}
-        <button type="button" class="pick" aria-pressed={!!id && row === id} disabled={!id || !ask || !first} onclick={() => row = id!}>{name}<span class="muted">{note}</span></button>
+        <button type="button" class="pick" aria-pressed={row === id} disabled={!id || !tabs.length} onclick={() => row = id!}>{name}<span class="muted">{note}</span></button>
       {/each}
     </div>
-    {#if ask && first}<div class="choices all">{@render taps(plan.all, chosen?.does)}</div>{/if}
+    {#if tabs.length}<div class="choices taps all">{@render taps(plan.all, chosen?.does)}</div>{/if}
   {:else}
     <button type="button" class="queue" data-testid="board-queue" aria-expanded={expanded}
       disabled={!report.sequence?.length && !scheduled?.length}
@@ -198,12 +197,13 @@
   .end { text-align: right; }
   .slot { padding: 6px 0; }
   .scroll { flex: 1; min-height: 0; }
-  .pick { display: grid; flex: none; min-height: 56px; padding: 6px 14px; border-radius: var(--control); background: var(--high); font: 500 17px/22px var(--font); text-align: left; }
+  .pick, .taps > :global(.chip) { min-height: var(--row, 56px); font: 500 var(--size, 17px)/1.3 var(--font); }
+  .pick { display: grid; flex: none; padding: 6px 14px; border-radius: var(--control); background: var(--high); text-align: left; }
   .pick:disabled { opacity: 1; }
   .all > :global(*) { flex: 1 0 30%; }
   .scroll h2 { margin: 6px 0; color: var(--primary); }
   @media (min-height: 900px) {
-    .board { --half: 1fr; }
+    .board { --half: 1fr; --row: 72px; --size: 21px; }
     .tabs { min-height: 80px; }
     .board .big { min-height: 80px; padding: 0 34px 0 26px; font-size: 27px; }
     .big :global(svg) { width: 38px; height: 38px; }

@@ -27,6 +27,13 @@ before(async () => {
 })
 after(() => vite?.close())
 
+/** What the program that keeps the board tells, as the gateway sends it. */
+const PLAN = {
+  why: 'Right on time', tip: 'Tap one, then a key',
+  keys: [['Take it off', '', 'remove one'], ['No school today', 'No school today?', 'no_school']],
+  rows: [{ id: 'made-up', name: 'Weather', note: 'Goes on · 1:00 PM', does: ['show made-up', null, null, 'remove made-up'] }, { name: 'The board sleeps', note: '10:00 PM' }],
+  all: [['Show it now', '', null], ['Sooner', '', null], ['Later', '', null], ['Take it out', '', null], ['Clear the queue', 'Take out all that waits?', 'empty all']],
+}
 function draw(status: Record<string, unknown> = {}, props: Record<string, unknown> = {}) {
   const raw = { kind: 'sensor', group: 'board', state: 'ok', boardStatus: {
     source: 'Calendar clock', expires: NOW / 1000 + 300, sleeping: false,
@@ -43,6 +50,16 @@ test('a viewer sees the board, its source, time left and queue, and no way to ch
   assert.doesNotMatch(html, /Holidays/, 'a time that has passed is not upcoming')
   assert.doesNotMatch(html, /board-tabs|board-studio|did not load|<input|<textarea/)
   assert.deepEqual([...html.matchAll(/<button[^>]*data-testid="([^"]+)"/g)].map(match => match[1]), ['board-info', 'board-queue'])
+})
+
+test('a viewer sees why it hangs there and what comes, and one list only', () => {
+  // The gateway sends one of the two. Were there both, the old one would stay away.
+  const html = draw({ source: 'School day', now: 'School day, until 12:05 PM. Then Weather', plan: PLAN })
+  assert.match(html, /On the board now · Right on time[\s\S]*School day[\s\S]*5:00 left[\s\S]*What comes[\s\S]*Weather<span class="muted[^"]*">Goes on · 1:00 PM<[\s\S]*The board sleeps<span class="muted[^"]*">10:00 PM</)
+  assert.doesNotMatch(html, /Up next|Upcoming automations|AI art|Queue ·|board-queue|board-schedule/)
+  // Nothing to tap but what everybody has, and no word of keys that are not there.
+  assert.deepEqual([...html.matchAll(/<button(?![^>]* disabled)[^>]*>([^<]*)/g)].map(match => match[1]), ['More info'])
+  assert.doesNotMatch(html, /Take it|No school|Show it now|Clear the queue|Tap one/)
 })
 
 test('missing, sleeping and offline readings are said plainly', () => {

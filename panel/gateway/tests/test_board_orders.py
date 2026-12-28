@@ -111,12 +111,12 @@ def display(tmp_path: Path) -> Iterator[Display]:
 
 def test_a_reading_has_the_board_of_the_other_program_and_the_library_of_appdaemon(display: Display) -> None:
     read = display.ask("read")
-    assert read.keys() == {"board", "library", "creators", "art", "ai", "autos", "stay", "grants"}
+    assert read.keys() == {"board", "library", "creators", "art", "ai", "autos", "stay", "after", "grants"}
     board = read["board"]
     assert board["frame"] == display.keeper.board.frame and board["frame"] != OTHER  # type: ignore[union-attr]
     assert (board["manual"], board["sleeping"], board["warn"], board["waits"]) == (False, False, "", "")
     assert read["library"] == {"message": 1, "art": 1} and read["creators"] == ["Ada", "Someone", "Guest"]
-    assert read["grants"] == ["send", "library", "schedule", "wait"]
+    assert read["grants"] == ["send", "library", "schedule"]
     assert board["source"] == display.auto("School day")["auto"]
     display.send()
     assert display.ask("read")["board"].items() >= {"source": "manual", "manual": True, "frame": HELLO}.items()
@@ -127,7 +127,7 @@ def test_a_reading_has_the_board_of_the_other_program_and_the_library_of_appdaem
 def test_without_appdaemon_the_board_still_works(display: Display) -> None:
     display.ctx.states.clear()
     read = display.ask("read")
-    assert read["grants"] == ["send", "schedule", "wait"] and read["library"] is None and "off" in read["ai"]
+    assert read["grants"] == ["send", "schedule"] and read["library"] is None and "off" in read["ai"]
     assert display.send() == "It is on the board now."
     display.ctx.states[board_actions.CONFIGURATION] = "ok"
     # The old controller is gone after the change. Its app for the library need not know what hangs there.

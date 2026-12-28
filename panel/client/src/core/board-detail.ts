@@ -4,7 +4,7 @@ interface Slot { source: string; at?: number; zone?: string }
 /** A key as the gateway sends it: what it says, what it asks first, and what it does. Of those below the list the chosen card has what they do. */
 type Key = [text: string, ask: string, does?: string | null]
 /** What the program that keeps the board tells: why this card hangs there, what comes, and what can be done about it. */
-export interface BoardPlan { why: string; keys: Key[]; rows: { id?: string; name: string; note: string; does?: (string | null)[] }[]; all: Key[] }
+export interface BoardPlan { why: string; tip?: string; keys: Key[]; rows: { id?: string; name: string; note: string; does?: (string | null)[] }[]; all: Key[] }
 interface Status { source?: string; now?: string; plan?: BoardPlan; expires?: number; sleeping?: boolean; wake?: string; waits?: string; sequence?: Slot[]; scheduled?: Slot[] }
 
 const homeTime = new Intl.DateTimeFormat('en-US', {

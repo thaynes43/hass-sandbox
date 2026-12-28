@@ -8,8 +8,8 @@ export type Setting = number | boolean | string | string[]
 
 /** A setting as the gateway labels and bounds it. `longest` names the setting this one may not pass. */
 export interface BoardField { key: string; label: string; min?: number; max?: number; unit?: string; longest?: string }
-/** `next` is in seconds. `show` is on its key, if it can be shown now. */
-export interface BoardAuto { auto: string; name: string; about: string; show: string; frame?: string | null; rev: string; on: boolean; next: number | null; settings: Record<string, Setting>; fields: BoardField[] }
+/** `next` is in seconds. `show` is on its key, if it can be shown now, and `off` is asked before it is turned off. */
+export interface BoardAuto { auto: string; name: string; about: string; show: string; off: string; frame?: string | null; rev: string; on: boolean; next: number | null; settings: Record<string, Setting>; fields: BoardField[] }
 export interface BoardRead {
   /** `warn` says why a send will not behave as expected. `waits` is there while the frame does not hang on the board yet, and says why. */
   board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean; warn?: string; waits?: string }
@@ -18,8 +18,9 @@ export interface BoardRead {
   /** The AI desk by kind, or `off`: the sentence that says why there is none. */
   ai: { picture?: BoardDesk; message?: BoardDesk; off?: string }
   autos: BoardAuto[]
-  /** What a message by hand can do after its time, if not wait for another. */
-  stay?: string
+  /** The key for a message that stays after its time, and for one that waits until the present one has had its own. */
+  stay: string
+  after?: string
   can: (grant: string) => boolean
 }
 export type AiKind = 'picture' | 'message'

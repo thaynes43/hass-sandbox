@@ -442,7 +442,7 @@ def _shelf(published: Mapping[str, Any]) -> dict[str, Any]:
         }
     except ValueError:
         counts = None  # The editor still works when the library is missing.
-    return {"library": counts, "creators": _creators(published), "ai": _studio(published) or {"off": board_ideas.NO_DESK}}
+    return {"stay": "Then stay until replaced", "library": counts, "creators": _creators(published), "ai": _studio(published) or {"off": board_ideas.NO_DESK}}
 
 
 def _read(ctx: CardContext) -> dict[str, Any]:
@@ -484,7 +484,7 @@ def _read(ctx: CardContext) -> dict[str, Any]:
         "autos": [
             {
                 "auto": name, "name": auto.kind.name, "about": auto.about, "frame": auto.frame, "rev": auto.rev, "on": auto.on, "next": auto.next,
-                "settings": auto.settings, "fields": _fields(auto), "show": "Show 30 s",
+                "settings": auto.settings, "fields": _fields(auto), "show": "Show 30 s", "off": "Turn off and remove?",
             }
             for name, auto in autos.items()
         ],

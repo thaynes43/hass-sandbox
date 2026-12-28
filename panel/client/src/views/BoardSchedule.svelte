@@ -55,7 +55,7 @@
         {#if auto.show}<BoardTap text={auto.show} confirm="Replace the board now?" label="{auto.name}: {auto.show}" disabled={locked} act={() => show(auto)} />{/if}
         <button type="button" class="chip" aria-expanded={opened?.auto === auto.auto} aria-label="{auto.name} settings" disabled={dirty}
           onclick={() => open(opened?.auto === auto.auto ? undefined : auto)}>Settings</button>
-        <BoardTap text={auto.on ? 'Turn off' : 'Turn on'} confirm={auto.on ? auto.show ? 'Turn off and remove?' : 'Turn off?' : undefined} label="Turn {auto.on ? 'off' : 'on'} {auto.name}" main={!auto.on} disabled={locked} act={() => toggle(auto)} />
+        <BoardTap text={auto.on ? 'Turn off' : 'Turn on'} confirm={auto.on ? auto.off : undefined} label="Turn {auto.on ? 'off' : 'on'} {auto.name}" main={!auto.on} disabled={locked} act={() => toggle(auto)} />
       </div>
       {#if opened?.auto === auto.auto}
         <div class="settings" data-unsaved={dirty ? '' : undefined}>
@@ -75,7 +75,7 @@
             {:else if typeof value === 'boolean'}
               <button type="button" class="chip all" role="switch" aria-checked={value} onclick={() => change(key, !value)}>{label}: {value ? 'Yes' : 'No'}</button>
             {:else if typeof value === 'string'}
-              <label>{label}<span><input type="time" {value} onchange={event => change(key, event.currentTarget.value)} /></span></label>
+              <label>{label}<input type="time" {value} onchange={event => change(key, event.currentTarget.value)} /></label>
             {:else if value !== undefined}
               <label>{label}
                 <span><input type="number" inputmode="numeric" {min} {max} step="1" value={value} oninput={event => change(key, event.currentTarget.valueAsNumber)} /> {unit}</span>
@@ -98,7 +98,7 @@
   article { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 6px 14px; padding: 12px; border: 1px solid var(--line); border-radius: var(--control); }
   /* What it puts on the board, beside its words. */
   article > :global(.vb) { grid-area: 1 / 2 / span 3; align-self: start; }
-  article > div { grid-column: 1 / -1; }
+  article > div, article:not(:has(:global(.vb))) > * { grid-column: 1 / -1; }
   .settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px; }
   .all { grid-column: 1 / -1; }
   label { display: grid; gap: 4px; color: var(--muted); }
