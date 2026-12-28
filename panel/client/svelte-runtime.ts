@@ -42,6 +42,7 @@ export const DOORS: Record<string, string[]> = {
   [effects]: ['async_effect', 'eager_effect'],
   'client/runtime.js': ['get_abort_signal', 'settled'],
   [render]: ['unmount'],
+  [select]: ['set_default_select_value'],
 }
 
 /** Variables that keep their first value: whatever writes another one stands behind a door. */
@@ -83,6 +84,8 @@ export const FACTS: [file: string, code: string | RegExp, value: string][] = [
   [style, 'Array.isArray(next_styles)', 'false'],
   // No `<select>` takes several values. The build looks for one (`several`).
   [select, 'select.multiple', 'false'],
+  // Only `defaultValue` on a `<select>` sets it.
+  [select, "'__defaultValue' in select", 'false'],
   // `[a, b]` takes apart lists only, never another iterable or a list-like object.
   ['shared/utils.js', /(?<=\n\t\/\/ return arrays unchanged\n\tif \()Array\.isArray\(value\)/g, 'true'],
 ]

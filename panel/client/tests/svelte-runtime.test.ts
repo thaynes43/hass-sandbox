@@ -74,6 +74,7 @@ test('a component that starts to use a feature which is left out stops the build
     settled: `<script>import { settled } from 'svelte'; let row = $state(0)</script><button onclick={async () => { row++; await settled() }}>{row}</button>`,
     fork: `<script>import { fork } from 'svelte'; let row = $state(0)</script><button onclick={() => fork(() => { row++ })}>{row}</button>`,
     unmount: `<script>import { unmount } from 'svelte'; let { app } = $props()</script><button onclick={() => unmount(app)}>One</button>`,
+    set_default_select_value: `<script>let { row } = $props()</script><select defaultValue={row}><option>1</option></select>`,
   }
   for (const [name, component] of Object.entries(uses)) await assert.rejects(built(component), new RegExp(`needs Svelte's ${name}, which`), name)
   for (const both of ['style="color: red" style:width="1px"', 'style="color: {row}" style:width="1px"', 'style={row} style:--width={row}', '{...row} style:width="1px"']) {
@@ -86,7 +87,7 @@ test('a component that starts to use a feature which is left out stops the build
   const plain = await built(`<script>let on = $state(true), rows = $state.raw([1])</script>
     <svelte:boundary>{#if on}<p style:width="{rows.length}%">One</p>{/if}{#each rows as row (row)}<i>{row}</i>{/each}{#snippet failed()}<b>No</b>{/snippet}</svelte:boundary>
     <button style="color: red" onclick={() => { on = !on; rows = [2, 1] }}>Two</button><i style={on ? 'color: red' : ''}></i><i style:width="{rows.length}px"></i><select value={rows[0]}><option>1</option></select>`)
-  assert.doesNotMatch(plain, /outrogroups !== null|transitions\.length > 0|strip comments|select_multiple/)
+  assert.doesNotMatch(plain, /outrogroups !== null|transitions\.length > 0|strip comments|select_multiple|__defaultValue/)
 })
 
 test('a proof build compares every value on the list', async () => {
