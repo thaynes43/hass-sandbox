@@ -521,10 +521,9 @@ class DoorNotify(hass.Hass):
         notification may already have consumed this event's run (OP1249).
 
         - unconsumed: usable.
-        - this same door already sent it, or passed it over while it was still
-          processing (OP1542): not usable. A run that this door's previous
-          notification sent must not be sent again, even when it published after
-          the next event began.
+        - this same door already sent it: not usable. A run that this door's
+          previous notification sent must not be sent again, even when it
+          published after the next event began.
         - attached to this notification (run_started during its window), or its
           capture was still running when this event began: it saw this event; usable.
           Capture time, not publish time: a slow run can publish after the next
@@ -540,7 +539,7 @@ class DoorNotify(hass.Hass):
                 self.log(msg, level="INFO")
 
         if self._door_already_sent_run(run_id, door_entity_id):
-            _log(f"AI summary: run_id={run_id} already sent or passed over for {door_entity_id}; not reusing it")
+            _log(f"AI summary: run_id={run_id} already sent for {door_entity_id}; not reusing it")
             return False
         if attached or self._seen_until(bundle) >= float(window_start_epoch):
             self.log(
@@ -730,11 +729,10 @@ class DoorNotify(hass.Hass):
                             f"already published in this window",
                             level="INFO",
                         )
-                        # Treat the passed-over run as if this notification had sent it:
-                        # consumed when it publishes and recorded for this door, so no
-                        # later event of this door gets its picture, and the other door
-                        # reuses it only if it saw that door's event (review of PR #581).
-                        self._record_run_sent(run_id, door_entity_id)
+                        # The passed-over run is consumed when it publishes, so a later
+                        # event (either door) gets it only under the capture-time rule
+                        # for consumed runs, i.e. only if it saw that event (review of
+                        # PR #581). It is not recorded as sent: this door never sent it.
                         self._consume_on_publish(bundle_key, run_id)
                         bundle, run_id, should_wait = published, published_run_id, False
                 if not bundle and should_wait:
@@ -823,8 +821,9 @@ class DoorNotify(hass.Hass):
                 slice_s = 2.0
                 use_events = self._ai_use_events()
                 baseline_run_id = self._latest_run_id_raw(bundle_key) if use_events else ""
-                # Whether the run keeping this wait alive was still processing when it began.
-                baseline_processing = bool(baseline_run_id) and not self._run_skipped(bundle_key, baseline_run_id)
+                # The baseline run was not skipped when the wait began: it is processing
+                # (or already published, which is never marked skipped later).
+                baseline_not_skipped = bool(baseline_run_id) and not self._run_skipped(bundle_key, baseline_run_id)
 
                 while time.time() < deadline and not bundle:
                     remaining = deadline - time.time()
@@ -850,7 +849,7 @@ class DoorNotify(hass.Hass):
                         continue
 
                     run_id = self._latest_run_id_raw(bundle_key)
-                    if baseline_processing and run_id == baseline_run_id and self._run_skipped(bundle_key, run_id):
+                    if baseline_not_skipped and run_id == baseline_run_id and self._run_skipped(bundle_key, run_id):
                         # The run this wait was for was finalized with no bundle, and
                         # no newer run started: nothing more can arrive (OP1542).
                         self.log(

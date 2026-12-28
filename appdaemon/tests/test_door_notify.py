@@ -1459,8 +1459,8 @@ class TestSkippedRunDoesNotDelayTheAlert:
         clock.t = _et("10:20:00.00")  # 527441c0 is still inside the 900 s lookback
         with pytest.raises(_StopAtWindowWait):
             app._get_detection_summary(_et("10:14:55.00"), clock.t, door_entity_id=_WAGONEER)
-        assert _logged(app, f"run_id={_RUN_SKIPPED} already sent or passed over for {_WAGONEER}")
-        # Consumed on publish, exactly as if it had been waited for and sent.
+        assert _logged(app, f"run_id={_RUN_SKIPPED} was consumed for an earlier event; not reusing it")
+        # Consumed on publish, so only the capture-time rule for consumed runs can admit it.
         assert store.get_bundle_by_run_id("garage", _RUN_SKIPPED) is None
         assert store.get_bundle_by_run_id("garage", _RUN_SKIPPED, include_consumed=True) is not None
 
@@ -1498,7 +1498,29 @@ class TestSkippedRunDoesNotDelayTheAlert:
         # The Tesla's next event, too: the run was captured before that event began.
         with pytest.raises(_StopAtWindowWait):
             app._get_detection_summary(_et("10:10:00.00"), clock.t, door_entity_id=_TESLA)
-        assert len(app.sent_at) == 2 * len(_PHONES)  # only the two original pushes
+
+    def test_passed_over_run_that_saw_the_doors_next_event_is_sent_for_it(self, tmp_path, monkeypatch):
+        """Independent re-review of PR #581 (N2): the door never sent the passed-over run, so a
+        later event that run did capture still gets it, at once."""
+        clock = _Clock(_et("10:03:08.03"))
+        store = _real_store(tmp_path, monkeypatch)
+        app = self._app(monkeypatch, clock)
+        at = self._at(clock)
+        self._replay_until_second_run(app, store, clock)
+        at("10:09:34.26", app._on_delay_expired, {"entity_id": _WAGONEER})
+        # 527441c0 keeps capturing until 10:12, through the Wagoneer reopening at 10:10:00.
+        at(
+            "10:14:00.00",
+            store.publish_bundle,
+            "garage",
+            _garage_bundle(_RUN_SKIPPED, _et("10:14:00.00"), capture_ended=_et("10:12:00.00")),
+        )
+        clock.t = _et("10:15:00.00")
+
+        got = app._get_detection_summary(_et("10:09:55.00"), clock.t, door_entity_id=_WAGONEER)
+
+        assert got is not None and got["run_id"] == _RUN_SKIPPED
+        assert got["image"] == _RUN_URL.format(run_id=_RUN_SKIPPED)
 
     def test_published_run_captured_before_this_event_does_not_replace_the_latest_run(
         self, tmp_path, monkeypatch
