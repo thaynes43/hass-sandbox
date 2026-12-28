@@ -194,7 +194,7 @@
     <div class="items scroll stack">
       <div class="card row interval">
         <label class="grow">Slide interval · {seconds} s
-          <input type="range" min="1" max="120" step="1" bind:value={seconds} disabled={fixed} />
+          <input type="range" min="1" max="120" step="1" value={seconds} oninput={e => seconds = e.currentTarget.valueAsNumber} disabled={fixed} />
         </label>
         <button type="button" class="chip" disabled={disabled || seconds === model.seconds}
           onclick={() => submit({ op: 'interval', seconds })}>Save interval</button>
@@ -231,9 +231,9 @@
     <div class="fields scroll">
       <div class="card stack">
         {#each model.fields as { key, label, rows, length } (key)}
-          <label>{label}{#if rows}<textarea {rows} maxlength={length} autocomplete="off" bind:value={() => draft[key], text => change({ [key]: text })} disabled={fixed}></textarea>
-            {:else if length}<input type="text" maxlength={length} autocomplete="off" bind:value={() => draft[key], text => change({ [key]: text })} disabled={fixed} />
-            {:else}<input type="datetime-local" bind:value={() => draft[key], text => change({ [key]: text })} disabled={fixed} />{/if}</label>
+          <label>{label}{#if rows}<textarea {rows} maxlength={length} autocomplete="off" value={draft[key]} oninput={e => change({ [key]: e.currentTarget.value })} disabled={fixed}></textarea>
+            {:else if length}<input type="text" maxlength={length} autocomplete="off" value={draft[key]} oninput={e => change({ [key]: e.currentTarget.value })} disabled={fixed} />
+            {:else}<input type="datetime-local" value={draft[key]} oninput={e => change({ [key]: e.currentTarget.value })} disabled={fixed} />{/if}</label>
         {/each}
         <div class="row">
           <button type="button" class="chip" disabled={disabled || !canGenerate}
@@ -260,10 +260,10 @@
         <div class="controls">
           {#each model.sliders as [key, title, min, max, unit] (key)}
             <label>{title} · {draft.style[key]}{unit}
-              <input type="range" {min} {max} bind:value={() => draft.style[key], value => restyle({ [key]: value })} disabled={fixed} />
+              <input type="range" {min} {max} value={draft.style[key]} oninput={e => restyle({ [key]: e.currentTarget.valueAsNumber })} disabled={fixed} />
             </label>
           {/each}
-          <label>Countdown color<input type="color" bind:value={() => draft.style.color, color => restyle({ color })} disabled={fixed} /></label>
+          <label>Countdown color<input type="color" value={draft.style.color} oninput={e => restyle({ color: e.currentTarget.value })} disabled={fixed} /></label>
           <button type="button" class="chip" aria-pressed={draft.style.shadow} disabled={fixed}
             onclick={() => restyle({ shadow: !draft.style.shadow })}>Shadow {draft.style.shadow ? 'on' : 'off'}</button>
         </div>

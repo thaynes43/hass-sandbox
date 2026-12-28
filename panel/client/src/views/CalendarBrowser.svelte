@@ -372,8 +372,8 @@
     </div>
     {#if choosing}
       <div class="tools">
-        <label>From <input type="date" bind:value={first} /></label>
-        <label>Through <input type="date" bind:value={last} /></label>
+        <label>From <input type="date" value={first} oninput={e => first = e.currentTarget.value} /></label>
+        <label>Through <input type="date" value={last} oninput={e => last = e.currentTarget.value} /></label>
         <button class="chip primary" type="button" disabled={!first || !last || !live}
           onclick={() => load({ view: 'dates', at: first, last })}>Show dates</button>
         <button class="chip" type="button" disabled={!first || !live}
