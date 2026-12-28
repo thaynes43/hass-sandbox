@@ -432,6 +432,8 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
         allowed_origins=frozenset({origin}),
         ha_url=ha_url,
         ha_token=env_token("PANEL_HA_TOKEN"),
+        board_url=os.environ.get("PANEL_BOARD_URL", ""),
+        board_token=env_token("PANEL_BOARD_TOKEN"),
         limits=Limits(max_sessions_per_display=_LAN_SESSIONS_PER_ADDRESS) if mode == "lan" else Limits(),
     )
     transport = WebSocketsTransport(
@@ -597,6 +599,7 @@ def create_app() -> FastAPI:
     if config.card_actions:
         from panel_gateway import (
             board_actions,
+            board_orders,
             calendar_actions,
             climate_actions,
             countdown_actions,
@@ -611,7 +614,7 @@ def create_app() -> FastAPI:
         from panel_gateway.card_http import mount_card_actions
 
         mount_card_actions(app, gateway, {
-            "board": board_actions.for_home(gateway.config.policy),
+            "board": board_orders.for_home(gateway.config.policy, gateway.keeper) if gateway.keeper else board_actions.for_home(gateway.config.policy),
             "calendar": calendar_actions.for_home(
                 calendar_sources(gateway.config.policy), gateway.calendar._fetcher if gateway.calendar else None,
             ),

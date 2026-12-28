@@ -40,8 +40,9 @@ class Today:
     """What belongs to the whole day. Shown once, on the day. A birthday has a source of its own."""
 
     def __init__(self, house: House, calendar: str, name: str, hours: tuple[time, time] = (time(7), time(20))) -> None:
-        self.house, self.calendar, self.name, self.hours = house, calendar, name, hours
-        self.key = f"today {calendar}"
+        self.house, self.calendar, self.hours = house, calendar, hours
+        # Beside the other sources of the same calendar, for whoever turns one of them off.
+        self.key, self.name = f"today {calendar}", f"{name}: today"
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
         start, end = self.hours
@@ -52,7 +53,8 @@ class Today:
         return Card(f"{self.key} {now:%Y-%m-%d}", self.key, BETWEEN.join(self._titles(now)), "The whole day", cells, Level.ITS_TIME, until, 60)
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
-        return self._face(now)
+        drawn = self._face(now)
+        return drawn if card.key.endswith(f"{now:%Y-%m-%d}") else None  # another day has other things
 
     def _titles(self, now: datetime) -> list[str]:
         whole = [event.title or "Something" for event in _ahead(self.house, self.calendar, now) if event.all_day and event.start <= now]

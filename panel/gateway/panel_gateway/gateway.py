@@ -17,7 +17,8 @@ from typing import Any
 from starlette.websockets import WebSocket
 
 from panel_gateway import protocol as p
-from panel_gateway.board_shown import SHOWN, board_item, overlay_board
+from panel_gateway.board_keeper import Keeper
+from panel_gateway.board_shown import SHOWN, board_item, overlay_board, shown_frame
 from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarLimits
 from panel_gateway.calendar_layout import home_card, stand_in
 from panel_gateway.checker_rows import hide_notes
@@ -320,6 +321,9 @@ class Gateway:
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
         self._board = board_item(policy)
+        self.keeper: Keeper | None = None
+        if config.board_url:
+            self.keeper = Keeper(config.board_url, config.board_token, self.clock, self._model_changed)
         # Says in the rows of a view what this display may ask the past of. Set where the history is mounted.
         self.mark_past: Callable[[str, dict[str, Any], bool], None] | None = None
         changed = config.policy.last_changed_entities
@@ -384,9 +388,13 @@ class Gateway:
         await self.upstream.start()
         if self.calendar is not None:
             await self.calendar.start()
+        if self.keeper is not None:
+            await self.keeper.start()
 
     async def stop(self) -> None:
         self.locks.stop()
+        if self.keeper is not None:
+            await self.keeper.stop()
         if self.calendar is not None:
             await self.calendar.stop()
         await self.upstream.stop()
@@ -400,7 +408,10 @@ class Gateway:
         model = self.config.policy.project(view_id, self.upstream.states, self.upstream.attributes)
         self.locks.overlay(view_id, model)
         if view_id == "home":
-            overlay_board(model, self._board, self.upstream.optional)
+            if self.keeper is None:
+                overlay_board(model, self._board, self.upstream.optional)
+            else:
+                self.keeper.overlay(model, self._board, shown_frame(self.upstream.optional.get(SHOWN, ("",))[0]))
             for feature in self._forecast_features:
                 item = model.get(feature.key)
                 if item is not None and item["state"]:
@@ -474,6 +485,8 @@ class Gateway:
         home = self.home_active
         if self.calendar is not None:
             self.calendar.set_scope(scope if home else frozenset())
+        if self.keeper is not None:
+            self.keeper.set_open(home)
         # They share one subscription. The board stays in it, so that a change of view does not drop a lock's request.
         beside = self.locks.helpers(s.view_id for s in self._sessions)
         await self.upstream.set_scope(
@@ -788,6 +801,8 @@ class Session:
         if self.view_id == "home" and not self._may_act():
             hide_notes(model)
             hide_people(model)
+        elif self.view_id == "home" and self.gw.keeper is not None:
+            self.gw.keeper.open(model, self.gw._board)
         if self.gw.mark_past is not None:
             self.gw.mark_past(self.view_id, model, self._may_act())
         return model

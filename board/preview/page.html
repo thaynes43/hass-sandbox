@@ -123,7 +123,7 @@
   })
   const about = up => {
     if (up.level === 1) return 'It is there whenever nobody else wants the board'
-    return up.why === 'It was interrupted and goes on' && up.left ? `It comes back for its last ${up.left === 1 ? 'minute' : `${up.left} minutes`}` : up.why + (up.about ? ` · ${up.about}` : '')
+    return up.why === 'Back after an interruption' && up.left ? `It comes back for its last ${up.left === 1 ? 'minute' : `${up.left} minutes`}` : up.why + (up.about ? ` · ${up.about}` : '')
   }
   id('about').textContent = day.about
   id('at').max = day.minutes

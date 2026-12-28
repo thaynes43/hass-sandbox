@@ -22,9 +22,9 @@ MOST = 21
 
 
 class Sleeps:
-    def __init__(self, house: House, calendar: str, words: Sequence[str] = WORDS) -> None:
+    def __init__(self, house: House, calendar: str, words: Sequence[str] = WORDS, name: str = "Sleeps") -> None:
         self.house, self.calendar, self.words = house, calendar, [f" {' '.join(_words(word))} " for word in words]
-        self.key, self.name = f"sleeps {calendar}", "Sleeps"
+        self.key, self.name = f"sleeps {calendar}", name
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
         """The next one first, and each of them once a day. At midnight there is one less."""

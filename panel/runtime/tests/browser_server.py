@@ -140,7 +140,8 @@ async def main() -> None:
             )
         views[name] = entries
     week = os.environ.get("PANEL_TEST_WEEK") == "1"
-    card_actions = os.environ.get("PANEL_CARD_ACTIONS") == "1"
+    board_fixture = os.environ.get("PANEL_TEST_BOARDKEEPER") == "1"
+    card_actions = board_fixture or os.environ.get("PANEL_CARD_ACTIONS") == "1"
     art = os.environ.get("PANEL_TEST_ART") == "1"
     camera_fixture = os.environ.get("PANEL_TEST_CAMERAS") == "1"
     camera_sources: dict[str, tuple[str, bytes]] = {}
@@ -225,6 +226,15 @@ async def main() -> None:
             },
         }
 
+    board = None
+    board_folder = tempfile.TemporaryDirectory()
+    if board_fixture:
+        assert week and controls_fixture
+        from panel.runtime.tests.board_fixture import BoardFixture
+
+        board = BoardFixture(Path(board_folder.name))
+        records[BOARD_STATUS]["a"] |= board.published
+        os.environ.update(board.env)
     if art:
         assert week
         # Only this browser session has a curated room. Use the published
@@ -499,6 +509,8 @@ async def main() -> None:
                 def named(self, *args, **kwargs) -> None:
                     build(self, *args, **kwargs)
                     self.card_names = ("timer",)
+                    if board is not None:
+                        self.keeper.wall = board.wall
 
                 patcher = patch.object(Gateway, "__init__", named)
                 patcher.start()
@@ -586,6 +598,9 @@ async def main() -> None:
                     if cmd == "controls":
                         assert controls is not None
                         reply.update(await controls.command(args, active))
+                    if cmd == "keeper":
+                        assert board is not None
+                        reply.update(board.command(args))
                     if cmd == "camera":
                         assert camera_fixture and args[0] in ("stats", "pause", "resume")
                         if args[0] == "pause":

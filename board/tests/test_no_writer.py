@@ -21,10 +21,11 @@ MORE = {
     "ai/memory.py": {"contextlib.contextmanager", "contextlib.suppress", "threading.RLock"},
     "ai/stock.py": {"contextlib.suppress", "threading.Lock"},
     "ai/desk.py": {"itertools.count", "logging.getLogger", "threading.Lock", "threading.Thread"},
+    "flaps.py": {"functools.lru_cache"},
     "content/__init__.py": {"functools.cache", "importlib.resources.files"},
     "store.py": {
         "json", "math", "pathlib.Path", "sqlite3", "threading.Condition", "threading.Lock", "threading.RLock", "threading.Thread", "time.monotonic", "time.sleep"},
-    "keeper.py": {"itertools.pairwise", "logging.INFO", "logging.WARNING", "logging.getLogger", "threading.RLock", "uuid.uuid4"},
+    "keeper.py": {"hashlib.sha256", "itertools.pairwise", "logging.INFO", "logging.WARNING", "logging.getLogger", "threading.RLock", "uuid.uuid4"},
     "api.py": {
         "contextlib.contextmanager", "hmac.compare_digest", "http.server.BaseHTTPRequestHandler", "http.server.ThreadingHTTPServer", "json", "logging.getLogger", "urllib.parse.parse_qs",
         "urllib.parse.urlsplit"},

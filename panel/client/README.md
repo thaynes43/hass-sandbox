@@ -413,13 +413,25 @@ frames. Upcoming automations appear in time order. Hold Board or choose More inf
 readings. The preview shows what the controller selected. The physical display can differ while it sleeps
 or after a failed write.
 
+Once the program in [`board/`](../../board/README.md) keeps the board (`PANEL_BOARD_URL` of the runtime), Queue is another page, and
+the old lists are gone. No display shows both. On the left is what hangs there, why, and until when, with **Skip this one** and, on a
+board that knows a school, **No school today**, which asks first and then turns into the way back. On the right, under **Coming up**, is what
+comes, each with its time, or "Waits", "Continues at" and "Again at" where that is so. A tap there only chooses. What can be done with the
+chosen one is on the keys below, which never move: **Show it now**, **Sooner**, **Later**, **Remove**. **Clear the queue** asks first and
+takes all that waits, at night with what goes on in the morning. While the board sleeps nothing can be shown, and the answer says until
+when. What the board answers stands beside the heading: done, or why not. It has room for two lines, so the list never moves, and it
+goes after 20 seconds, because later it may not be true any more. On the first level the line above the board says it all at once ("School day, until 8:00 AM. Then Weather"). The key
+with the time has **After this one**, for a message that does not cover what hangs there. Automations begins with the quiet hours, and
+then has each kind of card with how long it stays, how long it rests and its hours. The gateway sends all these words, keys included, so
+`BoardDetail.svelte` only draws them. A viewer sees the same page without keys, and reads only what kinds of cards come: no title, no message.
+
 Three large keys are for everybody, small children too. **Pictures** has ready drawings, those of the
 season first, and a line for what AI should draw. **Words** has ready messages with a small drawing each,
 ideas for AI, and a line for one's own words. **Paint** has seven large colors; the letters and the black
 flap, which nobody can see on this board, are one tap away. The board stands on the left and shows what is
 there now, or what was chosen, in a dashed line with the words "Not on the board yet". Send to board
 is always in the same place. Its time is on the key beside it and opens there. "It is on the board now." is said once
-the board has taken the frame. If it does not answer, that is said instead, and the controller tries again by itself.
+the board has taken the frame, and "Sent. Check the board." where the controller is too old to tell. If it does not answer, that is said instead, and the controller tries again by itself.
 What somebody taps leaves at once, also while a reading is slow, and also if the popup is closed right after the tap.
 The words follow the house: they change when the board takes the frame, and end when it shows something else. Whatever
 else says "On the board now" gives the reason too while the controller's frame does not hang there. When Home Assistant
@@ -575,10 +587,11 @@ however fast they are tapped.
 A key drawn anew with the same name counts as the same key. So a key whose row goes with the tap needs the name of
 that row in its `aria-label` ("Cancel Printer"), or the next row's key takes the second tap.
 A key that folds something, or asks its own question, and keeps its name calls `ending()`. The Board calls `ending(1000)`
-where a slow second tap would replace, move or send something: after Edit and every other jump to another tab, when the
+where a slow second tap would replace, move or send something: after "Skip this one", because the same key then stands for the next card, after Edit and every other jump to another tab, when the
 keys of a saved item come up and when they go. That holds for the place alone, so any other key works at once. A key of
 the Board that turns into its question ("Delete for good?") is closed as a whole for the same second, and each further tap starts
-that second anew: whoever taps on and on never answers it. The rows of a
+that second anew: whoever taps on and on never answers it. A question that replaces what hangs on the board ends as well when
+another message has come up there meanwhile. The rows of a
 door or a lock (`entry-…` in `EntryControls.svelte`) have an order of their own, and the rule leaves them alone.
 All of it is in `core/opening.ts`.
 

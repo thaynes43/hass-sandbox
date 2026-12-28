@@ -220,15 +220,16 @@ def test_a_send_that_will_not_behave_as_expected_is_told_before() -> None:
 def test_a_reading_says_when_the_board_has_not_taken_the_frame_yet() -> None:
     ctx = Context()
     before = ask(ctx, op="read")["board"]
-    assert before["waits"] == "", "an AppDaemon before 1.33.1 does not tell"
-    for told, waits, asleep in (
-        ("trying", WAITS["trying"], WAITS["asleep"]), ("asleep", WAITS["asleep"], WAITS["asleep"]), ("written", "", ""),
+    there, sent = "It is on the board now.", "Sent. Check the board."
+    assert (before["waits"], before["done"]) == ("", sent), "an AppDaemon before 1.33.1 does not tell, so nobody says that it hangs there"
+    for told, waits, asleep, done in (
+        ("trying", WAITS["trying"], WAITS["asleep"], there), ("asleep", WAITS["asleep"], WAITS["asleep"], there), ("written", "", "", there),
         # Nobody knows whether this one hung there before the board fell asleep.
-        (None, "", ideas.ASLEEP), (["trying"], "", ideas.ASLEEP), ("other", "", ideas.ASLEEP),
+        (None, "", ideas.ASLEEP, sent), (["trying"], "", ideas.ASLEEP, sent), ("other", "", ideas.ASLEEP, sent),
     ):
         ctx.published |= {"current_frame_write": told, "sleeping": False}
         # Nothing else changes, so a display that knows the message goes on as before and a send is not refused.
-        assert ask(ctx, op="read")["board"] == {**before, "waits": waits}
+        assert ask(ctx, op="read")["board"] == {**before, "waits": waits, "done": done}
         ctx.published["sleeping"] = True
         assert ask(ctx, op="read")["board"]["waits"] == asleep
 

@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from panel_gateway import board_actions as board
-from panel_gateway.board_frame import board_frame, valid_frame
+from panel_gateway.board_frame import board_frame, cell_codes, valid_frame
 from panel_gateway.board_status import board_field
 
 NOW = 1_800_000_000.0
@@ -24,7 +24,7 @@ ALL = {"sort": "new", "creator": "", "stars": "0"}
 
 
 def grid(frame: str) -> list[list[int]]:
-    return board._grid(frame)
+    return cell_codes(frame)
 
 
 def saved(key: str, name: str, frame: str = HELLO, **extra: Any) -> dict[str, Any]:
@@ -155,7 +155,7 @@ def test_every_part_of_a_reading_has_the_type_the_screen_relies_on() -> None:
     for change in ({}, broken, {"current_frame": None, "current_source": None}, {"automations": [None, {"id": 3}, automation("weather_schedule", ttl_minutes="5")]}):
         ctx.published.update(change)
         result = ask(ctx, op="read")
-        assert result.keys() == {"board", "library", "creators", "art", "ai", "autos", "grants"}
+        assert result.keys() == {"board", "library", "creators", "art", "ai", "autos", "stay", "grants"}
         shown = result["board"]
         assert board._TOKEN.fullmatch(shown["rev"]) and type(shown["source"]) is str
         assert type(shown["sleeping"]) is bool and type(shown["manual"]) is bool

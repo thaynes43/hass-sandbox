@@ -40,7 +40,7 @@ const answers = {
         grants: ['send', 'library', 'schedule'], ai: {
           picture: { asked, kept: kept.picture }, message: { asked, kept: kept.message },
         },
-        autos: [{ auto: 'weather', name: 'Weather', rev: hex('c'), on: true, next: 0, settings: { time_list: ['07:30', '12:00'], ttl_minutes: 15, should_expire: true },
+        autos: [{ auto: 'weather', name: 'Weather', show: 'Show 30 s', off: 'Turn off and remove?', rev: hex('c'), on: true, next: 0, settings: { time_list: ['07:30', '12:00'], ttl_minutes: 15, should_expire: true },
           fields: [{ key: 'time_list', label: 'Show at' }, { key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }, { key: 'should_expire', label: 'Leave the board when time ends' }] }],
       },
   countdown: () => ({ ...countdownForm, revision: hex('a'), seconds: 30, canAdd: true, rows: [
@@ -479,7 +479,7 @@ async function run(chosen) {
       await press(id('group-board'))
       await id('board-tabs').getByRole('button', { name: 'Automations' }).tap()
       const before = sent
-      await press(page.getByRole('button', { name: /^Show .* for 30 seconds$/ }).first())
+      await press(page.getByRole('button', { name: /: Show 30 s$/ }).first())
       assert.deepEqual([sent - before, await button('Replace the board now?').count()], [0, 1], 'two taps on a key of the board that asks')
       await button('Replace the board now?').tap()
       for (let n = 0; sent === before && n < 60; n++) await page.waitForTimeout(50)

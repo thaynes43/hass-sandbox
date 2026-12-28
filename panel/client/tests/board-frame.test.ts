@@ -66,22 +66,32 @@ test('Board detail words the zones, orders what is scheduled and has times in mi
     scheduled: [{ source: 'AI art', at: 1735800900 }, { source: 'Manual', at: 1735800060 }],
   }
   assert.deepEqual(boardDetail(raw({ boardStatus: summary })), {
-    source: 'Calendar clock', expires: 1735800900000, sleep: 'Sleeping until 7:30 AM', waits: 'It shows later.',
+    source: 'Calendar clock', now: 'Calendar clock', plan: undefined, expires: 1735800900000, sleep: 'Sleeping until 7:30 AM', waits: 'It shows later.',
     sequence: [{ source: 'Weather', zone: 'Fallback', at: 1735800120000 }],
     scheduled: [{ source: 'Manual', at: 1735800060000, zone: '' }, { source: 'AI art', at: 1735800900000, zone: '' }],
   })
   // A frame waiting for its turn has no time. A board that reports nothing has no lists, which is not the same as empty ones.
   assert.deepEqual(boardDetail(raw({ boardStatus: { sequence: [{ source: 'Manual', zone: 'pending' }], scheduled: [] } })),
-    { source: undefined, expires: 0, sleep: '', waits: undefined, sequence: [{ source: 'Manual', zone: 'Pending', at: 0 }], scheduled: [] })
+    { source: undefined, now: undefined, plan: undefined, expires: 0, sleep: '', waits: undefined, sequence: [{ source: 'Manual', zone: 'Pending', at: 0 }], scheduled: [] })
   for (const nothing of [undefined, null, raw()]) {
-    assert.deepEqual(boardDetail(nothing), { source: undefined, expires: 0, sleep: '', waits: undefined, sequence: undefined, scheduled: undefined })
+    assert.deepEqual(boardDetail(nothing), { source: undefined, now: undefined, plan: undefined, expires: 0, sleep: '', waits: undefined, sequence: undefined, scheduled: undefined })
   }
-  assert.match(boardTime(60001, 0, false), /1:01 left/)
-  assert.match(boardTime(3600000, 0, false), /1:00:00 left/)
+  // The program that keeps the board says it all itself, with one line for whoever sends something.
+  const told = { source: 'Weather', now: 'Weather, until 1:00 PM. Then Clock', plan: { why: 'Its turn', keys: [], rows: [], all: [] } }
+  const { source, now, plan } = boardDetail(raw({ boardStatus: told }))
+  assert.deepEqual({ source, now, plan }, told)
+  // One minute runs until it is over. The day stands there only if it is another one, by the clocks of the house.
+  const at = (hour: string, day = '06') => Date.parse(`2031-01-${day}T${hour}:00-05:00`)
+  assert.equal(boardTime(at('08:00'), at('07:31'), false), '8:00 AM · 29 min left')
+  assert.equal(boardTime(at('08:00'), at('07:59') + 1, false), '8:00 AM · 1 min left')
+  assert.equal(boardTime(at('08:00'), at('07:00'), false), '8:00 AM · 1 h left')
+  assert.equal(boardTime(at('08:05'), at('06:00') - 1, false), '8:05 AM · 2 h 6 min left')
+  assert.equal(boardTime(at('06:45', '07'), at('23:45'), false), 'Jan 7, 6:45 AM · 7 h left')
+  assert.equal(boardTime(at('23:50'), at('23:45'), false), '11:50 PM · 5 min left', 'it is another day in Greenwich')
   assert.match(boardTime(60000, 61000, false), /Expired/)
   assert.deepEqual([0, 1e300, -1e300].map((at) => boardTime(at, 0, false)), ['', '', ''], 'no time, or none a calendar reaches')
   assert.equal(boardTime(60000, 61000, false, true), 'Estimate passed')
-  assert.match(boardTime(60000, 0, false, true), /^Est\. .*1:00 left/)
+  assert.match(boardTime(60000, 0, false, true), /^Est\. .* · 1 min left$/)
   assert.doesNotMatch(boardTime(60000, 61000, true, true), /Expired|passed|left/)
   assert.doesNotMatch(boardTime(60000, 61000, true), /Expired|left/)
   assert.match(boardTime(Date.parse('2031-01-03T01:45:00Z'), 0, true), /Jan 2.*8:45\s*PM/)

@@ -35,7 +35,7 @@ const answers = {
     { slot: 1, state: 'paused', episode, actions: ['add', 'cancel'] }, { slot: 2, state: 'idle', episode: null, actions: [] }, { slot: 3, state: 'idle', episode: null, actions: [] },
   ] }),
   board: ({ op, frame }) => op === 'send' ? { requested: !!(onBoard = frame) } : {
-    board: { rev: hex('a'), source: onBoard ? 'user' : 'clock', frame: onBoard ?? ' '.repeat(132), sleeping: asleep, manual: !!onBoard, warn: asleep ? ASLEEP : '' },
+    board: { rev: hex('a'), source: onBoard ? 'user' : 'clock', frame: onBoard ?? ' '.repeat(132), sleeping: asleep, manual: !!onBoard, warn: asleep ? ASLEEP : '', done: 'It is on the board now.' },
     grants: ['send'], autos: [], ai: { picture: { asked: [], kept: {} }, message: { asked: [], kept: {} } },
   },
   music: () => ({ launcher: 'https://music.test/', players: [{ home: Object.keys(model).find(key => model[key].group === 'music'), id: `item_${hex('a')}`, revision: hex('1', 32), label: 'Kitchen', state: 'playing',
@@ -375,7 +375,7 @@ async function run() {
       await writer.restart()
       await reads(before + 1)
       release()
-      await note.getByText('The board controller is unavailable.').waitFor()
+      await note.getByText('Not sent. Try again.').waitFor()
       await able.waitFor()
       assert.deepEqual([sends(), await words.inputValue(), onBoard], [0, 'Half a message', undefined], 'a send of the session before')
 

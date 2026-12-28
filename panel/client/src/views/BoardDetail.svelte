@@ -10,12 +10,14 @@
 
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { readBoard, serial, type Ask, type BoardRead } from '../core/board-actions.ts'
-  import { boardDetail, boardTime } from '../core/board-detail.ts'
+  import { explain, failure, readBoard, serial, type Answer, type Ask, type BoardRead } from '../core/board-actions.ts'
+  import { boardDetail, boardTime, type BoardPlan } from '../core/board-detail.ts'
   import { cardRequest, link } from '../core/card-actions.ts'
   import { sheetKeys, within } from '../core/first-read.ts'
+  import { ending } from '../core/opening.ts'
   import Icon from '../shell/Icon.svelte'
   import BoardFrame from './BoardFrame.svelte'
+  import BoardTap from './BoardTap.svelte'
   import FirstRead from './FirstRead.svelte'
 
   let { frame, note, raw, now, offline, more }: {
@@ -46,6 +48,23 @@
     first = readBoard(await within($keys, lasting({ op: 'read' })))
     fresh = true
     if (opens && !tab && first.can('send')) choose('pic')
+  }
+  // The card chosen among those that come, by its own name: the list moves under it.
+  let row = $state.raw('')
+  const plan = $derived(report.plan)
+  const chosen = $derived(plan?.rows.find(one => one.id === row))
+  let said = $state.raw<Partial<Answer>>({})
+  let busy = $state.raw(false)
+  /** One tap. What the board is like after it comes to every display by itself. With a key that is not about the chosen card the choice ends. */
+  const tell = (does?: string | null, own?: string | null) => async () => {
+    ending(1000) // the same key then stands for the next card
+    busy = true
+    said = {}
+    if (own) row = ''
+    const told = said = await lasting({ op: 'plan', do: does }).catch(error => ({ said: explain(failure(error)), no: true })) as Answer
+    busy = false
+    // It is about that moment. What hangs there and what comes goes on without it.
+    setTimeout(() => said === told && (said = {}), 20_000)
   }
   function choose(next: string) {
     tab = next
@@ -79,23 +98,36 @@
   {/if}
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}
-  <Studio ask={lasting} {first} {tab} {offline} paused={!fresh} {now} source={report.source} waits={report.waits} shown={frame} blank={note} go={choose} />
+  <Studio ask={lasting} {first} {tab} {offline} paused={!fresh} {now} source={report.now} waits={report.waits} shown={frame} blank={note} go={choose} />
 {/if}
 {#if !(tab && Studio && tabs.length)}
 <div class="board-panel" data-testid="board-detail">
   <section class="card stack preview">
     <div class="choices">
-      <div class="grow"><p class="muted">{offline ? 'Last reported frame' : report.waits || 'On the board now'}</p><h2 class="ell">{report.source ?? 'Unavailable'}</h2></div>
+      <div class="grow"><p class="muted">{offline ? 'Last reported frame' : report.waits || 'On the board now'}{plan?.why ? ' · ' + plan.why : ''}</p><h2 class="ell">{report.source ?? 'Unavailable'}</h2></div>
       <div class="end" data-testid="board-ttl"><p class="muted">Until</p><p>{boardTime(report.expires, now, offline) || 'No expiry reported'}</p></div>
     </div>
     <div class="hung"><BoardFrame {frame} {note} /></div>
-    <div class="choices">
+    <div class="choices" class:taps={plan}>
+      {#if plan && tabs.length}{@render taps(plan.keys)}{/if}
       {#if report.sleep && report.sleep !== note}<p class="warn">{report.sleep}</p>{/if}
       <span class="grow"></span>
       <button type="button" class="chip" data-testid="board-info" onclick={more}>More info</button>
     </div>
   </section>
   <section class="card stack">
+  {#if plan}
+    <div class="next">
+      <h2 class="grow">Coming&nbsp;up</h2>
+      {#if tabs.length}<p role="status" class:warn={said.no} class:tint={said.said}>{said.said || plan.tip}</p>{/if}
+    </div>
+    <div class="scroll stack" data-testid="board-plan">
+      {#each plan.rows as { id, name, note }, place (place)}
+        <button type="button" class="pick" aria-pressed={row === id} disabled={!id} onclick={() => row = id!}>{name}<span class="muted">{note}</span></button>
+      {/each}
+    </div>
+    {#if tabs.length}<div class="choices taps all">{@render taps(plan.all, chosen?.does)}</div>{/if}
+  {:else}
     <button type="button" class="queue" data-testid="board-queue" aria-expanded={expanded}
       disabled={!report.sequence?.length && !scheduled?.length}
       onclick={() => expanded = !expanded}>
@@ -115,10 +147,20 @@
         {/each}
       {/each}
     </div>
+  {/if}
   </section>
 </div>
 {/if}
 </div>
+
+<!-- Those below the list do nothing until a card is chosen, and then what they can do with that one. -->
+{#snippet taps(keys: BoardPlan['keys'], those?: BoardPlan['rows'][0]['does'])}
+  {#each keys as [text, confirm, own], place (place)}
+    {@const does = own ?? those?.[place]}
+    {@const act = tell(does, own)}
+    <BoardTap {text} {confirm} {act} disabled={!does || offline || !fresh || busy} />
+  {/each}
+{/snippet}
 
 <style>
   /* Shared with the editors, which only ever show in here: compact text, 48px touch targets, one look for each control. */
@@ -142,7 +184,9 @@
   /* Not at the right edge: the small board that comes there would push them from under the finger. */
   .board .big + .calm { margin-left: 14px; }
   .board :global(.calm:where(:not([aria-pressed='true'], [aria-expanded='true']))) { background: none; }
-  .live { display: flex; align-items: center; gap: 10px; width: 290px; min-height: 52px; text-align: right; }
+  /* An answer of two lines has its room beside the heading, so the list below never moves under a finger. */
+  .live, .next { display: flex; align-items: center; gap: 10px; min-height: 52px; }
+  .live { width: 290px; text-align: right; }
   .live > .grow { display: grid; }
   .live :global(.vb) { width: 118px; }
   /* The same two columns for the queue and the editors, so the board stays where it is when they come. */
@@ -160,9 +204,13 @@
   .end { text-align: right; }
   .slot { padding: 6px 0; }
   .scroll { flex: 1; min-height: 0; }
+  .pick, .taps > :global(.chip) { min-height: var(--row, 56px); font: 500 var(--size, 17px)/1.3 var(--font); }
+  .pick { display: grid; flex: none; padding: 6px 14px; border-radius: var(--control); background: var(--high); text-align: left; }
+  .pick:disabled { opacity: 1; }
+  .all > :global(*) { flex: 1 0 30%; }
   .scroll h2 { margin: 6px 0; color: var(--primary); }
   @media (min-height: 900px) {
-    .board { --half: 1fr; }
+    .board { --half: 1fr; --row: 72px; --size: 21px; }
     .tabs { min-height: 80px; }
     .board .big { min-height: 80px; padding: 0 34px 0 26px; font-size: 27px; }
     .big :global(svg) { width: 38px; height: 38px; }

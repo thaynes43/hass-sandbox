@@ -6,21 +6,25 @@
   // One write button. It acts on what was shown when it was pressed. With `confirm`, the first
   // tap only changes the label, and the change lapses after a few seconds or on leaving it.
   // The question comes up under the finger that asked for it, so it takes no answer before the finger has been off it for a second.
-  let { act, confirm, disabled, main, label, text, path }: {
+  let { act, confirm, disabled, main, label, text, path, of }: {
     act: () => void; confirm?: string; disabled?: boolean; main?: boolean; label?: string; text: string
     /** An outline in front of the words. */
     path?: string
+    /** What the question is about. If that is another thing by now, nobody has been asked about it. */
+    of?: string
   } = $props()
   /** 1 while the question is new, 2 when it takes an answer. */
   let armed = $state.raw(0)
+  /** Another reading with the same words is no other key, so the question stays. */
+  const words = $derived(text + confirm + of)
   const { press, move, cancel, keyPress, invoke } = devicePress()
 
   // Discard a held press if its operation changed or its confirmation expired.
   function action() {
-    const handle = act, prompt = confirm, previous = armed, shown = text
+    const handle = act, previous = armed, shown = words
     return () => {
-      if (disabled || handle !== act || confirm !== prompt || text !== shown || armed !== previous) return
-      if (prompt && !previous) {
+      if (disabled || handle !== act || shown !== words || armed !== previous) return
+      if (confirm && !previous) {
         armed = 1
       } else if (previous !== 1) {
         armed = 0
@@ -30,8 +34,7 @@
   }
   $effect(() => {
     void act
-    void confirm
-    void text
+    void words
     armed = 0
   })
   $effect(() => {

@@ -111,7 +111,7 @@ def test_what_was_interrupted_is_told_in_the_order_in_which_it_comes_back(panel:
     assert [one["title"] for one in told["interrupted"]] == ["b", "a", "Quote"] and [one["at"][11:16] for one in told["interrupted"]] == ["07:17", "07:20", "07:23"]
     panel.home.run(1.5)
     told = panel.ask("/v1/board")
-    assert (told["shown"]["title"], told["shown"]["since"][11:], told["why"]) == ("b", "07:17:00-05:00", "It was interrupted and goes on")
+    assert (told["shown"]["title"], told["shown"]["since"][11:], told["why"]) == ("b", "07:17:00-05:00", "Back after an interruption")
 
 
 def test_a_reminder_that_was_interrupted_comes_back_first(panel: Panel) -> None:
@@ -247,7 +247,7 @@ def test_an_error_is_no_silence(panel: Panel, monkeypatch: pytest.MonkeyPatch, c
     def fails(state: object) -> None:
         raise RuntimeError("Dinner with somebody")
 
-    monkeypatch.setattr(panel.home.keeper, "next", fails)
+    monkeypatch.setattr(panel.home.keeper, "ahead", fails)
     assert panel.raw("GET", "/v1/board?with=secret") == (500, {"why_not": "The board does not work right now."})
     assert "No answer to /v1/board: RuntimeError in test_api.py, line " in caplog.text and "secret" not in caplog.text and "Dinner" not in caplog.text
 

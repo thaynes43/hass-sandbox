@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging import getLogger
@@ -20,7 +20,7 @@ from boardkeeper.card import SHOWN, Card, Level, Setting
 from boardkeeper.core import Held
 from boardkeeper.errors import Not, named
 from boardkeeper.flaps import Cells, DoesNotFit, NoFlap, cells, words
-from boardkeeper.keeper import OWN, Keeper, Next, hours, setting, told_hours, told_setting
+from boardkeeper.keeper import OWN, Keeper, Next, hours, queue_of, setting, told_hours, told_setting
 from boardkeeper.old_board import OLD, THEIRS
 from boardkeeper.sources.shelf import Thing
 from boardkeeper.store import Hung
@@ -54,11 +54,12 @@ class Api:
         }  # fmt: skip
         self.tells: Mapping[str, Callable[[_Told], _Told | None]] = {
             "/v1/message": self.message, "/v1/clear": lambda told: keeper.clear(), "/v1/surprise": lambda told: keeper.surprise(),
-            "/v1/look": lambda told: keeper.look(_word(told, "source")), "/v1/show": lambda told: keeper.show(_word(told, "card")),
-            "/v1/remove": lambda told: keeper.remove(_word(told, "card")),
+            "/v1/look": lambda told: keeper.look(_word(told, "source"), _word(told, "card") if "card" in told else ""),
+            "/v1/show": lambda told: keeper.show(_word(told, "card")), "/v1/remove": lambda told: keeper.remove(_word(told, "card")),
+            "/v1/empty": lambda told: keeper.empty(_word(told, "queue")),
             "/v1/earlier": lambda told: keeper.earlier(_word(told, "card"), _word(told, "over")),
             "/v1/quiet": lambda told: keeper.set_quiet(_hours(told, "was"), _hours(told, "is")),
-            "/v1/no_school": lambda told: keeper.no_school(_yes_or_no(told, "is")),
+            "/v1/no_school": lambda told: keeper.no_school(_yes_or_no(told, "is"), date.fromisoformat(told["day"]) if "day" in told else None),
             "/v1/source": lambda told: keeper.change(_word(told, "source"), _setting(told, "was"), _setting(told, "is")),
             "/v1/shelf/put": self.put, "/v1/shelf/take": lambda told: keeper.store.take(_ours(told)),
             "/v1/ai/make": lambda told: {"number": desk.ask(_kind(told), _word(told, "wish"))}, "/v1/ai/stop": lambda told: desk.stop(_word(told, "number")),
@@ -70,7 +71,8 @@ class Api:
     def board(self) -> _Told:
         keeper = self.keeper
         state, now, names = keeper.state, keeper.clock(), {source.key: source.name for source in keeper.sources}
-        shown, coming = state.shown, keeper.next(state)
+        # While the board sleeps the old flaps stay, whatever waits for the morning.
+        shown, (coming, lost), hangs = state.shown, keeper.ahead(state), keeper.store.last(OWN)
 
         def card(card: Card) -> _Told:
             return {
@@ -80,16 +82,18 @@ class Api:
 
         def waits(held: Held) -> _Told:
             at = next((one.at for one in coming if one.card and one.card.key == held.card.key), None)
-            return {**card(held.card), "at": _iso(at), "back": bool(held.hung)}
+            return {**card(held.card), "at": _iso(at), "back": bool(held.hung), "lost": held.card.key in lost}
 
         def comes(one: Next) -> _Told:
-            return {"at": _iso(one.at), "awake": one.awake, "back": one.back, **(card(one.card) if one.card else {"card": "", "title": ""})}
+            if one.card is None:
+                return {"at": _iso(one.at), "awake": one.awake, "back": False, "again": False, "look": False, "card": "", "title": ""}
+            return {"at": _iso(one.at), "awake": True, "back": one.back, "again": keeper.again(one), "look": keeper.at_once(one.card), **card(one.card)}
 
         return {
-            "now": _iso(now), "awake": state.awake, "quiet": told_hours(keeper.quiet), "no_school": keeper.no_school_today(), "why": str(state.why), "cells": state.cells,
+            "now": _iso(now), "awake": state.awake, "quiet": told_hours(keeper.quiet), "no_school": keeper.no_school_today(), "why": str(state.why), "cells": state.cells if state.awake or hangs is None else hangs.cells,
             "shown": {**card(shown.card), "since": _iso(now - shown.this_time), "until": _iso(coming[0].at if coming else None)} if shown else None,
             "interrupted": [waits(held) for held in sorted(state.interrupted, key=lambda held: held.card.level)[::-1]],
-            "line": [waits(held) for held in state.line], "next": [comes(one) for one in coming], "faults": keeper.broken(),
+            "line": [waits(held) for held in state.line], "queue": queue_of(state), "next": [comes(one) for one in coming], "faults": keeper.broken(),
         }  # fmt: skip
 
     def sources(self) -> _Told:

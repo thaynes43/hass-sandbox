@@ -64,6 +64,8 @@
   let fold = $state.raw('')
   let time = $state.raw('30')
   let stay = $state.raw(false)
+  // Not at once: when what hangs there now has had its time.
+  let later = $state.raw(false)
   // What each tab saves its draft as. `open` is another object each time the form is opened. `old` is the saved item
   // that a tab changes instead of making a new one, and the draft its cells became there, if it has any to change.
   // Words are laid out anew, so until somebody changes them the item's own cells stand.
@@ -125,7 +127,7 @@
     begun = true
   })
 
-  async function run(what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string, pauses = QUICK) {
+  async function run(what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done?: string, pauses = QUICK) {
     if (locked) return false
     const origin = tab
     busyTab = origin
@@ -141,7 +143,7 @@
     // It was taken if the last reading has it, whether it hangs there already or not.
     const taken = outcome.done || sends && outcome.code === 'unconfirmed' && (seen as Seen)(read)
     const no = !taken && outcome.code !== 'unconfirmed'
-    note = { text: taken ? done : explain(outcome.code, body.op, body.live), bad: !taken, tab: origin, ...sends && { of, no, rev: no ? body.rev as string : read.board.rev } }
+    note = { text: outcome.said || (taken ? done ?? read.board.done : explain(outcome.code, body.op, body.live)), bad: !taken, tab: origin, ...sends && { of, no, rev: no ? body.rev as string : read.board.rev } }
     return outcome.done
   }
 
@@ -149,14 +151,14 @@
     const { rev } = read.board
     const of = ai && kind
     if (tab === 'library' && picked?.live) {
-      void run('Sending…', { op: 'send_saved', rev, item: picked.item, minutes }, showsSent(read), 'It is on the board now.')
+      void run('Sending…', { op: 'send_saved', rev, item: picked.item, minutes }, showsSent(read))
     } else if (draft) {
       const cells = draft
       const mark = (sent: boolean) => { if (of && wishes[of]?.made?.frame === cells) wishes = { ...wishes, [of]: { ...wishes[of]!, sent } } }
       // Marked at once, for whoever closes the popup before the answer.
       mark(true)
       // The board fills in live values itself, so what it shows can differ from the preview.
-      if (await run('Sending…', { op: 'send', rev, frame: cells, minutes, stay, ...live }, showsSent(read, live ? undefined : cells), 'It is on the board now.') === false) mark(false)
+      if (await run('Sending…', { op: 'send', rev, frame: cells, minutes, stay, ...later && { wait: true }, ...live }, showsSent(read, live ? undefined : cells)) === false) mark(false)
     }
   }
   async function save() {
@@ -454,7 +456,8 @@
         {/each}
         <p class="choices"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" value={time} oninput={e => time = e.currentTarget.value} /> min</p>
         {#if !saved}
-          <button type="button" class="chip" role="switch" aria-checked={stay} onclick={() => stay = !stay}>Then stay until replaced</button>
+          <button type="button" class="chip" role="switch" aria-checked={stay} onclick={() => stay = !stay}>{read.stay}</button>
+          {#if read.after}<button type="button" class="chip" role="switch" aria-checked={later} onclick={() => later = !later}>{read.after}</button>{/if}
         {/if}
       </div>
     {/if}
@@ -477,7 +480,7 @@
       </div>
     {/if}
     <div class="choices foot">
-      <button type="button" class="chip" aria-expanded={fold === 'time'} aria-label="Time on the board: {lasts(minutes)}" onclick={() => fold = fold === 'time' ? '' : 'time'}><Icon name="timers" />{lasts(minutes)}{stay && !saved ? ' +' : ''}</button>
+      <button type="button" class="chip" aria-expanded={fold === 'time'} aria-label="Time on the board: {lasts(minutes)}" onclick={() => fold = fold === 'time' ? '' : 'time'}><Icon name="timers" />{lasts(minutes)}{saved ? '' : (stay ? ' +' : '') + (later ? ', later' : '')}</button>
       {#if works}<BoardTap text="Stop" act={stop} disabled={!at} />
       {:else if last}<BoardTap text={last.frame ? 'Another one' : 'Try again'} disabled={locked || !at || last.over} act={() => make(wish!.idea)} />{/if}
       {#if ai && !made?.why}<button type="button" class="chip" aria-pressed={!!idea} disabled={locked || !made} onclick={() => keepIdea(!idea, false)}><Icon name="heart" />{idea ? 'Idea saved' : 'Save idea'}</button>{/if}
@@ -518,7 +521,7 @@
         {#if fold === 'border'}{@render swatches(made?.words?.border ?? border, code => made?.words ? put(made.words.text, code, true) : border = code, '')}{/if}
         {#if layout.over && !ai}<p class="fail" role="status">Lines that do not fit: {layout.over}</p>{/if}
         {#if layout.missing.length && !ai}<p class="warn" role="status">Not on the board, left blank: {layout.missing.join(' ')}</p>{/if}
-        {#if live}
+        {#if live && !read.after}
           <p class="choices">New values every <input class="time" type="text" inputmode="numeric" maxlength="2" aria-label="Minutes between new values" value={every} onchange={pace} /> min <span class="muted">Empty: only when it is sent</span></p>
         {/if}
         {#if rows}

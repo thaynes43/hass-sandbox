@@ -90,7 +90,7 @@ class Plan:
         for one in self.calendars:
             found += [Agenda(house, one.key, one.name, timedelta(days=one.days))] if "agenda" in one.gives else []
             found += [_OF_A_CALENDAR[what](house, one.key, one.name) for what in one.gives if what in _OF_A_CALENDAR]
-            found += [Sleeps(house, one.key, one.count_to)] if "sleeps" in one.gives else []
+            found += [Sleeps(house, one.key, one.count_to, f"{one.name}: sleeps")] if "sleeps" in one.gives else []
         if told := [one.key for one in self.calendars if "reminder" in one.gives]:
             found.append(Reminder(house, *told))
         if self.lessons:

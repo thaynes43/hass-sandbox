@@ -4,20 +4,24 @@ import type { Model } from './protocol.ts'
 // every write is followed by readings, and only a reading that shows the change is reported as done.
 
 export type Ask = (body: Model) => Promise<unknown>
-export type Setting = number | boolean | string[]
+export type Setting = number | boolean | string | string[]
 
 /** A setting as the gateway labels and bounds it. `longest` names the setting this one may not pass. */
 export interface BoardField { key: string; label: string; min?: number; max?: number; unit?: string; longest?: string }
-/** `next` is in seconds. */
-export interface BoardAuto { auto: string; name: string; about: string; frame: string | null; rev: string; on: boolean; next: number | null; settings: Record<string, Setting>; fields: BoardField[] }
+/** `next` is in seconds. `show` is on its key, if it can be shown now, and `off` is asked before it is turned off. */
+export interface BoardAuto { auto: string; name: string; about: string; show: string; off: string; frame?: string | null; rev: string; on: boolean; next: number | null; settings: Record<string, Setting>; fields: BoardField[] }
 export interface BoardRead {
-  /** `warn` says why a send will not behave as expected. `waits` is there while the frame does not hang on the board yet, and says why. */
-  board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean; warn?: string; waits?: string }
+  /** `warn` says why a send will not behave as expected. `waits` is there while the frame does not hang on the board yet, and says why.
+   * `done` is what can be said of a send that was taken: not every controller tells whether it hangs there. */
+  board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean; warn?: string; waits?: string; done: string }
   library: { message: number; art: number } | null
   creators: string[]
   /** The AI desk by kind, or `off`: the sentence that says why there is none. */
   ai: { picture?: BoardDesk; message?: BoardDesk; off?: string }
   autos: BoardAuto[]
+  /** The key for a message that stays after its time, and for one that waits until the present one has had its own. */
+  stay: string
+  after?: string
   can: (grant: string) => boolean
 }
 export type AiKind = 'picture' | 'message'
@@ -88,10 +92,11 @@ export function settingsProblem(fields: readonly BoardField[], settings: Record<
     if (min !== undefined && max !== undefined && !(Number.isInteger(value) && (value as number) >= min && (value as number) <= max)) {
       return `${label} must be ${min} to ${max}`
     }
-    if (Array.isArray(value)) {
-      if (!value.length) return 'Keep at least one time'
-      if (value.length > 12) return 'Keep to 12 times'
-      if (!value.every(isTime) || new Set(value).size !== value.length) return 'Each time must be set and different'
+    const times = typeof value === 'string' ? [value] : value
+    if (Array.isArray(times)) {
+      if (!times.length) return 'Keep at least one time'
+      if (times.length > 12) return 'Keep to 12 times'
+      if (!times.every(isTime) || new Set(times).size !== times.length) return 'Each time must be set and different'
     }
   }
   for (const { key, label, longest } of fields) if (longest && Number(settings[key]) > Number(settings[longest])) return `${label} is over the longest`
@@ -132,17 +137,21 @@ export const QUICK = [1, 1, 2, 3, 4]
 export const SLOW = [1, 1, ...Array<number>(28).fill(3)]
 const second = () => new Promise<void>(resolve => setTimeout(resolve, 1000))
 
-export interface Outcome { done: boolean; read?: BoardRead; code?: string }
+/** What the board itself answered. Without words there was nothing to say but that it is done. */
+export interface Answer { said: string; no?: boolean }
+export interface Outcome { done: boolean; read?: BoardRead; code?: string; said?: string }
 
 /**
  * Send one write once, then read until the change shows or the waits run out. A lost answer
- * is never sent again: the readings that follow say whether it happened.
+ * is never sent again: the readings that follow say whether it happened. The program that keeps the board answers
+ * when it has done it, or why not.
  */
 export async function settle(ask: Ask, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, waits: number[], alive: () => boolean,
   tick = second): Promise<Outcome> {
   let code: string | undefined
   try {
-    await ask(body)
+    const { said, no } = await ask(body) as Partial<Answer>
+    if (said !== undefined) return { done: !no, said, read: await reading(ask) }
   } catch (error) {
     code = failure(error)
     // Refused before it was sent: one fresh reading so the screen can be corrected.
@@ -202,9 +211,10 @@ const PLAIN = new Map([
   ['rejected', 'The board did not accept that.'],
   ['unavailable make', 'AI is not there right now. Try again later.'],
   ['unavailable live', 'The board or a live value is not reporting. Try again later, or take the value out.'],
-  ['unavailable', 'The board controller is unavailable.'],
+  // It is certain that it never went out.
+  ['unavailable', 'Not sent. Try again.'],
 ])
 export const explain = (code = '', op?: unknown, live?: unknown) => PLAIN.get(code + ' ' + op) ?? PLAIN.get(code + (live ? ' live' : '')) ?? PLAIN.get(code) ?? 'No change seen yet. Check the board before trying again.'
 
 /** Why something could not be read. Nothing was changed, so there is nothing to check on the board. */
-export const unread = (error: unknown) => explain(failure(error) === 'unconfirmed' ? 'unavailable' : failure(error))
+export const unread = (error: unknown) => /^un/.test(failure(error)) ? 'The board controller is unavailable.' : explain(failure(error))

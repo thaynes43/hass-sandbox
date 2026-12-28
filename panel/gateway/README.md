@@ -637,7 +637,41 @@ Without the app's desk (AppDaemon before 1.33.0) `ai` is `{off}` with one senten
 `message` are what the display asked for until then, and stay for a page that has not loaded anew. `warn` in `board` is
 the one thing to know before sending: the board sleeps, or an older app gives a second frame less time. `waits` says why the
 frame that the controller has chosen does not hang on the board yet: it does not answer, or it sleeps. It is empty once the board
-has the frame. An AppDaemon before 1.33.1 does not tell, and then only the sleep is known.
+has the frame. An AppDaemon before 1.33.1 does not tell, and then only the sleep is known. `done` is what can be said of a send that was taken.
+
+**The Board with its own program** (`board_keeper.py`, `board_told.py`, `board_orders.py`). With `board_url` the program in
+[`board/`](../../board/README.md) keeps the board, and this gateway is the only thing that talks to it, with its token. While somebody has Home open
+the gateway reads the board every 10 seconds, and right after a card is due to change. After a tap the answer of the program is the new board, and
+every display has it at once. After 35 seconds without an answer nobody says any more what hangs there. The flaps that Home Assistant reads back
+still go before the picture of the program.
+
+`boardStatus` then has `source`, `expires`, `sleeping` and `wake` as before, `now` for the first level, and `plan` in place of
+`sequence` and `scheduled`: `why` it hangs there, `rows` of what comes, and the keys. A key is what stands on it, what it asks first, and
+what it `does`: a text that only this gateway understands. A key without one is there and does nothing. The keys of `all` below the list take
+theirs from `does` of the chosen row, in the same order. Cards are named by a hash, so no key of the program goes to a display. A row names
+the card that comes up when somebody taps **Show it now**. Where that cannot be, the key does nothing.
+
+Only a display with controls gets all that. Every other one, and any that the gateway is not sure of, reads `source` and the `rows` with the
+names of the sources ("Weather", "Family: birthday", "A message") and their times. No title, no text of a message that waits, no reason and
+nothing about the keys goes there.
+
+While the board sleeps nothing goes up, so **Show it now** and `show` are refused with "The board sleeps until 6:00 AM." and nothing is sent. A
+message is taken and comes in the morning. "Clear the queue" is one request for all that the person saw, with what goes on in the morning. The
+question about school belongs to its day and to the message that hangs there: past midnight, or with another one there, nothing is done.
+
+| Request to the `board` card | Answer |
+| --- | --- |
+| `read` | As before, with `stay` and `after` for the two keys beside the time, and in `autos` the quiet hours (`quiet`) and each kind of card |
+| `plan {do}` | One tap on a key of the plan. If the board has changed so that it would do something else, it is a `conflict` and nothing happens |
+| `send` with `wait: true` | The message comes when the present one has had its time |
+| `send`, `send_saved`, `show`, `toggle`, `settings` | As before, but to the program. Live values are filled in once |
+| `message`, `art`, `art_clear` | `unavailable`: they would put something on the board beside the program |
+
+What was done is `{status: "sent", said}`, with the words of the board ("It shows at 8:00 AM."), or empty where the display has its own. What the board
+refuses is `{status: "refused", said, no: true}`. So is what never went out because nobody answered before: "Not sent. The board does not
+answer." A request goes out once. If its answer is lost it is `unconfirmed`, and the next reading tells. The
+library and AI stay with AppDaemon, and the board works without them. The tests in `test_board_orders.py` and `test_board_line.py` and
+`runtime/tests/board-plan.cjs` run the real program with a made-up day.
 
 **Live values on the Board** (`board_readings.py`). A message from a control display can
 name readings: `SHED [Shed temperature]`. The list is made from the bindings, so it is what

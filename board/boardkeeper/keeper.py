@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, time, timedelta
+from hashlib import sha256
 from itertools import pairwise
 from logging import INFO, WARNING, getLogger
 from threading import RLock
@@ -13,10 +14,11 @@ from uuid import uuid4
 
 from boardkeeper import core
 from boardkeeper.card import Card, Level, Setting, Source
-from boardkeeper.core import MEMORY, TWICE, Board, State, Why
+from boardkeeper.core import MEMORY, NEVER, TWICE, Board, State, Why
 from boardkeeper.errors import Not, named
 from boardkeeper.flaps import EMPTY, Cells
 from boardkeeper.house import House, NoSchool, Unread
+from boardkeeper.sources.calendar import clock_time
 from boardkeeper.sources.school import School
 from boardkeeper.sources.shelf import Shelf, Thing
 from boardkeeper.store import Hung, Store
@@ -27,8 +29,9 @@ OWN = "new"
 SAVE = timedelta(minutes=1)
 #: One can look so far ahead, and sees so many of the next cards.
 FAR, NEXT = timedelta(hours=12), 4
-#: A look ahead takes a while, so it is good for so long.
-FRESH = timedelta(seconds=30)
+#: A look ahead takes a while. It is good until something changes or the next card is due, and no longer than this, for what an AI has made
+#: meanwhile. When a card is late nobody looks again within the short time.
+FRESH, DUE = timedelta(minutes=5), timedelta(seconds=30)
 #: A message is wanted for so long. One that is to stay goes when the board goes to sleep.
 WANTED = timedelta(hours=36)
 #: So long an empty board stays empty.
@@ -84,7 +87,9 @@ class Keeper:
         self.state = self.store.state() or State(now, seen={card: at for card, at in self.store.seen.items() if now - at < MEMORY})
         self.store.missed(OWN, self.state.at, now)
         self._saved = datetime.min.replace(tzinfo=now.tzinfo)
-        self._ahead: tuple[object, datetime, tuple[Next, ...]] | None = None
+        self._ahead: tuple[object, datetime, tuple[Next, ...], frozenset[str]] | None = None
+        #: The sources and titles of what has hung there today.
+        self._today, self._were = now.date(), self._hung_today(now)
 
     def awake(self, now: datetime) -> bool:
         return _awake(self.quiet, now)
@@ -132,6 +137,9 @@ class Keeper:
             one = Hung(now, "", "", "Nothing", "", Why.NOTHING, EMPTY)
         else:
             one = Hung(now, card.key, card.source, card.title, card.about, state.why, card.cells)
+        if now.date() != self._today:
+            self._today, self._were = now.date(), frozenset()
+        self._were |= {(one.source, one.title)}
         if last is None or (last.card or last.why) != (one.card or one.why):
             self.store.wrote(OWN, one)
             _log.info("%s: %s", one.source or "nobody", one.why)
@@ -174,6 +182,7 @@ class Keeper:
 
     def surprise(self) -> None:
         def act(state: State, now: datetime) -> State:
+            self._wakes(state)
             after = core.surprise(state, now, [source for source in self.sources if source.key in self.fun])
             twice = state.why is Why.CALLED and state.shown is not None and state.shown.this_time < TWICE
             if _key(after) == _key(state) and not twice:
@@ -182,29 +191,58 @@ class Keeper:
 
         self._do(act)
 
-    def look(self, key: str) -> None:
-        """Somebody wants to see what a source has now, also if it is switched off."""
+    def look(self, key: str, wanted: str = "") -> None:
+        """Somebody wants to see what a source has now, also if it is switched off. *wanted* is a card that comes later. Then it is this one and no
+        other, or none."""
         source = self._source(key)
+        later = self.next(self.state) if wanted else ()
+        coming = next((one.card for one in later if one.card and (one.card.source, one.card.key) == (key, wanted)), None)
+        if wanted and coming is None:
+            raise Not("That is not there any more.")
 
         def act(state: State, now: datetime) -> State:
+            self._wakes(state)
             try:
-                card = source.offer(now, {})
+                card = source.offer(now, {}) if coming is None else _as_now(source, coming, now)
             except Exception as error:
                 _log.warning("source %s: %s", key, named(error))
                 raise Not(f"This does not work now: {source.name}") from error
             if card is None:
                 raise Not(f"There is nothing to show now: {source.name}")
-            return core.show(state, card)
+            return state if card.key == _key(state) else core.show(state, card)  # it hangs there, and for longer than a look
 
         self._do(act)
 
+    def _wakes(self, state: State) -> None:
+        """Nobody sees what goes up at night, and in the morning it would be over."""
+        if not state.awake:
+            until = f" until {clock_time(datetime.combine(state.at, self.quiet[1]))}" if self.quiet else ""
+            raise Not(f"The board sleeps{until}.")
+
     def show(self, card: str) -> None:
         """What waits goes up now."""
-        self._do(lambda state, now: core.show_next(state, card))
+
+        def act(state: State, now: datetime) -> State:
+            self._wakes(state)
+            return core.show_next(state, card)
+
+        self._do(act)
 
     def remove(self, card: str) -> None:
         """It does not come again. If it is gone already there is nothing to do."""
         self._do(lambda state, now: core.remove(state, card))
+
+    def empty(self, queue: str) -> None:
+        """All that waits goes, if it is still what the person saw. *queue* stands for that."""
+
+        def act(state: State, now: datetime) -> State:
+            if queue != queue_of(state) and _waiting(state):
+                raise Not("Something else waits now. Look again.")
+            for card in _waiting(state):
+                state = core.remove(state, card)
+            return state
+
+        self._do(act)
 
     def earlier(self, card: str, over: str) -> None:
         """One place forward in the line, past the card that the person saw there. If somebody was faster nothing moves."""
@@ -233,8 +271,8 @@ class Keeper:
             self.settings = {**self.settings, source.key: now_is}
             self.tick()
 
-    def no_school(self, on: bool) -> None:
-        """Somebody says that there is no school today, or takes it back. It is over at midnight.
+    def no_school(self, on: bool, day: date | None = None) -> None:
+        """Somebody says that there is no school today, or takes it back. It is over at midnight. *day* is the one on which it was asked.
 
         Who taps looks at the board. So what is true now goes up at once and over everything, whatever the settings of the card say.
         """
@@ -243,6 +281,8 @@ class Keeper:
             raise Not("This board knows no school.")
 
         def act(state: State, now: datetime) -> State:
+            if day not in (None, now.date()):
+                raise Not("It is another day now. Look again.")
             said = school.said(now.date())
             if on is (said is not None and said.on):  # two taps are one
                 return state
@@ -296,26 +336,58 @@ class Keeper:
             return core.soon(state, now + within, lambda at: _awake(quiet, at), self.sources, settings, one)
 
     def next(self, state: State) -> tuple[Next, ...]:
+        return self.ahead(state)[0]
+
+    def ahead(self, state: State) -> tuple[tuple[Next, ...], frozenset[str]]:
         """From this state on the next cards, and when each of those that wait goes up. It is the same calculation run forward, so it is
-        what will be."""
+        what will be. Then the cards that wait and never go up, because their time is over before."""
         with self._looking:
             with self._lock:
                 now, settings, quiet = self.clock(), self.settings, self.quiet
-            mark = _mark(state), settings, quiet, self.house.no_school
-            if self._ahead and self._ahead[0] == mark and timedelta(0) <= now - self._ahead[1] < FRESH:
-                return self._ahead[2]
+            mark = _mark(state), settings, quiet, self._known()
+            if self._ahead and self._ahead[0] == mark:
+                _, since, coming, gone = self._ahead
+                if timedelta(0) <= now - since < (FRESH if coming and now < coming[0].at else DUE):
+                    return coming, gone
             waiting = {held.card.key for held in (*state.interrupted, *state.line)}
-            found = list[Next]()
+            found, lost = list[Next](), set[str]()
             for later in core.ahead(state, now + FAR, lambda at: _awake(quiet, at), self.sources, settings):
                 card = later.shown.card if later.shown and later.awake else None
                 key = card.key if card else ""
                 if len(found) < NEXT or key in waiting:
                     found.append(Next(later.at.astimezone(now.tzinfo), card, later.awake, card is not None and later.why is Why.BACK))
-                waiting &= {held.card.key for held in (*later.interrupted, *later.line)}
+                still = waiting & {held.card.key for held in (*later.interrupted, *later.line)}
+                lost |= waiting - still - {key}
+                waiting = still
                 if len(found) >= NEXT and not waiting:
                     break
-            self._ahead = mark, now, tuple(found)
-            return self._ahead[2]
+            self._ahead = mark, now, tuple(found), frozenset(lost)
+            return self._ahead[2], self._ahead[3]
+
+    def _known(self) -> tuple[object, ...]:
+        """What the sources know of. If somebody has read the same weather again that is nothing new."""
+        house = self.house
+        weather = house.weather and replace(house.weather, at=NEVER)
+        return weather, house.calendars, house.school, house.menus, house.unread, house.no_school, self.store.shelf()
+
+    def at_once(self, card: Card) -> bool:
+        """Whether one can `look` at this card now. What is about another day or another hour comes only then."""
+        try:
+            return self.state.awake and _as_now(self._source(card.source), card, self.clock()) is not None
+        except Exception:  # noqa: BLE001 - one source must not stop the board
+            return False
+
+    def again(self, one: Next) -> bool:
+        """Something with this name has hung there today. Of the clock everybody knows that."""
+        card = one.card
+        return card is not None and card.level is not Level.CLOCK and one.at.date() == self._today and (card.source, card.title) in self._were
+
+    def _hung_today(self, now: datetime) -> frozenset[tuple[str, str]]:
+        try:
+            hung = self.store.hung(OWN, datetime.combine(now.date(), time(), now.tzinfo), now + SAVE)
+        except Not:
+            return frozenset()
+        return frozenset((one.source, one.title) for one in hung if one.at.astimezone(now.tzinfo).date() == now.date())
 
 
 # As they are kept and sent.
@@ -354,6 +426,23 @@ def told_hours(one: Hours | None) -> list[str] | None:
 
 def _awake(quiet: Hours | None, now: datetime) -> bool:
     return quiet is None or not Setting(hours=quiet).allows(now, None)
+
+
+def _as_now(source: Source, card: Card, now: datetime) -> Card | None:
+    """A card that comes later as it is at this moment. None if there is no such thing now."""
+    drawn = source.draw(card, now, timedelta(0))
+    return None if drawn is None or drawn == EMPTY else replace(card, cells=drawn)
+
+
+def _waiting(state: State) -> list[str]:
+    """The cards that wait. While the board sleeps that is also the one that goes on in the morning."""
+    first = () if state.awake or state.shown is None else (state.shown,)
+    return [held.card.key for held in (*first, *state.interrupted, *state.line)]
+
+
+def queue_of(state: State) -> str:
+    """Another one when something else waits."""
+    return sha256("\n".join(sorted(_waiting(state))).encode()).hexdigest()[:24]
 
 
 def _key(state: State) -> str:
