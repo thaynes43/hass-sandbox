@@ -13,14 +13,16 @@
   } = $props()
   /** 1 while the question is new, 2 when it takes an answer. */
   let armed = $state.raw(0)
+  /** Another reading with the same words is no other key, so the question stays. */
+  const words = $derived(text + confirm)
   const { press, move, cancel, keyPress, invoke } = devicePress()
 
   // Discard a held press if its operation changed or its confirmation expired.
   function action() {
-    const handle = act, prompt = confirm, previous = armed, shown = text
+    const handle = act, previous = armed, shown = words
     return () => {
-      if (disabled || handle !== act || confirm !== prompt || text !== shown || armed !== previous) return
-      if (prompt && !previous) {
+      if (disabled || handle !== act || shown !== words || armed !== previous) return
+      if (confirm && !previous) {
         armed = 1
       } else if (previous !== 1) {
         armed = 0
@@ -30,8 +32,7 @@
   }
   $effect(() => {
     void act
-    void confirm
-    void text
+    void words
     armed = 0
   })
   $effect(() => {

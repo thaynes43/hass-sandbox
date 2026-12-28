@@ -785,13 +785,13 @@ async function unwritten(wall, pass, send) {
     await show.tap()
     await pass(1200)
     await button(id('board-automations'), 'Replace the board now?').or(show).tap()
-    await until(NONE, ['Synthetic clock is showing for 30 seconds.', UNSEEN])
+    await until(NONE, ['Synthetic clock is on the board now.', UNSEEN])
     chosen = { ...chosen, waits: '' }
     await house('trying', 'written')
-    await says('Synthetic clock is showing for 30 seconds.')
+    await says('Synthetic clock is on the board now.')
     // It is not said for longer than it is true, even if the same automation goes on showing.
     await pass(22_000)
-    assert.equal(await note.getByText('Synthetic clock is showing for 30 seconds.').count(), 0)
+    assert.equal(await note.getByText('Synthetic clock is on the board now.').count(), 0)
   })
 
   // A reading that nobody answers holds back nothing that somebody taps. When it is answered at last, it tells of the time before.

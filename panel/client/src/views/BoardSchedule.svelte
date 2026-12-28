@@ -40,7 +40,7 @@
   const toggle = (auto: BoardAuto) => void run(auto.on ? 'Turning off…' : 'Turning on…', { op: 'toggle', auto: auto.auto, rev: auto.rev, on: !auto.on },
     isSet(auto.auto, {}, !auto.on), auto.name + (auto.on ? ' is off.' : ' is on.'))
   const show = (auto: BoardAuto) => void run('Showing…', { op: 'show', auto: auto.auto, rev: auto.rev, board: read.board.rev },
-    showsAuto(read, auto.auto), auto.name + ' is showing for 30 seconds.')
+    showsAuto(read, auto.auto), auto.name + ' is on the board now.')
 </script>
 
 <section class="card autos" data-testid="board-automations">
