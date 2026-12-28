@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from panel_gateway import board_actions as board
-from panel_gateway.board_frame import board_frame, valid_frame
+from panel_gateway.board_frame import board_frame, cell_codes, valid_frame
 from panel_gateway.board_status import board_field
 
 NOW = 1_800_000_000.0
@@ -24,7 +24,7 @@ ALL = {"sort": "new", "creator": "", "stars": "0"}
 
 
 def grid(frame: str) -> list[list[int]]:
-    return board._grid(frame)
+    return cell_codes(frame)
 
 
 def saved(key: str, name: str, frame: str = HELLO, **extra: Any) -> dict[str, Any]:

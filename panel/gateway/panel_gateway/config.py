@@ -31,14 +31,14 @@ def token_digest(token: str) -> str:
 
 
 def env_token(name: str) -> Callable[[], str]:
-    """Read the HA credential from the named environment variable at connect time."""
+    """Read a credential from the named environment variable at the time it is needed."""
     if not _ENV_NAME.match(name):
         raise ConfigError("invalid env var name")
 
     def read() -> str:
         value = os.environ.get(name, "")
         if not value:
-            raise ConfigError("HA credential env var is empty")
+            raise ConfigError(f"{name} is empty")
         return value
 
     return read
@@ -100,6 +100,9 @@ class GatewayConfig:
     chime_displays: frozenset[str] = frozenset()
     # And the device tracker that reports the address of one more, so a new lease moves the chime with it.
     chime_tracker: str | None = None
+    # The program that keeps the board, and its token. Without an address the board is the one of AppDaemon.
+    board_url: str = ""
+    board_token: Callable[[], str] = str
 
     def via_ingress(self, forwarded: list[str]) -> DisplayIdentity | None:
         if len(forwarded) != 1:
@@ -116,6 +119,14 @@ class GatewayConfig:
             raise ConfigError("allowed_origins must list exact origins")
         if type(self.card_actions) is not bool or (self.card_actions and self.lan_controls is None):
             raise ConfigError("Card actions require the LAN controls profile")
+        if self.board_url:
+            at = urlsplit(self.board_url)
+            if at.scheme != "http" or not at.hostname or at.path not in ("", "/") or at.username or at.password or at.query or at.fragment:
+                raise ConfigError("The board needs an address like http://host:port")
+            if not self.card_actions:
+                raise ConfigError("The board program requires card actions")
+            if not re.fullmatch(r"[\x21-\x7e]{20,4096}", self.board_token()):
+                raise ConfigError("The board program requires its token")
         if type(self.photo_settings) is not bool or (self.photo_settings and self.lan_controls is None):
             raise ConfigError("Photo settings require explicit LAN display controls")
         if self.lan_controls is not None:

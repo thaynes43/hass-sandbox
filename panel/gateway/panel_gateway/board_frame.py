@@ -41,6 +41,7 @@ CODE_TO_CHAR: dict[int, str] = {
 # COLOR_MAP 63..70 (red, orange, yellow, green, blue, violet, white, black).
 COLOR_TO_CHAR: dict[int, str] = {code: "abcdefgh"[code - 63] for code in range(63, 71)}
 _CELL = {**CODE_TO_CHAR, **COLOR_TO_CHAR}
+_CODE = {char: code for code, char in _CELL.items()}
 _FRAME = re.compile(r"[ A-Z0-9!@#$()\-+&=;:'\"%,./?a-h°]{" + str(CELLS) + "}")
 
 
@@ -83,3 +84,9 @@ def board_frame(raw: object, *, strict: bool = False) -> str | None:
 def valid_frame(value: object) -> bool:
     """Whether ``value`` is already a derived 132-cell frame string."""
     return isinstance(value, str) and _FRAME.fullmatch(value) is not None
+
+
+def cell_codes(frame: str) -> list[list[int]]:
+    """The six rows of codes that a whole frame of cells was made from."""
+    codes = [_CODE[cell] for cell in frame]
+    return [codes[at:at + COLUMNS] for at in range(0, CELLS, COLUMNS)]

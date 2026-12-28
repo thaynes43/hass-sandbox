@@ -74,6 +74,10 @@ class CardContext:
     def valid(self) -> bool:
         return self._valid() and self._upstream.generation == self._generation
 
+    def goes(self) -> None:
+        """Something goes out on another line than the one to HA. From here on nobody can say that it was not sent."""
+        self._sent.set()
+
     def owe(self, give_back: Callable[[CardContext], Awaitable[None]]) -> None:
         """Before a request takes something that every display shares: how to give it back.
 

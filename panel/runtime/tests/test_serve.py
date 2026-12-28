@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -529,6 +530,37 @@ def test_the_board_offers_the_readings_of_the_served_policy(controls_startup: Pa
     monkeypatch.setenv("PANEL_CARD_ACTIONS", "1")
     create_app()
     assert len(given) == 1 and given[0].views["home"].features
+
+
+def test_the_board_program_takes_over_only_with_its_address_and_token(controls_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from panel_gateway import board_actions, board_orders
+
+    made = {"old": 0, "new": 0}
+
+    def counted(name: str, factory: Callable[..., object]) -> Callable[..., object]:
+        def make(*given: object) -> object:
+            made[name] += 1
+            return factory(*given)
+        return make
+
+    monkeypatch.setattr(board_actions, "for_home", counted("old", board_actions.for_home))
+    monkeypatch.setattr(board_orders, "for_home", counted("new", board_orders.for_home))
+    monkeypatch.setenv("PANEL_CARD_ACTIONS", "1")
+    # A token alone changes nothing.
+    monkeypatch.setenv("PANEL_BOARD_TOKEN", "a-made-up-token-for-tests")
+    assert _configured_gateway(Path(os.environ["PANEL_DIST_DIR"]))[0].keeper is None
+    create_app()
+    assert made == {"old": 1, "new": 0}
+    monkeypatch.setenv("PANEL_BOARD_URL", "http://board.test:8000")
+    assert _configured_gateway(Path(os.environ["PANEL_DIST_DIR"]))[0].keeper is not None
+    create_app()
+    assert made["new"] == 1, "two roads to the board"
+    monkeypatch.delenv("PANEL_BOARD_TOKEN")
+    with pytest.raises(ConfigError, match="PANEL_BOARD_TOKEN is empty"):
+        create_app()
+    monkeypatch.setenv("PANEL_BOARD_TOKEN", "short")
+    with pytest.raises(ConfigError, match="requires its token"):
+        create_app()
 
 
 @pytest.mark.parametrize(("addresses", "level", "line"), [

@@ -32,6 +32,8 @@ def test_the_example_has_all_there_is() -> None:
     assert keys(plan) == [
         "clock", "weather", "quote", "riddle", "drawings", "messages", "agenda family", "today family", "birthday family", "sleeps family",
         "agenda chores", "today holidays", "sleeps holidays", "reminder", "school", "ai message", "ai picture"]
+    names = [source.name for source in plan.sources(House(), Store(":memory:"), Studio(None, Memory(lambda known: None, lambda: MORNING)))]
+    assert len(set(names)) == len(names), "whoever turns one of them off must know which"
     assert plan.quiet == (time(22), time(6)) and plan.settings["riddle"] == Setting(rest=timedelta(hours=3), hours=(time(15, 30), time(20)))
     assert plan.calendars[1] == Calendar("chores", "calendar.chores", "Chores", ("agenda", "reminder"), days=2) and plan.schools == ("Hillside",)
     reader = plan.reader("a token")

@@ -40,8 +40,9 @@ class Today:
     """What belongs to the whole day. Shown once, on the day. A birthday has a source of its own."""
 
     def __init__(self, house: House, calendar: str, name: str, hours: tuple[time, time] = (time(7), time(20))) -> None:
-        self.house, self.calendar, self.name, self.hours = house, calendar, name, hours
-        self.key = f"today {calendar}"
+        self.house, self.calendar, self.hours = house, calendar, hours
+        # Beside the other sources of the same calendar, for whoever turns one of them off.
+        self.key, self.name = f"today {calendar}", f"{name}: today"
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
         start, end = self.hours

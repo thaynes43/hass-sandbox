@@ -11,6 +11,9 @@ on:
       # The Board's live values: the panel's tests run them through the controller's own code.
       - "appdaemon/apps/vestaboard_apps/_shared/template_resolver.py"
       - "appdaemon/providers/vestaboard/character_encoding.py"
+      # And they run the program that keeps the board.
+      - "board/boardkeeper/**"
+      - "board/preview/**"
       - ".github/workflows/panel-ci.yml"
   merge_group:
     types: [checks_requested]
@@ -40,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           publisher=appdaemon/apps/countdown_app/countdown_app.py
-          board=(appdaemon/apps/vestaboard_apps/_shared/template_resolver.py appdaemon/providers/vestaboard/character_encoding.py)
+          board=(appdaemon/apps/vestaboard_apps/_shared/template_resolver.py appdaemon/providers/vestaboard/character_encoding.py board/boardkeeper/ board/preview/)
           paths=(panel/ .github/workflows/panel-ci.yml "$publisher" "${board[@]}")
           case "$EVENT_NAME" in
             pull_request)

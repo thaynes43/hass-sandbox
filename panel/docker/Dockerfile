@@ -71,8 +71,11 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/health_words.py \
      panel/gateway/panel_gateway/board_readings.py \
      panel/gateway/panel_gateway/history_view.py \
+     panel/gateway/panel_gateway/board_keeper.py \
+     panel/gateway/panel_gateway/board_orders.py \
      panel/gateway/panel_gateway/board_shown.py \
      panel/gateway/panel_gateway/board_status.py \
+     panel/gateway/panel_gateway/board_told.py \
      panel/gateway/panel_gateway/calendar_feed.py \
      panel/gateway/panel_gateway/calendar_layout.py \
      panel/gateway/panel_gateway/calendar_rules.py \
