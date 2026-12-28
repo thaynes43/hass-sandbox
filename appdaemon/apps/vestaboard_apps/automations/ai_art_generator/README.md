@@ -28,7 +28,7 @@ Nothing stands in for a result that did not come. The request ends with one of t
 | `limit` | Today's limit is used up, in requests or in money. There is a new one at midnight |
 | `unsuitable` | Moderation or the model refused the topic, or every result |
 | `unfit` | Two answers held nothing that fits the board |
-| `down` | No answer from the AI |
+| `down` | No answer from the AI, or from the files on `/media` within 10 seconds |
 | `off` | No AI is set up, its key is missing, its provider has no moderation (only OpenAI has), the model is too dear, or what is spent cannot be saved |
 | `busy` | Two other requests are under way |
 

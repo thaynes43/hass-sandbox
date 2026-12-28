@@ -97,6 +97,7 @@ Update this map when adding new apps, providers, or docs. Agents creating new ap
 | `prometheus` | `appdaemon/providers/prometheus/README.md` | Read-only Prometheus query client: raw samples with their own times |
 | `metrics` | `appdaemon/providers/metrics/README.md` | Prometheus exporter for the health-check controller (`HealthMetrics`: snapshot gauges, repair events, checker-supplied metrics, per-checker series removal) |
 | `photo_providers` | `appdaemon/providers/photo_providers/README.md` | Photo source abstraction (Immich implementation) |
+| `file_worker` | none, see "No file calls in async code" in `appdaemon-coding-guidelines.md` | File calls from async code, off the event loop and with a time limit |
 | `school_menu` | `appdaemon/providers/school_menu/README.md` | Async client for the School Nutrition and Fitness API |
 | `school_schedule` | `appdaemon/providers/school_schedule/README.md` | Finalsite calendar (ICS) + PowerSchool guardian portal scrapers |
 | `media_providers` | `appdaemon/providers/media_providers/README.md` | HTTP clients and fetchers for Tautulli, TMDb, SerpApi (Google showtimes) and MDbList |
