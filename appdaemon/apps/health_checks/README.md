@@ -303,6 +303,8 @@ The controller exposes Prometheus metrics on a dedicated port (default `9100`, `
 - `repair_events`: `[{ "result": "success"|"failed", "duration_s"?: float, "device"?: str }]` — a one-shot edge event emitted when a repair concludes (feeds `repairs_total` + the recovery histogram). Repair-capable checkers buffer these in `self._pending_repair_events` and drain them into the next report exactly once.
 - `metrics`: `[{ "name": snake_case, "value": number, "type"?: "gauge"|"counter"|"histogram", "labels"?: {...} }]` — arbitrary domain values, exposed as `appdaemon_health_custom_<name>` with a `checker_id` label plus any supplied labels. Current emitters: `temp_humidity` (`temperature_fahrenheit`, `humidity_percent`), `battery`/`ups` (`battery_percent`, …), `imagegen` (`queue_remaining`).
 
+The same port also serves the series of [`ha_update_metrics`](../ha_update_metrics/README.md). Their `checker_id` is `ha_updates`, but that app is no health checker and has none of the base metrics above.
+
 Keep custom names unit-suffixed and labels low, stable cardinality (never timestamps / free-text / unbounded ids).
 
 ## Dependencies

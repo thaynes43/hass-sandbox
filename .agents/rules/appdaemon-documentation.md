@@ -81,6 +81,7 @@ Update this map when adding new apps, providers, or docs. Agents creating new ap
 | `countdown_app` | `appdaemon/apps/countdown_app/README.md` | Multiple countdowns with AI-generated backgrounds, auto-rotation, text styling |
 | `zigbee_ota` | `appdaemon/apps/zigbee_ota/README.md` | Sequential OTA firmware rollout across every Zigbee2MQTT device, one at a time, with offline-device retry |
 | `assist_exposure_guard` | `appdaemon/apps/assist_exposure_guard/README.md` | Enforces the Assist (voice assistant) exposure deny list: un-exposes locks/garage covers/scripts and notifies |
+| `ha_update_metrics` | `appdaemon/apps/ha_update_metrics/README.md` | Waiting updates, backup age, dead Z-Wave nodes, Zigbee firmware queue and ESPHome versions as Prometheus metrics (reads only) |
 
 ### Providers
 
@@ -95,7 +96,7 @@ Update this map when adding new apps, providers, or docs. Agents creating new ap
 | `health_probes` | `appdaemon/providers/health_probes/README.md` | HTTP status/reachability probes used by health checkers through shared compatibility exports |
 | `alertmanager` | `appdaemon/providers/alertmanager/README.md` | Minimal Prometheus Alertmanager v2 client (post/refresh/resolve alerts) |
 | `prometheus` | `appdaemon/providers/prometheus/README.md` | Read-only Prometheus query client: raw samples with their own times |
-| `metrics` | `appdaemon/providers/metrics/README.md` | Prometheus exporter for the health-check controller (`HealthMetrics`: snapshot gauges, repair events, checker-supplied metrics, per-checker series removal) |
+| `metrics` | `appdaemon/providers/metrics/README.md` | Prometheus exporter for the health-check controller (`HealthMetrics`: snapshot gauges, repair events, checker-supplied metrics, per-checker series removal), also used by `ha_update_metrics` |
 | `photo_providers` | `appdaemon/providers/photo_providers/README.md` | Photo source abstraction (Immich implementation) |
 | `file_worker` | none, see "No file calls in async code" in `appdaemon-coding-guidelines.md` | File calls from async code, off the event loop and with a time limit |
 | `school_menu` | `appdaemon/providers/school_menu/README.md` | Async client for the School Nutrition and Fitness API |
@@ -248,6 +249,10 @@ assist_exposure_guard (standalone — no app depends on it and it depends on no 
   └─ pure rule engine in assist_exposure_guard/rules.py (no AppDaemon imports)
   └─ listens for entity_registry_updated (debounced) + a periodic timer
   └─ publishes sensor.assist_exposure_guard + a persistent notification
+
+ha_update_metrics (reads Home Assistant with one template render per interval)
+  └─ depends on: providers/metrics (health_check_controller starts its server)
+  └─ reads sensor.zigbee_ota_orchestrator (zigbee_ota)
 ```
 
 ## When creating a new app or provider

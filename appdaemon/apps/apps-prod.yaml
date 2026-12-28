@@ -1680,6 +1680,25 @@ zigbee_ota_updater:
   update_timeout_s: 14400
 
 # ---------------------------------------------------------------------------
+# Waiting updates, backup age and firmware versions, for Prometheus
+# ---------------------------------------------------------------------------
+# Reads only, with one template render per interval. No checker_id on purpose:
+# this is no health checker, so it has no tile and can never page.
+ha_update_metrics:
+  module: ha_update_metrics.ha_update_metrics
+  class: HaUpdateMetrics
+  disable: true
+  metrics_id: ha_updates
+  read_interval_s: 600
+  # After a restart of Home Assistant the Zigbee update entities read "unknown"
+  # for up to 90 s (seen 2026-12-28).
+  first_read_delay_s: 120
+  # At most this many series each for waiting updates and ESPHome devices.
+  max_listed: 50
+  backup_entity: sensor.backup_last_successful_automatic_backup
+  zigbee_queue_entity: sensor.zigbee_ota_orchestrator
+
+# ---------------------------------------------------------------------------
 # Assist exposure guard — keep the dangerous set out of the voice agents
 # ---------------------------------------------------------------------------
 # HA's Assist exposure list is the ONLY security boundary in front of the LLM

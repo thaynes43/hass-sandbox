@@ -202,6 +202,40 @@ class TestCustomMetrics:
         assert _val(m, "appdaemon_health_custom_foo", {"checker_id": "x"}) is None
 
 
+class TestReplaceCustom:
+    def _names(self, m, checker_id):
+        return {line for line in m.render().splitlines() if f'checker_id="{checker_id}"' in line}
+
+    def test_a_series_that_is_not_named_again_goes_away(self):
+        m = HealthMetrics()
+        m.replace_custom("a", [("pending", 2, {"kind": "x"}), ("pending", 5, {"kind": "y"}), ("seen", 1, {})])
+        m.replace_custom("a", [("pending", 3, {"kind": "x"})])
+        assert _val(m, "appdaemon_health_custom_pending", {"checker_id": "a", "kind": "x"}) == 3
+        assert len(self._names(m, "a")) == 1
+
+    def test_others_keep_their_series_of_the_same_metric(self):
+        m = HealthMetrics()
+        m.record_custom("b", "pending", 7, labels={"kind": "x"})
+        m.replace_custom("a", [("pending", 2, {"kind": "x"})])
+        m.replace_custom("a", [])
+        assert self._names(m, "a") == set()
+        assert _val(m, "appdaemon_health_custom_pending", {"checker_id": "b", "kind": "x"}) == 7
+
+    def test_a_series_can_come_back_and_remove_checker_still_finds_it(self):
+        m = HealthMetrics()
+        for metrics in ([("seen", 1, {})], [], [("seen", 2, {})]):
+            m.replace_custom("a", metrics)
+        assert _val(m, "appdaemon_health_custom_seen", {"checker_id": "a"}) == 2
+        m.remove_checker("a")
+        assert self._names(m, "a") == set()
+
+    def test_a_value_that_is_no_number_does_not_keep_the_old_one(self):
+        m = HealthMetrics()
+        m.replace_custom("a", [("seen", 1, {})])
+        m.replace_custom("a", [("seen", None, {})])
+        assert self._names(m, "a") == set()
+
+
 def _all_names(m: HealthMetrics):
     return [
         line.split("{")[0].split(" ")[0]

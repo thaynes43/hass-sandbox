@@ -21,6 +21,7 @@
 | **countdown_app** | Multiple countdowns with AI-generated backgrounds, auto-rotation, and text styling |
 | **zigbee_ota** | Sequential OTA firmware rollout across every Zigbee2MQTT device, one at a time, with offline-device retry |
 | **assist_exposure_guard** | Keeps locks, garage doors, cameras and unvetted scripts out of the voice assistants' exposure list, un-exposing anything dangerous and notifying |
+| **ha_update_metrics** | Publishes waiting updates, backup age, dead Z-Wave nodes, the Zigbee firmware queue and ESPHome versions as Prometheus metrics |
 
 ## Shared providers
 
@@ -28,7 +29,7 @@
 |----------|-------------|
 | **ai_providers** | LLM and image generation adapters (OpenAI, Gemini, Ollama, ComfyUI) |
 | **alertmanager** | Minimal Prometheus Alertmanager client the health-check controller pages through |
-| **metrics** | Prometheus exporter for the health-check controller: checker status, repairs and checker-supplied values |
+| **metrics** | Prometheus exporter for the health-check controller: checker status, repairs and checker-supplied values, plus the series of `ha_update_metrics` |
 | **ha_provisioner** | Idempotent HA entity provisioning (scripts, helpers), reading and writing the voice-assistant exposure list, plus a check that Home Assistant is really serving a staged `/local/...` file |
 | **health_probes** | HTTP status and reachability probes for the health-check apps |
 | **photo_providers** | Photo source abstraction (Immich implementation) |
@@ -84,6 +85,9 @@ zigbee_ota (standalone — drives Zigbee2MQTT OTA via the MQTT plugin;
 
 assist_exposure_guard (standalone — guards the Assist exposure list via ha_provisioner)
   └─ publishes sensor.assist_exposure_guard + a persistent notification
+
+ha_update_metrics (reads Home Assistant, including sensor.zigbee_ota_orchestrator)
+  └─ exports Prometheus metrics (metrics provider; health_check_controller starts its server)
 ```
 
 !!! note "Per-app documentation"
