@@ -384,7 +384,7 @@ async function tapsOnBoard(wall) {
   await checkCard(wall, 'board', 'board', ({ op }) => (op === 'read' || sent.push(op), {
     board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, library: null, creators: ['Guest'], ai: { off: 'Synthetic: no AI here.' }, grants: ['schedule'],
     autos: ['Weather', 'Art library', 'Rotation', 'Lunch', 'Quotes', 'Birthdays'].map(name => ({
-      auto: name.toLowerCase().replace(' ', '-'), name, about: 'Made-up words.', frame: 'TEST'.padEnd(132), rev, on: sent.length % 2 === 0, next: 0,
+      auto: name.toLowerCase().replace(' ', '-'), name, about: 'Made-up words.', show: 'Show 30 s', off: 'Turn off and remove?', frame: 'TEST'.padEnd(132), rev, on: sent.length % 2 === 0, next: 0,
       settings: { time_list: ['07:30', '12:00', '18:45'], ttl_minutes: 15 },
       fields: [{ key: 'time_list', label: 'Show at' }, { key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }],
     })),

@@ -293,7 +293,8 @@ async def test_after_a_while_without_an_answer_nobody_says_what_hangs_there(boar
     assert shows() == (None, ["Unavailable"], False) and changes == ["changed"] * 2
     # What somebody reads from the board itself is true all the same.
     assert shows("x" * 132) == (None, ["Unavailable"], True)
-    assert [record.getMessage() for record in caplog.records] == ["The board program does not answer: ValueError"]
+    (told,) = [record.getMessage() for record in caplog.records]  # once, however often it is asked meanwhile
+    assert told.startswith("The board program does not answer: ConnectionRefusedError(") and TOKEN not in told
 
 
 def test_what_is_no_board_stays_as_it_is(board: Boardkeeper) -> None:

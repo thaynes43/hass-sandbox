@@ -1921,6 +1921,7 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   await detail.getByText('Sleeping until 7:30 AM').waitFor()
   await id('board-ttl').getByText('5:00 left').waitFor()
   await id('board-schedule').getByText('Fallback').waitFor()
+  assert.equal(await id('board-plan').count(), 0, 'without the other program there is no second list')
   await id('board-schedule').getByText('Pending').waitFor()
   await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
   assert.equal(await id('board-schedule').getByText('AI message').count(), 0)

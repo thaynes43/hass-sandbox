@@ -142,7 +142,7 @@ class Keeper:
 
     def _no_answer(self, error: Exception) -> None:
         if not self._silent:
-            log.warning("The board program does not answer: %s", type(error).__name__)
+            log.warning("The board program does not answer: %r", error.__cause__ or error)
         self._silent = True
         if not self._knows:
             self._tell_displays(None)
@@ -191,8 +191,8 @@ class Keeper:
                     writer.close()
                     with contextlib.suppress(Exception):
                         await writer.wait_closed()
-        except (OSError, ValueError, RecursionError, asyncio.IncompleteReadError):  # a timeout is an OSError too
-            raise ValueError("unconfirmed" if sent else "unavailable") from None
+        except (OSError, ValueError, RecursionError, asyncio.IncompleteReadError) as error:  # a timeout is an OSError too
+            raise ValueError("unconfirmed" if sent else "unavailable") from error
         if code == 200:
             return answer
         why = answer.get("why_not")
@@ -201,7 +201,7 @@ class Keeper:
         if 400 <= code < 500 and code != 401:
             raise ValueError("rejected")
         # Without its token it does nothing. After any other fault nobody knows how far it came.
-        raise ValueError("unconfirmed" if sent and code != 401 else "unavailable")
+        raise ValueError("unconfirmed" if sent and code != 401 else "unavailable") from OSError(f"HTTP {code}")
 
 
 async def _reply(reader: asyncio.StreamReader) -> tuple[int, dict[str, Any]]:

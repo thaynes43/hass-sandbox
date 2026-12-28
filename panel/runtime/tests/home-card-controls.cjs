@@ -156,7 +156,7 @@ async function board(wall) {
       board: { rev: 'abc'[sent].repeat(24), source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
       grants: ['send', 'schedule', 'library'], ai: desk, creators: ['Guest'], library: { message: 1, art: 0 },
-      autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', frame: null, rev, on: false, settings,
+      autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', show: 'Show 30 s', off: 'Turn off and remove?', frame: null, rev, on: false, settings,
         fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
     }
   }, async calls => {
@@ -628,7 +628,7 @@ async function unwritten(wall, pass, send) {
   // The house shows this one from here on, so sending it leaves nothing to tell the preview from the board.
   const { boardFrame: own } = observed.messages('received', 'diff').findLast(({ changes }) => changes.board_status).changes.board_status
   const item = { item: 'e'.repeat(24), name: 'Synthetic rule', by: 'Guest', rating: 3, note: '', frame: own, words: null, live: null }
-  const auto = { auto: 'clock', name: 'Synthetic clock', about: 'Shows the time.', frame: null, rev: 'c'.repeat(24), on: true, next: null, settings: {}, fields: [] }
+  const auto = { auto: 'clock', name: 'Synthetic clock', about: 'Shows the time.', show: 'Show 30 s', off: 'Turn off and remove?', frame: null, rev: 'c'.repeat(24), on: true, next: null, settings: {}, fields: [] }
   const reply = body => {
     if (/^s(end|how)/.test(body.op)) return arrives(body) ?? { requested: true }
     if (body.op === 'saved') return { saved: true }
@@ -781,7 +781,7 @@ async function unwritten(wall, pass, send) {
   arrives = () => { chosen = { ...clock, rev: '6'.repeat(24), frame: own, waits: NONE } }
   await checkCard(wall, 'board', 'board', reply, async () => {
     await tab('Automations').tap()
-    const show = button(id('board-automations'), 'Show Synthetic clock for 30 seconds')
+    const show = button(id('board-automations'), 'Synthetic clock: Show 30 s')
     await show.tap()
     await pass(1200)
     await button(id('board-automations'), 'Replace the board now?').or(show).tap()
@@ -883,7 +883,7 @@ async function tappedAgain(wall, pass, count, exercise) {
     frame: words ? name.toUpperCase().padEnd(132) : 'e'.repeat(3).padEnd(132), words: words ? { text: name, border: '' } : null })
   const list = 'abcdef01'.slice(0, count).split('')
   const items = { message: list.map((letter, at) => item(letter, 'Synthetic rule ' + at, true)), art: list.map((letter, at) => item(letter, 'Synthetic art ' + at)) }
-  const auto = { auto: 'clock', name: 'Synthetic clock', about: 'Shows the time.', frame: null, rev: 'c'.repeat(24), on: true, next: null, settings: {}, fields: [] }
+  const auto = { auto: 'clock', name: 'Synthetic clock', about: 'Shows the time.', show: 'Show 30 s', off: 'Turn off and remove?', frame: null, rev: 'c'.repeat(24), on: true, next: null, settings: {}, fields: [] }
   wall.suggests = { ...SUGGESTED, ideas: { ...SUGGESTED.ideas, message: Array.from({ length: 24 }, (_, at) => ['Synthetic idea ' + at, path]) } }
   await checkCard(wall, 'board', 'board', body => body.op === 'library' ? { page: 0, pages: 1, items: items[body.category], filters: [] } : body.op === 'saved' ? { saved: true }
     : body.op !== 'read' ? { requested: true } : { board: { rev: 'a'.repeat(24), source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false },
@@ -935,8 +935,8 @@ const secondTaps = (wall, pass) => tappedAgain(wall, pass, 8, async ({ studio, t
   // The question is another key than the one that asked it, also when it comes up in its place.
   for (const [width, height, name, key, question, op] of [
     [1920, 1080, 'Library', 'Delete Synthetic rule 1', 'Delete for good?', 'delete'],
-    [1920, 1080, 'Automations', 'Show Synthetic clock for 30 seconds', 'Replace the board now?', 'show'],
-    [1280, 720, 'Automations', 'Show Synthetic clock for 30 seconds', 'Replace the board now?', 'show'],
+    [1920, 1080, 'Automations', 'Synthetic clock: Show 30 s', 'Replace the board now?', 'show'],
+    [1280, 720, 'Automations', 'Synthetic clock: Show 30 s', 'Replace the board now?', 'show'],
     [1280, 720, 'Automations', 'Turn off Synthetic clock', 'Turn off and remove?', 'toggle'],
   ]) {
     await page.setViewportSize({ width, height })
@@ -961,7 +961,7 @@ const secondTaps = (wall, pass) => tappedAgain(wall, pass, 8, async ({ studio, t
   for (const [width, height, name, key, question, op, every] of [
     [1920, 1080, 'Library', 'Delete Synthetic rule 1', 'Delete for good?', 'delete', 150],
     [1920, 1080, 'Library', 'Delete Synthetic rule 1', 'Delete for good?', 'delete', 300],
-    [1280, 720, 'Automations', 'Show Synthetic clock for 30 seconds', 'Replace the board now?', 'show', 300],
+    [1280, 720, 'Automations', 'Synthetic clock: Show 30 s', 'Replace the board now?', 'show', 300],
   ]) {
     await page.setViewportSize({ width, height })
     if (name === 'Library') await (await choose('Synthetic rule 1')).tap()

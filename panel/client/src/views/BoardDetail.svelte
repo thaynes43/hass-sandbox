@@ -14,6 +14,7 @@
   import { boardDetail, boardTime, type BoardPlan } from '../core/board-detail.ts'
   import { cardRequest, link } from '../core/card-actions.ts'
   import { sheetKeys, within } from '../core/first-read.ts'
+  import { ending } from '../core/opening.ts'
   import Icon from '../shell/Icon.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import BoardTap from './BoardTap.svelte'
@@ -56,6 +57,7 @@
   let busy = $state.raw(false)
   /** One tap. What the board is like after it comes to every display by itself. */
   const tell = (does?: string | null) => async () => {
+    ending(1000) // the same key then stands for the next card
     busy = true
     said = {}
     said = await lasting({ op: 'plan', do: does }).catch(error => ({ said: explain(failure(error)), no: true })) as Answer
