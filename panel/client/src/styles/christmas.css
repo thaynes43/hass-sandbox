@@ -90,7 +90,8 @@
  * its plate sank into the snow. The words' weight is in checkers.css, because a dress moves no word when it arrives.
  * A line of cranberry on each side keeps the ring apart from the snow, which lies within it, and from the page around the
  * card. A warning is an icon and never a plate, in a calmer apricot, so the two differ in shape and in color. Without the
- * link the plate is snow again, as nothing says "now" by its color then (app.css). */
+ * link Home knows no check's state (healthReadings), so there is no plate then; the gold waits for the link all the same,
+ * as nothing says "now" by its color without it (app.css). */
 [data-palette='christmas'] main:not(.lapsed) .place:is([data-place='0'], [data-keep='lunch'], [data-place='11']) > .group:not(.warn) .checkers [data-state='critical'] {
   background: #ffc93c;
   color: #2b1a00;

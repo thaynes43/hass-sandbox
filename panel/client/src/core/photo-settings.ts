@@ -34,8 +34,7 @@ export type Form = Record<Filter['selection'] | 'preferences' | 'places', Field[
 
 export interface Settings {
   config: Config
-  /** An older gateway sends none. */
-  form?: Form
+  form: Form
   revision: string
   viewer: { paused: boolean; interval: number; resume: number }
   status: 'idle' | 'fetching' | 'error'

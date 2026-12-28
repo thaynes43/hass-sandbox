@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url'
 import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
-import { climateGlance } from '../src/core/climate-glance.ts'
 import { planCard } from '../src/core/card.ts'
 import { readView, type AttributeValue, type Entry } from '../src/core/view-model.ts'
 import { said } from './said.ts'
@@ -16,33 +15,24 @@ const raw = (state: string | null, attributes: Record<string, AttributeValue> = 
   said({ label, group: 'climate', kind: 'climate', state, attributes })
 const entry = (state: string | null, attributes: Record<string, AttributeValue> = {}) =>
   readView('home', { z01: raw(state, attributes) }).entries[0]
-
-test('a gateway from before the finished words still gives Home its temperatures and mode', () => {
-  const old = (state: string | null, attributes: Record<string, AttributeValue> = {}): Entry => ({ key: 'z01', label: 'Sample', group: 'climate', kind: 'climate', state, attributes })
-  assert.deepEqual(climateGlance(old('heat', { current_temperature: 68.4, temperature: 70 })),
-    { label: 'Sample', mode: 'Heat', tone: 'on', current: '68.4', target: '70°', unit: '°', active: '', doing: 'Heat' })
-  assert.equal(climateGlance(old('heat_cool', { target_temp_low: 66, target_temp_high: 72.5 })).target, '66–72.5°')
-  assert.equal(climateGlance(old('heat_cool', { target_temp_low: 66 })).target, null, 'no half of a range')
-  const lost = climateGlance(old(null, { current_temperature: undefined as unknown as number }))
-  assert.deepEqual([lost.mode, lost.tone, lost.current], ['Unavailable', 'na', null])
-})
+const glanceOf = (entry: Entry) => entry.details!.glance!
 
 test('unavailable and unknown states conceal retained measurements while missing values stay missing', () => {
   const attributes = { current_temperature: 68, temperature: 70, unit_of_measurement: '°F' }
   for (const state of [null, 'unknown', 'unavailable', '', '  ', '_']) {
-    const glance = climateGlance(entry(state, attributes))
+    const glance = glanceOf(entry(state, attributes))
     assert.equal(glance.current, null, String(state))
     assert.equal(glance.target, null, String(state))
     assert.equal(glance.tone, 'na', String(state))
   }
-  const bare = climateGlance(entry('heat'))
+  const bare = glanceOf(entry('heat'))
   assert.equal(bare.current, null)
   assert.equal(bare.target, null)
-  const targetOnly = climateGlance(entry('heat', { temperature: 70, unit_of_measurement: 'invalid' }))
+  const targetOnly = glanceOf(entry('heat', { temperature: 70, unit_of_measurement: 'invalid' }))
   assert.equal(targetOnly.current, null)
   assert.equal(targetOnly.target, '70°')
   for (const value of ['n/a', '', '0x40', true]) {
-    const glance = climateGlance(entry('heat', { current_temperature: value, temperature: value }))
+    const glance = glanceOf(entry('heat', { current_temperature: value, temperature: value }))
     assert.equal(glance.current, null)
     assert.equal(glance.target, null)
   }
@@ -58,7 +48,7 @@ test('the smallest Home plan still keeps both thermostats and counts every hidde
   const plan = planCard(entries, 2, 32)
   assert.deepEqual(plan.rows.map(row => row.entry.key), ['z01', 'z02'])
   assert.equal(plan.hidden, 1)
-  for (const row of plan.rows) climateGlance(row.entry)
+  for (const row of plan.rows) glanceOf(row.entry)
   assert.deepEqual(entries, original)
 })
 

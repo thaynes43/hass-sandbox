@@ -261,7 +261,6 @@
 <style>
   /* Shared by every card detail and room sheet. Home never matches these, so they load here. */
   :global {
-    .agenda-days,
     .sheets {
       display: grid;
       flex: 1;
@@ -364,10 +363,7 @@
       width: 96px;
       height: 28px;
       min-height: 28px;
-      padding: 0;
-      border: 0;
       border-radius: var(--pill);
-      background: transparent;
       touch-action: none;
       cursor: grab;
     }
@@ -423,7 +419,6 @@
       height: 48px;
       display: grid;
       place-items: center;
-      padding: 0;
       color: #fff;
       background: #000a;
       border-radius: 4px;

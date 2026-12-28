@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { climateGlance } from '../core/climate-glance.ts'
+  import type { Glance } from '../core/climate-glance.ts'
   import { describe, levelOf, words, type Entry } from '../core/view-model.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
   import { deviceDetails, deviceReadings, FAVORITES, kelvin } from '../core/device-details.ts'
@@ -30,7 +30,7 @@
 
   const { kind, label } = $derived(entry)
   const reading = $derived(describe(entry, $now))
-  const climate = $derived(climateGlance(entry))
+  const climate = $derived(entry.details?.glance as Glance)
   const available = $derived(reading.tone !== 'na')
   const humidity = $derived(available && kind === 'climate' ? levelOf(entry, 'current_humidity') : null)
   const isOn = $derived(available && entry.state === 'on')
@@ -253,7 +253,7 @@
   .reading span, .thermostat > span { display: block; min-height: 24px; color: var(--muted); font: 400 18px/24px var(--font); }
   .key { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 64px; min-height: 64px; padding: 0 12px; border-radius: 18px; background: var(--high); color: var(--ink); font: 500 19px/1.2 var(--font); touch-action: pan-y; }
   .reading .key, .tune .key { flex: none; width: 64px; padding: 0; }
-  svg { flex: none; width: 24px; height: 24px; }
+  svg { width: 24px; height: 24px; }
   .key:disabled { opacity: .55; }
   .key:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
   .key.here, .key.main { background: var(--selected); color: var(--on-selected); }

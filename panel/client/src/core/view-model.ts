@@ -340,6 +340,8 @@ export interface Entry {
   attributes: Readonly<Record<string, AttributeValue>>
   /** The sole typed datetime in Home's Health group. Assigned on the view, outside the parse cache. */
   healthHeartbeat?: boolean
+  /** The epoch second in which AppDaemon last reported. */
+  beat?: number
   /** Its other readings for the details: a name, the words and, for a time of day, a mark. */
   facts?: readonly (readonly [name: string, value: string, time?: string])[]
   healthReport?: HealthReport
@@ -547,24 +549,6 @@ export function span(ms: number): string {
 
 const HEARTBEAT_STALE_MS = 180_000
 const HEARTBEAT_SKEW_MS = 5000
-const HEARTBEAT_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
-
-/** How old AppDaemon's last report is. Its state is HA's wall time, read in the display's own time zone. */
-function heartbeatAge(state: string, now: number): number | 'stale' | null {
-  if (!HEARTBEAT_DATE_TIME.test(state)) return null
-  const iso = state.replace(' ', 'T')
-  const at = Date.parse(iso)
-  const plausible = (time: number) => now - time >= -HEARTBEAT_SKEW_MS
-  // Date rolls an impossible date or time forward. Accept only one that reads back as reported.
-  const reads = (time: number) => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 19) === iso
-  if (!plausible(at) || !reads(at)) return null
-  // Date chooses the earlier instant when a wall time repeats. When the later one is plausible too, the age
-  // is not known: only call it stale when both are overdue. One zone turns back by half an hour.
-  for (const shift of [1_800_000, 3_600_000]) {
-    if (reads(at + shift) && plausible(at + shift)) return now - at - shift > HEARTBEAT_STALE_MS ? 'stale' : null
-  }
-  return now - at
-}
 
 /** AppDaemon's overall status, one of its checks or something they depend on. */
 export const isCheck = ({ kind }: Entry) => kind === 'appdaemon' || kind === 'checker' || kind === 'dependency'
@@ -608,18 +592,18 @@ export function failingFor({ healthReport }: Entry, now: number): string {
   return healthReport?.since ? elapsed(now - healthReport.since * 1000) : ''
 }
 
-function describeHeartbeat(label: string, state: string, now: number): Reading {
-  const age = heartbeatAge(state, now)
-  if (age === null) return { title: label, value: 'Unknown', detail: '', tone: 'na' }
-  const detail = `Last reported ${clockText(state, now)}`
-  if (age === 'stale') return { title: label, value: 'Stale', detail, tone: 'on' }
-  // Independent clocks may differ slightly. Avoid inventing an exact elapsed time.
-  if (age < 0) return { title: label, value: 'Within 5s', detail, tone: 'idle' }
+/** How old AppDaemon's last report is. */
+function describeHeartbeat({ label, beat = NaN }: Entry, now: number): Reading {
+  const at = beat * 1000
+  const age = now - at
+  // Without a moment, or with one that is still to come, nothing is known.
+  if (!(age >= -HEARTBEAT_SKEW_MS)) return { title: label, value: 'Unknown', detail: '', tone: 'na' }
   const stale = age > HEARTBEAT_STALE_MS
   return {
     title: label,
-    value: stale ? `Stale · ${elapsed(age)}` : `${elapsed(age)} ago`,
-    detail,
+    // Independent clocks may differ slightly. Avoid inventing an exact elapsed time.
+    value: age < 0 ? 'Within 5s' : stale ? `Stale · ${elapsed(age)}` : `${elapsed(age)} ago`,
+    detail: `Last reported ${formatClock(at, now)}`,
     tone: stale ? 'on' : 'idle',
   }
 }
@@ -690,7 +674,7 @@ export function describe(entry: Entry, now: number): Reading {
     return { title: label, value: unknown ? 'Unknown' : UNAVAILABLE, detail: '', tone: 'na' }
   }
   if (entry.details?.tile) return { title: label, ...entry.details.tile }
-  if (entry.healthHeartbeat) return describeHeartbeat(label, state, now)
+  if (entry.healthHeartbeat) return describeHeartbeat(entry, now)
   const tone: Tone = QUIET.has(state) ? 'idle' : 'on'
   const plain = words(state)
   if (access) {

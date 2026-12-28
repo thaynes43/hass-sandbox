@@ -220,7 +220,6 @@
     touch-action: pan-y;
   }
 
-  .tile > span { font: inherit; }
   .tile > .tile-value { flex: none; max-width: 60%; font-size: 1.2em; }
 
   [data-tone='on'] > .tile-value { color: var(--primary); }

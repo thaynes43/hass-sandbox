@@ -386,14 +386,13 @@ and once a minute elsewhere. The Movies card
 cycles through populated shelves in category order, showing up to four
 titles as space allows. A shelf that was touched, or that a sheet or a room
 covered, stays for a while, and the shelf after it is always the next one. Tap the card to browse all four shelves. A changed heartbeat also
-refreshes the clock. Health reads the helper in the display's local time
-zone, which must match Home Assistant. The first clock update more than
-180 seconds after a heartbeat marks it stale. The detail shows the reported
-time. If the helper leads the display clock by up to five seconds, the
-reading says “Within 5s”. A larger lead or an invalid timestamp gives an
-unknown age. When local clocks turn back, the same helper time can refer
-to two instants. Once both are possible, the age reads “Unknown” until
-both are overdue. It then reads “Stale” without guessing an elapsed time.
+refreshes the clock. The gateway reads the helper's wall time in the home's
+time zone and sends its moment as `beat`. When the clocks turn back, the hour that runs
+twice is told apart by when Home Assistant took the time over. The first
+clock update more than 180 seconds after a heartbeat marks it stale. The
+detail shows the reported time. If the helper leads the display clock by up
+to five seconds, the reading says “Within 5s”. A larger lead or no `beat`
+gives an unknown age.
 
 ### Home layout
 
@@ -1009,7 +1008,16 @@ rendered: the branches for hydration, and about 700 calls in the views that do
 nothing without it (`whileHydrating` in `vite.config.ts`). It reads those
 functions in the installed Svelte and stops if one of them may do more. It also
 leaves out the list of slots that the compiler writes beside snippets (`mountOnly`),
-and stops if a view uses `<slot>` or `$$slots`.
+and stops if a view uses `<slot>` or `$$slots`. A button's `type="button"` goes in the
+same step and stays in the sources: only a `<form>` needs it, and the build stops when a
+view has one, or a `<svelte:element>`, which may become one. Styles and scripts must not
+look for that attribute, because it is missing on the page.
+
+The compiler also writes code for cases that no view here has, and the build shortens it
+(`asCalled`). `onclick={close}` is called with its event alone, because no handler reads
+`this`. A snippet's parameter loses its default where every place that draws the snippet
+passes it. And a component keeps the stores it reads by number instead of by name
+(`storeKeys`).
 
 In each built file the templates of its views stand together (`templatesTogether`),
 because markup compresses best beside markup. The events that the views hear at the
@@ -1073,8 +1081,12 @@ to the package. Check both limits.
 panel, because it uses no async components, `{#await}`, forks, `pending`
 snippets, `settled`, `getAbortSignal`, `$state.eager`, `$inspect`, transitions,
 `animate:` or custom renderers. The build writes them in, and the bundler drops
-the code behind them: about 2,000 gzip bytes of Home and of the package.
-Rules of Svelte that the panel does run are left as they are.
+the code behind them: about 2,200 gzip bytes of Home and of the package.
+The page is mounted once and stays, so what only `unmount` needs goes as well,
+and so does what serves `<select multiple>`, a `<select>` with a `defaultValue`
+and `style:…|important`. The bundles that browser tests build for themselves
+(`runtime/tests/test-bundle.cjs`) put up many views in turn, so they keep
+`unmount`. Rules of Svelte that the panel does run are left as they are.
 
 - To use one of these features, take what belongs to it off the lists. Until
   then the build stops and names the feature.
@@ -1146,12 +1158,6 @@ gateway's origin and open it at 1920 × 1080.
 
 `npm run build:controls` writes `dist-controls`. Run `npm run check:controls`
 for the same leakage and size checks as the default build.
-
-`size-exception.json` records that the owner accepted the go-live release over
-two limits, with its last day and the sizes that may not grow. The check then
-prints a warning instead of failing. The limits did not change, and after that
-day the check fails again. Delete the file and the `--exception` option once
-the build fits.
 
 The controls build receives permissions only in an admitted, current snapshot. Entry actions
 require confirmation and a new snapshot invalidates existing gestures.

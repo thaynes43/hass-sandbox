@@ -6,21 +6,22 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { parse, VERSION } from 'svelte/compiler'
 import ts from 'typescript'
 import { build } from 'vite'
-import { DOORS, FACTS, FIXED, proofCode, REVIEWED, svelteRuntime, trimmed, UNCALLED, uncalled } from '../svelte-runtime.ts'
+import { DOORS, FACTS, FIXED, FOR_UNMOUNT, proofCode, REVIEWED, svelteRuntime, trimmed, UNCALLED, uncalled } from '../svelte-runtime.ts'
 
 const root = join(import.meta.dirname, '..')
 const source = (file: string) => readFileSync(join(root, 'node_modules/svelte/src/internal', file), 'utf8')
 
 /** Builds one component the way the panel is built, and gives the code. */
-async function built(component: string, { version = VERSION, proof = false } = {}): Promise<string> {
+async function built(component: string, { version = VERSION, proof = false, lib = false } = {}): Promise<string> {
   const made: Record<string, string> = { '/made/main.js': `import { mount } from 'svelte'\nimport One from '/made/One.svelte'\nmount(One, { target: document.body })`, '/made/One.svelte': component }
   const result = await build({
     root, configFile: false, logLevel: 'silent',
-    build: { write: false, target: 'chrome134', minify: false, modulePreload: false, rolldownOptions: { input: '/made/main.js' } },
+    build: { write: false, target: 'chrome134', minify: false, modulePreload: false, ...(lib ? { lib: { entry: '/made/main.js', formats: ['es'] } } : { rolldownOptions: { input: '/made/main.js' } }) },
     plugins: [{ name: 'made', enforce: 'pre', resolveId: (id) => id in made ? id : undefined, load: (id) => made[id] }, svelte({ configFile: false }), svelteRuntime(version, proof)],
   })
-  assert.ok('output' in result)
-  return result.output.map((file) => file.type === 'chunk' ? file.code : '').join('\n')
+  const [first] = [result].flat()
+  assert.ok('output' in first)
+  return first.output.map((file) => file.type === 'chunk' ? file.code : '').join('\n')
 }
 
 test('the lists were read from the installed version of Svelte, and another one stops the build', async () => {
@@ -52,6 +53,24 @@ test('a method that is left out may not be reached in any way', () => {
   for (const file of Object.keys(UNCALLED)) assert.doesNotMatch(source(file), /\b(?:this|batch|boundary|current_batch)\[/)
 })
 
+test('the way to unmount goes, and what mounts the page stays', () => {
+  const files = [...new Set(FOR_UNMOUNT.map(([file]) => file))]
+  const [render, events, effects] = files.map((file) => trimmed(file, source(file)))
+  assert.equal(files.length, 3)
+  assert.doesNotMatch(render, /stop_listening\?\.|mounted_components\.set/)
+  assert.match(render, /var stop_listening = renderer\s+\? null\s+: listen_to_delegated_events\(.*\);\s+\}\);\s+return component;\n\}/)
+  assert.match(events, /root_event_handles\.add\(event_handle\);\n\}/)
+  assert.match(effects, /export function component_root\(fn\) \{\n\tBatch\.ensure\(\);\n\tcreate_effect\(ROOT_EFFECT \| EFFECT_PRESERVED, fn\);\n\}/)
+  // An effect root of its own can still be ended.
+  assert.match(effects, /export function effect_root\(fn\) \{[^}]*return \(\) => \{\s+destroy_effect\(effect\);/)
+})
+
+test('a test bundle can still take its views down, and the page cannot', async () => {
+  const view = `<script>import { mount, unmount } from 'svelte'; const down = (one) => unmount(one)</script><button onclick={() => down(mount({}, { target: document.body }))}>One</button>`
+  await assert.rejects(built(view), /needs Svelte's unmount/)
+  assert.match(await built(view, { lib: true }), /mounted_components\.set\(component, unmount\)/)
+})
+
 test('a component that starts to use a feature which is left out stops the build', async () => {
   const uses = {
     transition: `<script>import { fade } from 'svelte/transition'; let on = $state(true)</script>{#if on}<p transition:fade onclick={() => on = false}>One</p>{/if}`,
@@ -61,17 +80,21 @@ test('a component that starts to use a feature which is left out stops the build
     get_abort_signal: `<script>import { getAbortSignal } from 'svelte'; let row = $state(0); $effect(() => { fetch('/' + row, { signal: getAbortSignal() }) })</script><button onclick={() => row++}>One</button>`,
     settled: `<script>import { settled } from 'svelte'; let row = $state(0)</script><button onclick={async () => { row++; await settled() }}>{row}</button>`,
     fork: `<script>import { fork } from 'svelte'; let row = $state(0)</script><button onclick={() => fork(() => { row++ })}>{row}</button>`,
+    unmount: `<script>import { unmount } from 'svelte'; let { app } = $props()</script><button onclick={() => unmount(app)}>One</button>`,
+    set_default_select_value: `<script>let { row } = $props()</script><select defaultValue={row}><option>1</option></select>`,
   }
   for (const [name, component] of Object.entries(uses)) await assert.rejects(built(component), new RegExp(`needs Svelte's ${name}, which`), name)
   for (const both of ['style="color: red" style:width="1px"', 'style="color: {row}" style:width="1px"', 'style={row} style:--width={row}', '{...row} style:width="1px"']) {
     await assert.rejects(built(`<script>let { row } = $props()</script><p style:color={row}>One</p><p ${both}>Two</p>`), /One\.svelte has style: beside style=/, both)
   }
+  await assert.rejects(built('<script>let { row } = $props()</script><p style:color|important={row}>One</p>'), /One\.svelte has style:…\|important/)
+  for (const many of ['multiple', 'multiple={row}', 'title="a > b" multiple']) await assert.rejects(built(`<script>let { row } = $props()</script><select ${many} value={row}><option>1</option></select>`), /One\.svelte has a <select multiple>/, many)
   await assert.rejects(built('<svelte:options runes /><script>let row = await Promise.resolve(1)</script>{row}'), /experimental\.async/)
   // And what the panel does use builds.
   const plain = await built(`<script>let on = $state(true), rows = $state.raw([1])</script>
     <svelte:boundary>{#if on}<p style:width="{rows.length}%">One</p>{/if}{#each rows as row (row)}<i>{row}</i>{/each}{#snippet failed()}<b>No</b>{/snippet}</svelte:boundary>
-    <button style="color: red" onclick={() => { on = !on; rows = [2, 1] }}>Two</button><i style={on ? 'color: red' : ''}></i><i style:width="{rows.length}px"></i>`)
-  assert.doesNotMatch(plain, /outrogroups !== null|transitions\.length > 0|strip comments/)
+    <button style="color: red" onclick={() => { on = !on; rows = [2, 1] }}>Two</button><i style={on ? 'color: red' : ''}></i><i style:width="{rows.length}px"></i><select title="multiple" value={rows[0]}><option>1</option></select>`)
+  assert.doesNotMatch(plain, /outrogroups !== null|transitions\.length > 0|strip comments|select_multiple|__defaultValue/)
 })
 
 test('a proof build compares every value on the list', async () => {

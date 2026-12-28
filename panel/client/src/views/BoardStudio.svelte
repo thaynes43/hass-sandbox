@@ -452,7 +452,7 @@
         {#each lengths as value (value)}
           <button type="button" class="chip" aria-pressed={minutes === value} onclick={() => time = value + ''}>{lasts(value)}</button>
         {/each}
-        <p class="choices"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" bind:value={time} /> min</p>
+        <p class="choices"><input class="time" type="text" inputmode="numeric" maxlength="4" aria-label="Minutes on the board" value={time} oninput={e => time = e.currentTarget.value} /> min</p>
         {#if !saved}
           <button type="button" class="chip" role="switch" aria-checked={stay} onclick={() => stay = !stay}>Then stay until replaced</button>
         {/if}
@@ -466,7 +466,7 @@
           <p class="grow">Changes “{mine.item.name}” in the library</p>
           {#if mine.cells}<button type="button" class="chip" onclick={() => fill({ name: '', old: undefined })}>Save as new</button>{/if}
         {/if}
-        <input class="grow" type="text" maxlength="100" placeholder="Name" aria-label="Name in the library" bind:value={() => form.name, name => fill({ name })} />
+        <input class="grow" type="text" maxlength="100" placeholder="Name" aria-label="Name in the library" value={form.name} oninput={e => fill({ name: e.currentTarget.value })} />
         <div class="choices" role="group" aria-label="Creator">
           {#each read.creators as who (who)}<button type="button" class="chip" aria-pressed={form.by === who} onclick={() => fill({ by: who })}>{who}</button>{/each}
         </div>
@@ -507,7 +507,7 @@
       {#if tab === 'message'}
         {@const wanted = text.trim().replace(/\s+/g, ' ')}
         <div class="ask">
-          <textarea rows="2" maxlength={MAX_TEXT} placeholder={read.ai.off || out ? 'Type your words' : 'Type your words, or an idea for AI'} aria-label="Message" data-testid="board-text" bind:this={field} bind:value={() => text, type}></textarea>
+          <textarea rows="2" maxlength={MAX_TEXT} placeholder={read.ai.off || out ? 'Type your words' : 'Type your words, or an idea for AI'} aria-label="Message" data-testid="board-text" bind:this={field} value={text} oninput={e => type(e.currentTarget.value)}></textarea>
           {#if !read.ai.off}<BoardTap path={SPARK} text="AI, write this" disabled={locked || !!out || !wanted || wanted.length > 120} act={() => make(wanted)} />{/if}
         </div>
         <div class="choices">
@@ -551,7 +551,7 @@
         {#if read.ai.off}<p class="muted">{read.ai.off}</p>
         {:else}
           <div class="ask">
-            <input type="text" maxlength="120" placeholder="What should AI draw?" aria-label="Picture subject" disabled={!!out} bind:value={() => out ?? subject, idea => subject = idea} />
+            <input type="text" maxlength="120" placeholder="What should AI draw?" aria-label="Picture subject" disabled={!!out} value={out ?? subject} oninput={e => subject = e.currentTarget.value} />
             <BoardTap path={SPARK} text="Draw it" disabled={locked || !!out || !subject.trim()} act={() => make(subject)} />
           </div>
         {/if}
@@ -603,8 +603,8 @@
   .foot > [aria-pressed] { min-width: 9.1em; }
   .foot > :global(.primary) { flex: 1; font-size: calc(var(--word, 16px) * 1.4); }
   .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .tile { display: flex; align-items: center; gap: 9px; min-height: var(--tile, 60px); padding: 6px 8px; border-radius: var(--control); background: var(--high); text-align: left; font: 500 var(--name, 16px)/1.2 var(--font); }
-  .tile :global(svg) { flex: none; width: var(--sign, 28px); height: var(--sign, 28px); }
+  .tile { display: flex; align-items: center; gap: 9px; min-height: var(--tile, 60px); padding: 6px 8px; border-radius: var(--control); background: var(--high); font: 500 var(--name, 16px)/1.2 var(--font); }
+  .tile :global(svg) { width: var(--sign, 28px); height: var(--sign, 28px); }
   .tile > span { display: contents; }
   .pics > * { flex-direction: column; justify-content: center; gap: 5px; text-align: center; }
   img { width: 100%; border-radius: 5px; }

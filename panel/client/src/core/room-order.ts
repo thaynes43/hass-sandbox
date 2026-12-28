@@ -36,24 +36,20 @@ export function roomOrderKey(displayId: string, room: string): string {
   return `panel.room-order.v1.${displayId}.${encodeURIComponent(room)}`
 }
 
-/** Remove duplicate and invalid keys before they can reach a preference or editor. */
-function eligibleSections<T extends RoomOrderEntry>(sections: readonly RoomSection<T>[]): RoomSection<T>[] {
+/** The sections with their entries in this order, and what it does not name after the rest. A duplicate or invalid key never gets here. */
+function sorted<T extends RoomOrderEntry>(sections: readonly RoomSection<T>[], order: readonly unknown[]): RoomSection<T>[] {
   const seen = new Set<string>()
-  return sections.map(section => ({
-    ...section,
-    entries: section.entries.filter(entry => {
-      if (!OPAQUE_KEY.test(entry.key) || seen.has(entry.key)) return false
-      seen.add(entry.key)
-      return true
-    }),
-  })).filter(section => section.entries.length > 0)
+  const rank = ({ key }: RoomOrderEntry) => order.indexOf(key) + 1 || 1e9
+  return sections
+    .map(section => ({
+      ...section,
+      entries: section.entries.filter(({ key }) => OPAQUE_KEY.test(key) && !seen.has(key) && seen.add(key)).sort((a, b) => rank(a) - rank(b)),
+    }))
+    .filter(section => section.entries.length)
+    .sort((a, b) => rank(a.entries[0]) - rank(b.entries[0]))
 }
 
-function savedPreference(room: string, saved: unknown): saved is RoomPreference {
-  return typeof saved === 'object' && saved !== null && !Array.isArray(saved)
-    && 'v' in saved && saved.v === 1 && 'room' in saved && saved.room === room
-    && 'order' in saved && Array.isArray(saved.order) && 'hidden' in saved && Array.isArray(saved.hidden)
-}
+const list = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 
 /**
  * Keep the available saved keys once, append new entries within their reference
@@ -61,130 +57,58 @@ function savedPreference(room: string, saved: unknown): saved is RoomPreference 
  * visible choice can therefore reveal an entry hidden by the reference.
  * Headings follow their first saved entry; heading IDs and labels are never stored.
  */
-export function resolveRoomPreference(
-  room: string,
-  sections: readonly RoomSection[],
-  saved: unknown,
-): RoomPreference {
-  const available = eligibleSections(sections)
-  const valid = savedPreference(room, saved) ? saved : null
-  const known = new Set(valid?.order.filter(key => typeof key === 'string' && OPAQUE_KEY.test(key)) ?? [])
-  const hidden = new Set(valid?.hidden.filter(key => typeof key === 'string' && OPAQUE_KEY.test(key)) ?? [])
-  const entrySections = new Map(available.flatMap((section, index) => section.entries.map(entry => [entry.key, index] as const)))
-  const sectionOrder: number[] = []
-  const ordered = available.map(() => [] as string[])
-  const seen = new Set<string>()
-  for (const key of valid?.order ?? []) {
-    if (typeof key !== 'string' || seen.has(key)) continue
-    const section = entrySections.get(key)
-    if (section === undefined) continue
-    seen.add(key)
-    if (!sectionOrder.includes(section)) sectionOrder.push(section)
-    ordered[section].push(key)
+export function resolveRoomPreference(room: string, sections: readonly RoomSection[], saved: unknown): RoomPreference {
+  const given = saved as RoomPreference | null
+  const valid = given?.v === 1 && given.room === room && Array.isArray(given.order) && Array.isArray(given.hidden) ? given : undefined
+  const known = list(valid?.order), hidden = list(valid?.hidden), muted = list(valid?.muted)
+  const available = sorted(sections, known)
+  const keys = (wanted: (key: string, section: RoomSection) => unknown) =>
+    available.flatMap(section => section.entries.map(({ key }) => key).filter(key => wanted(key, section)))
+  const quiet = keys((key, { summaryKeys }) => summaryKeys?.includes(key) && muted.includes(key))
+  return {
+    v: 1, room, order: keys(() => true),
+    hidden: keys((key, { hiddenByDefault }) => hidden.includes(key) || !known.includes(key) && hiddenByDefault?.includes(key)),
+    ...(quiet.length && { muted: quiet }),
   }
-  available.forEach((section, index) => {
-    if (!sectionOrder.includes(index)) sectionOrder.push(index)
-    const defaults = new Set(section.hiddenByDefault ?? [])
-    for (const entry of section.entries) {
-      if (!seen.has(entry.key)) ordered[index].push(entry.key)
-      if (!known.has(entry.key) && defaults.has(entry.key)) hidden.add(entry.key)
-    }
-  })
-  const order = sectionOrder.flatMap(index => ordered[index])
-  const summaryKeys = new Set(available.flatMap(section => section.entries
-    .filter(entry => section.summaryKeys?.includes(entry.key)).map(entry => entry.key)))
-  const savedMuted = new Set(Array.isArray(valid?.muted) ? valid.muted : [])
-  const muted = order.filter(key => summaryKeys.has(key) && savedMuted.has(key))
-  return { v: 1, room, order, hidden: order.filter(key => hidden.has(key)), ...(muted.length ? { muted } : {}) }
 }
 
 /** The same sections and entries, reordered by opaque key, with hidden rows optionally included. */
 export function roomSections<T extends RoomOrderEntry>(
-  sections: readonly RoomSection<T>[],
-  preference: RoomPreference,
-  includeHidden = false,
+  sections: readonly RoomSection<T>[], preference: RoomPreference, includeHidden = false,
 ): RoomSection<T>[] {
-  const clean = resolveRoomPreference(preference.room, sections, preference)
-  const rank = new Map(clean.order.map((key, index) => [key, index]))
-  const hidden = new Set(includeHidden ? [] : clean.hidden)
-  return eligibleSections(sections)
-    .map(section => ({
-      ...section,
-      entries: [...section.entries].sort((a, b) => rank.get(a.key)! - rank.get(b.key)!),
-    }))
-    .sort((a, b) => rank.get(a.entries[0].key)! - rank.get(b.entries[0].key)!)
-    .map(section => ({ ...section, entries: section.entries.filter(entry => !hidden.has(entry.key)) }))
-    .filter(section => section.entries.length > 0)
+  const { order, hidden } = resolveRoomPreference(preference.room, sections, preference)
+  return sorted(sections, order)
+    .map(section => ({ ...section, entries: section.entries.filter(({ key }) => includeHidden || !hidden.includes(key)) }))
+    .filter(section => section.entries.length)
 }
 
 /** Move one row within its heading, including hidden rows, without mutating inputs. */
-export function moveRoomEntry(
-  room: string,
-  sections: readonly RoomSection[],
-  preference: RoomPreference,
-  key: string,
-  delta: -1 | 1,
-): RoomPreference {
+export function moveRoomEntry(room: string, sections: readonly RoomSection[], preference: RoomPreference, key: string, delta: -1 | 1): RoomPreference {
   const clean = resolveRoomPreference(room, sections, preference)
-  const section = roomSections(sections, clean, true).find(section => section.entries.some(entry => entry.key === key))
-  if (!section) return clean
-  const from = section.entries.findIndex(entry => entry.key === key)
-  const target = section.entries[from + delta]
-  if (!target) return clean
-  const a = clean.order.indexOf(key)
-  const b = clean.order.indexOf(target.key)
-  ;[clean.order[a], clean.order[b]] = [clean.order[b], clean.order[a]]
-  return clean
+  const { order } = clean
+  const row = roomSections(sections, clean, true).map(section => section.entries.map(entry => entry.key)).find(keys => keys.includes(key))
+  const other = row?.[row.indexOf(key) + delta]
+  return other ? { ...clean, order: order.map(each => each === key ? other : each === other ? key : each) } : clean
 }
 
 /** Move a complete heading by moving its available entry keys as one block. */
-export function moveRoomSection(
-  room: string,
-  sections: readonly RoomSection[],
-  preference: RoomPreference,
-  sectionId: string,
-  delta: -1 | 1,
-): RoomPreference {
+export function moveRoomSection(room: string, sections: readonly RoomSection[], preference: RoomPreference, sectionId: string, delta: -1 | 1): RoomPreference {
   const clean = resolveRoomPreference(room, sections, preference)
   const ordered = roomSections(sections, clean, true)
   const from = ordered.findIndex(section => section.id === sectionId)
-  const to = from + delta
-  if (from < 0 || to < 0 || to >= ordered.length) return clean
-  const [section] = ordered.splice(from, 1)
-  ordered.splice(to, 0, section)
+  if (from < 0 || !ordered[from + delta]) return clean
+  ordered.splice(from + delta, 0, ...ordered.splice(from, 1))
   return { ...clean, order: ordered.flatMap(section => section.entries.map(entry => entry.key)) }
 }
 
-export function toggleRoomEntry(
-  room: string,
-  sections: readonly RoomSection[],
-  preference: RoomPreference,
-  key: string,
-): RoomPreference {
+/** Summary visibility is independent of whether the source is also shown as a tile. What is not available is not kept. */
+const toggle = (what: 'hidden' | 'muted') => (room: string, sections: readonly RoomSection[], preference: RoomPreference, key: string) => {
   const clean = resolveRoomPreference(room, sections, preference)
-  if (!clean.order.includes(key)) return clean
-  const hidden = new Set(clean.hidden)
-  if (hidden.has(key)) hidden.delete(key)
-  else hidden.add(key)
-  return { ...clean, hidden: clean.order.filter(key => hidden.has(key)) }
+  const chosen = clean[what] ?? []
+  return resolveRoomPreference(room, sections, { ...clean, [what]: chosen.includes(key) ? chosen.filter(each => each !== key) : [...chosen, key] })
 }
-
-/** Summary visibility is independent of whether the source is also shown as a tile. */
-export function toggleRoomSummary(
-  room: string,
-  sections: readonly RoomSection[],
-  preference: RoomPreference,
-  key: string,
-): RoomPreference {
-  const clean = resolveRoomPreference(room, sections, preference)
-  const eligible = eligibleSections(sections).some(section => section.summaryKeys?.includes(key)
-    && section.entries.some(entry => entry.key === key))
-  if (!eligible) return clean
-  const muted = new Set(clean.muted ?? [])
-  if (muted.has(key)) muted.delete(key)
-  else muted.add(key)
-  return resolveRoomPreference(room, sections, { ...clean, muted: [...muted] })
-}
+export const toggleRoomEntry = toggle('hidden')
+export const toggleRoomSummary = toggle('muted')
 
 export function loadRoomPreference(
   storage: StorageLike | null,

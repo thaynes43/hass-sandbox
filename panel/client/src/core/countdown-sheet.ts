@@ -1,6 +1,7 @@
 import { localDay } from './agenda.ts'
 import { DAY_MS } from './civil.ts'
 import { sceneKey, type Scene } from './countdown-view.ts'
+import { nearest } from './notice-detail.ts'
 import { describe, type Countdown, type Entry, type Reading } from './view-model.ts'
 
 /**
@@ -79,14 +80,8 @@ export interface CountdownFace {
 /** What one sheet shows. A choice survives rotation, new readings and a reordered list, but not removal. */
 export function countdownFace(sheet: CountdownSheet, pin: CountdownPin | null = null): CountdownFace {
   const { rows } = sheet
-  let held = -1
-  if (pin) {
-    rows.forEach((row, at) => {
-      // Twins share a title and a target: the nearest one is taken.
-      if (row.title === pin.title && row.target === pin.target &&
-        (held < 0 || Math.abs(row.index - pin.index) < Math.abs(rows[held].index - pin.index))) held = at
-    })
-  }
+  // Twins share a title and a target: the nearest one is taken.
+  const held = pin ? nearest(rows, pin.index, (row) => row.title === pin.title && row.target === pin.target) : -1
   const at = held < 0 ? rows.findIndex((row) => row.active) : held
   return { sheet, shown: rows[at] ?? null, at, live: held < 0 }
 }

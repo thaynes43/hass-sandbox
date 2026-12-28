@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -269,7 +270,7 @@ def test_summary_only_reports_and_invalid_or_contradictory_counts() -> None:
     assert "healthReport" not in _details(last_check="2026-02-30T12:00:00")
 
 
-def test_all_26_reports_are_bounded_before_serialization() -> None:
+def test_all_27_reports_are_bounded_before_serialization() -> None:
     result = _reading("Primary Bedroom State", "100 shade batteries reporting normally", status="critical")
     raw = {key: _entry("critical", checks=[result] * 5000, last_check=CHECKED) for key in IDS}
     rows = _health(_model("critical", raw))
@@ -365,7 +366,7 @@ def test_reported_names_and_flags_are_never_used() -> None:
     assert [(row["label"], row["kind"]) for row in _rows(raw).values()] == [("Cloud", "dependency"), ("Spa", "checker")]
 
 
-def test_all_26_rows_carry_nothing_private() -> None:
+def test_all_27_rows_carry_nothing_private() -> None:
     rows = _rows(_published(zigbee="critical", fans="warning", ups="degraded", voice="unknown"))
     assert len(rows) == 27
     assert {row["label"] for row in rows.values()} == set(LABELS.values())
@@ -590,3 +591,68 @@ async def test_a_room_display_gets_no_rows() -> None:
         client = await h.client(view="rooms/shed")
         (snap,) = client.drain()
         assert set(snap["model"]) == {"item_010", "room_health"}
+
+
+# --- the controller's heartbeat ----------------------------------------------------------
+
+BEAT = "input_datetime.synthetic_beat"
+
+
+@pytest.mark.parametrize(
+    ("state", "changed", "moment"),
+    [
+        ("2031-01-01 00:00:00", None, "2031-01-01T05:00:00+00:00"),
+        ("2031-07-01 00:00:00", None, "2031-07-01T04:00:00+00:00"),
+        # Autumn runs one hour twice. Without the time of the change it is the first.
+        ("2026-11-01 01:35:00", None, "2026-11-01T05:35:00+00:00"),
+        ("2026-11-01 01:35:00", "2026-11-01T05:35:00+00:00", "2026-11-01T05:35:00+00:00"),
+        ("2026-11-01 01:35:00", "2026-11-01T06:34:54+00:00", "2026-11-01T05:35:00+00:00"),
+        ("2026-11-01 01:35:00", "2026-11-01T06:34:55+00:00", "2026-11-01T06:35:00+00:00"),
+        ("2026-11-01 01:35:00", "2026-11-01T06:35:01+00:00", "2026-11-01T06:35:00+00:00"),
+        ("2026-11-01 02:00:00", "2026-11-01T07:00:00+00:00", "2026-11-01T07:00:00+00:00"),
+        # Home Assistant started later and took the old state over. The state itself counts.
+        ("2031-01-01 00:00:00", "2031-01-01T06:00:00+00:00", "2031-01-01T05:00:00+00:00"),
+        ("2031-03-09 02:30:00", None, None),  # The clock skips this one.
+        *((state, None, None) for state in (
+            None, 5, "", "garbled", "2031-02-29 12:00:00", "2031-04-31 12:00:00", "2031-12-30 24:00:00", "2031-12-30 21:60:00",
+            "2031-12-30 21:00:60", "2031-12-31", "23:58:00", "2031-12-31T23:58:00", "2031-12-31 23:58:00Z", "2031-12-31 23:58:00\n",
+            "1931-12-31 23:58:00",
+        )),
+    ],
+)
+def test_the_heartbeat_is_read_as_the_wall_time_of_the_home(state: object, changed: str | None, moment: str | None) -> None:
+    def seconds(text: str | None) -> int | None:
+        return None if text is None else int(datetime.fromisoformat(text).timestamp())
+
+    assert table.beat_seconds(state, seconds(changed)) == seconds(moment)
+
+
+@async_test
+async def test_the_panel_gets_the_moment_of_the_heartbeat() -> None:
+    data = binding()
+    data["views"]["home"].append(_item("beat", BEAT, "health", label="Heartbeat"))
+    data["views"]["home"].append(_item("backup", "input_datetime.synthetic_backup", "timers", label="Backup"))
+    data["views"]["rooms/shed"].append(_item("room_beat", BEAT, "sensors", label="Heartbeat"))
+    policy = load_policy(data)
+    assert policy.last_changed_entities == {BEAT}
+    first, second = 1_793_511_300, 1_793_514_900  # 01:35 and, an hour later, 01:35 again
+    async with Harness(states={BEAT: "2026-11-01 01:34:00", "input_datetime.synthetic_backup": "2026-11-01 01:34:00"}, policy=policy) as h:
+        h.ha.last_changed = {BEAT: first - 60}
+        client = await h.client(view="home")
+        (snap,) = client.drain()
+        assert snap["model"]["beat"]["beat"] == first - 60 and "beat" not in snap["model"]["backup"]
+
+        async def push(state: str, changed: float) -> dict[str, Any]:
+            h.ha.push_raw_event({"c": {BEAT: {"+": {"s": state, "lc": changed}}}})
+            await h.clock.advance(1)
+            row: dict[str, Any] = h.gateway.project("home")["beat"]
+            return row
+
+        assert (await push("2026-11-01 01:35:00", first + 0.4))["beat"] == first
+        # The same wall time an hour later is a new report.
+        await push("2026-11-01 01:34:00", second - 59.6)
+        assert (await push("2026-11-01 01:35:00", second + 0.4))["beat"] == second
+        lost = await push("unavailable", second + 90)
+        assert lost["state"] is None and "beat" not in lost
+        assert "beat" not in await push("garbled", second + 91)
+        assert "beat" not in h.gateway.project("rooms/shed")["room_beat"]

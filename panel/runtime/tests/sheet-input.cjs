@@ -92,7 +92,7 @@ function withThermostats(message) {
   // Only a key of this form can be granted, and the fixture's own are plain words.
   const keys = found.map(([key, item], n) => {
     delete message.model[key]
-    message.model[`item_${hex(String(n))}`] = { ...item, details: thermostat }
+    message.model[`item_${hex(String(n))}`] = { ...item, details: { ...item.details, ...thermostat } } // what the gateway says of it stays
     return `item_${hex(String(n))}.temperature`
   })
   message.cards = [...message.cards ?? [], 'climate']

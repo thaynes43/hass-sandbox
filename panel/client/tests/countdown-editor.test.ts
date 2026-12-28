@@ -144,12 +144,6 @@ test('a refused change is over: nothing is read or asked for it', async () => {
   }
 })
 
-test('an older gateway sends no form, which is a reading that failed', async () => {
-  const older: Partial<Settings> = { ...base }
-  delete older.fields
-  await assert.rejects(countdownChannel({ epoch: 1, back: false }, async () => older).read(), { message: 'unavailable' })
-})
-
 test('a change ends with its session, and a next one with the same number does not finish it', async () => {
   const keys: Keys = { epoch: 1, back: false }
   const sent: unknown[] = []
