@@ -1157,12 +1157,6 @@ gateway's origin and open it at 1920 × 1080.
 `npm run build:controls` writes `dist-controls`. Run `npm run check:controls`
 for the same leakage and size checks as the default build.
 
-`size-exception.json` records that the owner accepted the go-live release over
-two limits, with its last day and the sizes that may not grow. The check then
-prints a warning instead of failing. The limits did not change, and after that
-day the check fails again. Delete the file and the `--exception` option once
-the build fits.
-
 The controls build receives permissions only in an admitted, current snapshot. Entry actions
 require confirmation and a new snapshot invalidates existing gestures.
 
