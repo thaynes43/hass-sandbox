@@ -219,6 +219,14 @@ def test_nobody_counts_to_what_does_not_take_place_or_is_work(title: str) -> Non
     assert Sleeps(born(title, days=3), "family").offer(MORNING, {}) is None
 
 
+@pytest.mark.parametrize("title, counts", [
+    ("New Year's Day", True), ("New Year’s Day", True), ("Brunch on New Year's day", True), ("New Year's Eve", False), ("Halloween", True), ("Halloweens", False),
+    ("Birthday of the old king", False), ("Lake party!", True), ("Buy Halloween candy", False), ("Halloween canceled", False)])
+def test_a_calendar_can_have_its_own_words_to_count_to(title: str, counts: bool) -> None:
+    """One with all holidays has a birthday in it that no child waits for."""
+    assert bool(Sleeps(born(title, days=3), "family", ("Halloween", "New Year's  Day")).offer(MORNING, {})) is counts
+
+
 @pytest.mark.parametrize("days, told", [((9, 2), ["2 sleeps: Party!"]), ((2, 9), ["2 sleeps: Party!"]), ((0, 7), []), ((-1, 6), ["6 sleeps: Party!"])])
 def test_what_comes_every_week_is_counted_to_the_next_time_only(days: tuple[int, ...], told: list[str]) -> None:
     house = House(calendars={"family": tuple(Event("Party!", MORNING + day * DAYS, MORNING + (day + 0.1) * DAYS) for day in days)})

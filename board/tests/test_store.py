@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable
 from dataclasses import replace
@@ -157,12 +158,29 @@ def test_the_shelf(path: str) -> None:
     store.put(Thing("b", "Be kind", words("Be kind")), MORNING)
     store.put(Thing("a", "Sunshine", words("Sunshine")), MORNING + MINUTE)
     store.put(Thing("b", "Be very kind", words("Be very kind")), MORNING + 2 * MINUTE)
-    both = Thing("b", "Be very kind", words("Be very kind")), Thing("a", "Sunshine", words("Sunshine"))
+    store.put(Thing("a", "Sunshine", words("Sunshine"), by_itself=False), MORNING + 2 * MINUTE)
+    both = Thing("b", "Be very kind", words("Be very kind")), Thing("a", "Sunshine", words("Sunshine"), by_itself=False)
     assert store.shelf() == both
     store = again(store)
     assert store.shelf() == both
     store.take("b")
     assert store.shelf() == again(store).shelf() == both[1:]
+
+
+def test_a_shelf_of_the_program_before_this_one_goes_on(path: str) -> None:
+    db = sqlite3.connect(path)
+    with db:
+        db.execute("create table shelf (key text primary key, title text not null, cells text not null, at text not null) without rowid")
+        db.execute("insert into shelf values ('a', 'Be kind', ?, '2026-01-05T12:00:00.000+00:00')", (json.dumps(words("Be kind")),))
+    db.close()
+    store = Store(path)
+    assert store.shelf() == (Thing("a", "Be kind", words("Be kind")),)
+    store.put(Thing("a", "Be kind", words("Be kind"), by_itself=False), MORNING)
+    store = again(store)
+    assert not store.shelf()[0].by_itself and store.trouble() == ""
+    with sqlite3.connect(path) as db:  # and that one could go on with this file
+        db.execute("insert or replace into shelf (key, title, cells, at) values ('b', 'Hi', ?, '2026-01-05T12:01:00.000+00:00')", (json.dumps(words("Hi")),))
+    assert [thing.by_itself for thing in again(store).shelf()] == [False, True]
 
 
 @pytest.fixture

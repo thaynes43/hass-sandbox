@@ -23,6 +23,8 @@ WORTH_IT = timedelta(minutes=2)
 ENOUGH = 3 / 4
 #: So long the clock has the board between two cards that take turns.
 CALM = timedelta(minutes=10)
+#: The clock does not turn its flaps if it goes so soon after. The board would have two things to turn to, one right after the other.
+MOMENT = timedelta(seconds=30)
 #: Two taps so close are one.
 TWICE = timedelta(seconds=1.5)
 #: A reminder holds the board no longer than this.
@@ -120,6 +122,15 @@ class Board:
 
 def step(state: State, now: datetime, board: Board, sources: Sequence[Source], settings: Mapping[str, Setting]) -> State:
     """The state at *now*, which is the time of the house."""
+    before, after = state.shown, _step(state, now, board, sources, settings)
+    if before and after.shown and after.awake and before.card.level is after.shown.card.level is Level.CLOCK and before.card.cells != after.cells:
+        later = _step(after, now + MOMENT, board, sources, settings).shown
+        if later and later.card.level is not Level.CLOCK:
+            return replace(after, shown=replace(after.shown, card=replace(after.shown.card, cells=before.card.cells)))
+    return after
+
+
+def _step(state: State, now: datetime, board: Board, sources: Sequence[Source], settings: Mapping[str, Setting]) -> State:
     state = replace(_count(state, now, board), faults={})
     if not board.awake:
         return replace(_night(state) if state.awake else state, awake=False, why=Why.ASLEEP)

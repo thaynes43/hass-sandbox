@@ -576,6 +576,27 @@ def test_the_clock_has_ten_minutes_between_two_turns() -> None:
         (0, "clock"), (10, "one"), (30, "clock"), (40, "two"), (60, "clock"), (70, "three"), (90, "clock")]
 
 
+@pytest.mark.parametrize("comes, turned", [(10.25, 2), (10.5, 2), (10.75, 3), (14, 3)])
+def test_the_clock_does_not_turn_right_before_something_else_comes(comes: float, turned: int) -> None:
+    """A real board has to turn to both, one right after the other, and may lose the second."""
+    day = Day([clock(), Told("bus", Level.REMINDER, 5, between=(comes, 30), cells=flaps(9))])
+    looks = [day.state.cells]
+    while day.shown != "bus":
+        day.run(0.25)
+        looks += [day.state.cells] if day.state.cells != looks[-1] else []  # the first one is the empty board
+    assert day.minute == comes and looks[1:] == [*map(flaps, range(1, turned + 1)), flaps(9)]
+
+
+def test_the_clock_turns_a_little_later_if_what_should_have_come_does_not() -> None:
+    bus = Told("bus", Level.REMINDER, 5, between=(10.25, 30))
+    day = Day([clock(), bus])
+    day.run(10)
+    assert day.state.cells == flaps(2)
+    bus.between = (0, 0)
+    day.run(0.25)
+    assert day.state.cells == flaps(3)
+
+
 def test_an_interrupted_turn_does_not_wait_for_the_calm() -> None:
     day = Day([clock(), Told("picture", minutes=20)])
     day.run(15)

@@ -116,15 +116,24 @@ def _table(events: list[Event], now: datetime) -> Cells:
     rows, day, told = list[str](), None, 0
     for event, when in times.items():
         date = max(event.start.astimezone(now.tzinfo).date(), now.date())
-        lines = [*([] if date == day else [day_name(date, now.date())]), *in_two(f" {when:<{wide}}" if when else " ", event.title)]
-        room = ROWS - (told + 1 < len(events))  # the last line says how many more there are
-        if len(rows) + len(lines) > room:
+        head, left = [] if date == day else [day_name(date, now.date())], f" {when:<{wide}}" if when else " "
+        room = ROWS - (told + 1 < len(events)) - len(rows)  # the last line says how many more there are
+        lines = [*head, *in_two(left, event.title)]
+        if len(lines) > room:  # rather a title made shorter than an empty line
+            lines = [*head, left + short(event.title, COLUMNS - len(left))]
+        if len(lines) > room:
             break
         rows += lines
         day, told = date, told + 1
-    if told < len(events):
-        rows.append(f" +{len(events) - told} more")
+    if more := events[told:]:
+        rows.append(_more(sum(max(event.start.astimezone(now.tzinfo).date(), now.date()) == day for event in more), len(more)))
     return table(rows)
+
+
+def _more(that_day: int, all_of_them: int) -> str:
+    """It stands under a day, so nobody may think that all of them are on it."""
+    later = all_of_them - that_day
+    return f" +{that_day} more, +{later} later" if that_day and later else f" +{all_of_them} on later days" if later else f" +{all_of_them} more"
 
 
 def _fitting(before: str, titles: list[str], after: str, frame: str = "") -> Cells:

@@ -16,6 +16,8 @@ class Thing:
     key: str
     title: str
     cells: Cells
+    #: If not, it waits on the shelf for somebody who wants to see it.
+    by_itself: bool = True
 
 
 #: Nothing from a list comes twice in a day. If all of it has been there, the clock has the board.
@@ -36,15 +38,15 @@ class Shelf:
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
         """Nothing comes again before all have been there."""
-        things = {self._key(thing): thing for thing in self.things()}
+        things = {self._key(thing): thing for thing in self.things() if thing.by_itself}
         if (key := longest_ago(things, now, seen)) is None:
             return None
         thing = things[key]
         return Card(key, self.key, thing.title, self.name, thing.cells, Level.TURN, now + timedelta(hours=6), self.minutes)
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
-        """As it is on the shelf now. What was taken away is over."""
-        return next((thing.cells for thing in self.things() if self._key(thing) == card.key), None)
+        """As it is on the shelf now. What was taken away is over, and so is what shall not come by itself any more."""
+        return next((thing.cells for thing in self.things() if self._key(thing) == card.key and thing.by_itself), None)
 
     def _key(self, thing: Thing) -> str:
         return f"{self.key} {thing.key}"

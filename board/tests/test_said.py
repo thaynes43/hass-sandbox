@@ -62,6 +62,9 @@ def test_the_old_one_has_one_event_on_a_card(card: Hung, said: Said) -> None:
 def test_how_many_more_there_are_is_no_event() -> None:
     more = Hung(MORNING, "a", "calendar_summary_family", "Calendar", "", "", table(["", "", "       +3 MORE", "   EVENTS UPCOMING"]))
     assert events(more, ZONE) == []
+    for last in (" +2 more", " +2 more, +13 later", " +13 on later days"):
+        ours = Hung(MORNING, "a", "agenda family", "Family: what comes", "", "", table(["Today", " 4PM Chess club", last]))
+        assert [one.text for one in events(ours, ZONE)] == ["CHESS CLUB"]
 
 
 def test_a_table_has_each_event_with_its_day_and_its_hour() -> None:

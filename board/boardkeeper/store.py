@@ -36,7 +36,8 @@ create table if not exists seen (card text primary key, at text not null) withou
 create table if not exists hung (number integer primary key, who text not null, at text not null, card text not null, source text not null,
     title text not null, about text not null, why text not null, cells text not null, turns integer not null default 1);
 create index if not exists hung_at on hung (who, at);
-create table if not exists shelf (key text primary key, title text not null, cells text not null, at text not null) without rowid;
+create table if not exists shelf (key text primary key, title text not null, cells text not null, at text not null,
+    by_itself integer not null default 1) without rowid;
 """
 
 
@@ -123,11 +124,14 @@ class Store(Past):
         self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.execute("pragma journal_mode = wal")
         self._db.executescript(_TABLES)
+        if "by_itself" not in [name for _, name, *_ in self._db.execute("pragma table_info(shelf)")]:  # from a program before this one
+            self._db.execute("alter table shelf add column by_itself integer not null default 1")
         self._facts: dict[str, Any] = dict(self._read(lambda name, told: (name, json.loads(told)), "select name, told from facts"))
         #: What was seen up to the last start.
         self.seen: Seen = dict(self._read(lambda card, at: (card, datetime.fromisoformat(at)), "select card, at from seen"))
         self._shelf = dict(self._read(
-            lambda key, title, flaps, at: (key, (at, Thing(key, title, cells(json.loads(flaps))))), "select key, title, cells, at from shelf"))  # fmt: skip
+            lambda key, title, flaps, at, by_itself: (key, (at, Thing(key, title, cells(json.loads(flaps)), bool(by_itself)))),
+            "select key, title, cells, at, by_itself from shelf"))  # fmt: skip
         self._last = {
             who: last[0] for (who,) in self._db.execute("select distinct who from hung").fetchall()
             if (last := self._hung("who = ? order by number desc limit 1", who))}  # fmt: skip
@@ -312,8 +316,8 @@ class Store(Past):
         with self._news:
             since, _ = self._shelf.get(thing.key, (_utc(at), thing))
             self._shelf[thing.key] = since, thing
-            row = thing.key, thing.title, _flaps(thing.cells), since
-            self._later("shelf", lambda db: db.execute("insert or replace into shelf (key, title, cells, at) values (?, ?, ?, ?)", row))
+            row = thing.key, thing.title, _flaps(thing.cells), since, thing.by_itself
+            self._later("shelf", lambda db: db.execute("insert or replace into shelf (key, title, cells, at, by_itself) values (?, ?, ?, ?, ?)", row))
 
     def take(self, key: str) -> None:
         with self._news:

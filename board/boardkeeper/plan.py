@@ -24,12 +24,12 @@ from boardkeeper.sources.quote import Quote
 from boardkeeper.sources.riddle import Riddle
 from boardkeeper.sources.school import School
 from boardkeeper.sources.shelf import Shelf
-from boardkeeper.sources.sleeps import Sleeps
-from boardkeeper.sources.weather import Weather
+from boardkeeper.sources.sleeps import WORDS, Sleeps
+from boardkeeper.sources.weather import TIMES, Weather
 from boardkeeper.store import Store
 
-#: What a calendar can give.
-_OF_A_CALENDAR = {"agenda": Agenda, "today": Today, "reminder": Reminder, "birthday": Birthday}
+#: What a calendar can give, and an agenda and the sleeps, which have settings of their own.
+_OF_A_CALENDAR = {"today": Today, "reminder": Reminder, "birthday": Birthday}
 #: Under this name the store has what an AI made last, for each kind.
 _PIECE = "ai piece "
 
@@ -41,6 +41,10 @@ class Calendar:
     name: str
     #: Of agenda, today, reminder, birthday and sleeps, those that this calendar gives.
     gives: tuple[str, ...]
+    #: So many days ahead its agenda looks.
+    days: float = 7
+    #: What is worth counting the sleeps to, by a word or two of its title.
+    count_to: tuple[str, ...] = WORDS
 
 
 @dataclass(frozen=True)
@@ -68,6 +72,8 @@ class Plan:
     schools: tuple[str, ...] = ()
     old: str = ""
     old_library: str = ""
+    #: When somebody looks for the weather, from and to.
+    weather_times: tuple[tuple[time, time], ...] = TIMES
     calendars: tuple[Calendar, ...] = ()
     #: When a school day begins, and what else the school card needs.
     lessons: Mapping[str, Any] | None = None
@@ -80,10 +86,11 @@ class Plan:
         return HomeAssistant(self.address, token, self.weather, calendars, self.school, self.menus, self.schools, self.ai.values if self.ai else {})
 
     def sources(self, house: House, store: Store, studio: Studio) -> list[Source]:
-        found: list[Source] = [Clock(), Weather(house), Quote(), Riddle(), Drawings(), Shelf("messages", "Messages", store.shelf)]
+        found: list[Source] = [Clock(), Weather(house, self.weather_times), Quote(), Riddle(), Drawings(), Shelf("messages", "Messages", store.shelf)]
         for one in self.calendars:
-            found += [_OF_A_CALENDAR[what](house, one.key, one.name) for what in one.gives if what != "sleeps"]
-            found += [Sleeps(house, one.key)] if "sleeps" in one.gives else []
+            found += [Agenda(house, one.key, one.name, timedelta(days=one.days))] if "agenda" in one.gives else []
+            found += [_OF_A_CALENDAR[what](house, one.key, one.name) for what in one.gives if what in _OF_A_CALENDAR]
+            found += [Sleeps(house, one.key, one.count_to)] if "sleeps" in one.gives else []
         if self.lessons:
             found.append(School(house, **self.lessons))
         if self.ai:
@@ -101,7 +108,7 @@ def read(text: str) -> Plan:
     plan = Plan(
         ZoneInfo(told.pop("zone")), _hours(told.pop("quiet", None)), home.pop("address"), home.pop("weather"), home.pop("school", ""),
         home.pop("menus", ""), tuple(home.pop("schools", (lessons or {}).get("lunch", {}).values())), home.pop("old", ""), home.pop("old_library", ""),
-        tuple(_calendar(key, one) for key, one in told.pop("calendars", {}).items()), lessons and _lessons(lessons), making and _making(making),
+        tuple(map(_from_to, told.pop("weather_times", TIMES))), tuple(_calendar(key, one) for key, one in told.pop("calendars", {}).items()), lessons and _lessons(lessons), making and _making(making),
         tuple(told.pop("fun", ())), {key: _setting(one) for key, one in told.pop("settings", {}).items()})  # fmt: skip
     if told or home:
         raise ValueError(f"nobody knows {', '.join(sorted({*told, *home}))}")
@@ -111,9 +118,11 @@ def read(text: str) -> Plan:
 
 
 def _calendar(key: str, told: Mapping[str, Any]) -> Calendar:
-    one = Calendar(key, told["entity"], told["name"], tuple(told["gives"]))
-    if unknown := {*one.gives} - {*_OF_A_CALENDAR, "sleeps"} | told.keys() - {"entity", "name", "gives"}:
+    one = Calendar(key, told["entity"], told["name"], tuple(told["gives"]), told.get("days", 7), tuple(told.get("count_to", WORDS)))
+    if unknown := {*one.gives} - {*_OF_A_CALENDAR, "agenda", "sleeps"} | told.keys() - {"entity", "name", "gives", "days", "count_to"}:
         raise ValueError(f"a calendar has no {', '.join(sorted(unknown))}")
+    if not one.days > 0 or not all(map(str.strip, one.count_to)):
+        raise ValueError("an agenda looks some days ahead, and one counts to something")
     return one
 
 
@@ -136,6 +145,13 @@ def _setting(told: Mapping[str, Any]) -> Setting:
     if unknown := told.keys() - {"on", "minutes", "rest", "hours"}:
         raise ValueError(f"a setting has no {', '.join(sorted(unknown))}")
     return Setting(told.get("on", True), told.get("minutes"), timedelta(minutes=told.get("rest", 0)), _hours(told.get("hours")))
+
+
+def _from_to(told: Sequence[time]) -> tuple[time, time]:
+    start, end = map(minute, told)
+    if start >= end:
+        raise ValueError("the weather has its time from and to, on one day")
+    return start, end
 
 
 def _hours(told: Sequence[time] | None) -> Hours | None:

@@ -136,6 +136,22 @@ def test_what_does_not_fit_is_counted() -> None:
     assert said(Agenda(house, "family", "Family"), MORNING)[-1] == "12PM.EVENT.5"
 
 
+def test_what_is_on_a_later_day_is_not_counted_for_today() -> None:
+    """"+8 more" under TODAY would say that there are eight more today."""
+    later = [event(f"Zoo {number}", MORNING + (24 + number) * HOUR) for number in range(3)]
+    house = family(*(event(f"Event {number}", MORNING + number * HOUR) for number in range(1, 5)), *later)
+    assert said(Agenda(house, "family", "Family"), MORNING)[-2:] == ["11AM.EVENT.4", "+3.ON.LATER.DAYS"]
+    house = family(*(event(f"Event {number}", MORNING + number * HOUR) for number in range(1, 7)), *later)
+    assert said(Agenda(house, "family", "Family"), MORNING)[-2:] == ["11AM.EVENT.4", "+2.MORE,.+3.LATER"]
+
+
+def test_rather_a_title_made_shorter_than_an_empty_line() -> None:
+    tour, fair = event("Tour of the chocolate factory", MORNING + 9 * HOUR), event("Neighborhood pancake breakfast", MORNING + 25 * HOUR)
+    house = family(tour, fair, event("Chess", MORNING + 50 * HOUR))
+    assert said(Agenda(house, "family", "Family"), MORNING) == ["TODAY", "4PM.TOUR.OF.THE", "CHOCOLATE.FACTORY", "TOMORROW", "8AM.NEIGHBORHOOD,,", "+1.ON.LATER.DAYS"]
+    assert said(Agenda(family(tour, fair), "family", "Family"), MORNING)[3:] == ["TOMORROW", "8AM.NEIGHBORHOOD", "PANCAKE.BREAKFAST"]
+
+
 def test_only_the_next_days() -> None:
     house = family(event("Far away", MORNING + timedelta(days=8)))
     assert said(Agenda(house, "family", "Family"), MORNING) == []
@@ -410,6 +426,23 @@ def test_what_somebody_looked_at_counts_as_seen_and_is_drawn_as_it_is_on_the_she
     assert rows(day.state.cells)[0] == "r" * 22
     day.run(16)
     assert day.state.shown and day.state.shown.card.source == "pictures" and day.state.shown.card.key != card.key
+
+
+def test_what_shall_not_come_by_itself_waits_for_somebody() -> None:
+    things = [replace(thing, by_itself=thing.key == "two") for thing in THINGS]
+    day = Day([Clock(), Shelf("pictures", "Pictures", lambda: things)], {"pictures": Setting(minutes=10)})
+    assert day.run(15) == "pictures two"
+    day.run(20 * 60)
+    assert {key for _, key, _ in day.went_up} == {"clock", "pictures two"}
+    assert Shelf("pictures", "Pictures", lambda: [replace(THINGS[0], by_itself=False)]).offer(MORNING, {}) is None  # for a surprise neither
+
+
+def test_what_shall_not_come_by_itself_any_more_leaves_the_board() -> None:
+    things = [THINGS[0]]
+    day = Day([Clock(), Shelf("pictures", "Pictures", lambda: things)])
+    assert day.run(15) == "pictures one"
+    things[:] = [replace(THINGS[0], by_itself=False)]
+    assert day.run(0.25) == "clock"
 
 
 def test_what_is_taken_off_the_shelf_leaves_the_board() -> None:

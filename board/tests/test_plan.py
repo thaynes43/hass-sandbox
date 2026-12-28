@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,7 +11,7 @@ from boardkeeper.ai.memory import Memory
 from boardkeeper.ai.stock import Stock, Topic
 from boardkeeper.ai.studio import Studio
 from boardkeeper.card import Setting
-from boardkeeper.house import House
+from boardkeeper.house import Event, House, Weather
 from boardkeeper.plan import Calendar, Making, Plan, read
 from boardkeeper.store import Store
 from tests.day import MORNING
@@ -29,12 +29,38 @@ def test_the_example_has_all_there_is() -> None:
     plan = read(EXAMPLE)
     assert keys(plan) == [
         "clock", "weather", "quote", "riddle", "drawings", "messages", "agenda family", "today family", "reminder family", "birthday family", "sleeps family",
-        "agenda chores", "reminder chores", "school", "ai message", "ai picture"]
+        "agenda chores", "reminder chores", "today holidays", "sleeps holidays", "school", "ai message", "ai picture"]
     assert plan.quiet == (time(22), time(6)) and plan.settings["riddle"] == Setting(rest=timedelta(hours=3), hours=(time(15, 30), time(20)))
-    assert plan.calendars[1] == Calendar("chores", "calendar.chores", "Chores", ("agenda", "reminder")) and plan.schools == ("Hillside",)
+    assert plan.calendars[1] == Calendar("chores", "calendar.chores", "Chores", ("agenda", "reminder"), days=2) and plan.schools == ("Hillside",)
     reader = plan.reader("a token")
     assert (reader.token, reader.weather, reader.school, reader.menus) == ("a token", "weather.home", "sensor.school_days", "sensor.school_menus")
-    assert (reader.calendars, reader.schools) == ({"family": "calendar.family", "chores": "calendar.chores"}, ("Hillside",))
+    assert (reader.calendars, reader.schools) == ({"family": "calendar.family", "chores": "calendar.chores", "holidays": "calendar.holidays"}, ("Hillside",))
+
+
+def cards(plan: Plan, house: House, now: datetime) -> dict[str, str]:
+    offers = [source.offer(now, {}) for source in plan.sources(house, Store(":memory:"), Studio(None, Memory(lambda known: None, lambda: MORNING)))]
+    return {card.source: card.title for card in offers if card}
+
+
+def test_the_weather_comes_when_this_house_looks_for_it() -> None:
+    house, text = House(Weather("Clear", 68, 72, 55, 45, 8.0, MORNING)), EXAMPLE.split("[calendars", 1)[0]
+    for hour, there in ((7, True), (15, True), (18, False)):
+        assert ("weather" in cards(read(text), house, MORNING.replace(hour=hour, minute=30))) is there
+    text = text.replace("[15:00:00, 16:30:00]", "[17:00:00, 19:00:00]")
+    for hour, there in ((7, True), (15, False), (18, True)):
+        assert ("weather" in cards(read(text), house, MORNING.replace(hour=hour, minute=30))) is there
+
+
+def test_each_calendar_looks_as_far_ahead_as_it_says_and_counts_to_its_own_days() -> None:
+    def event(title: str, days: int) -> tuple[Event, ...]:
+        return (Event(title, MORNING + timedelta(days=days), MORNING + timedelta(days=days, hours=1)),)
+
+    house = House(calendars={"family": event("Chess", 5), "chores": event("Water the plants", 3), "holidays": (*event("Halloween", 9), *event("Birthday of the old king", 2))},
+                  weather=Weather("Clear", 68, 72, 55, 45, 8.0, MORNING))  # fmt: skip
+    text = EXAMPLE.replace("[school]", "[schools]", 1).split("[schools]")[0]
+    told = cards(read(text), house, MORNING)
+    assert "agenda family" in told and "agenda chores" not in told and told["sleeps holidays"] == "9 sleeps: Halloween"
+    assert "agenda chores" in cards(read(text.replace("days = 2 ", "days = 3 ")), house, MORNING)
 
 
 def test_what_the_ai_makes_by_itself_is_in_the_plan_and_its_key_is_not() -> None:
@@ -73,7 +99,8 @@ def test_all_schools_can_be_named_and_the_card_can_know_when_an_early_day_ends()
     ("quiet =", "quite =", "quite"), ("weather =", "wether =", "weather"), ("menus =", "menu =", "menu"), ('gives = ["agenda", "reminder"]', 'gives = ["agendas"]', "agendas"),
     ('name = "Chores"', 'name = "Chores"\ncolor = "red"', "color"), ("leave =", "leaves =", "leaves"), ('calendar = "family"', 'calendar = "work"', "one of the calendars"),
     ("[settings.riddle]", "[settings.riddles]", "riddles"), ('fun = ["riddle"', 'fun = ["joke"', "joke"), ("rest = 360", "pause = 360", "pause"), ("rest = 360", "rest = -5", "rest"),
-    ("rest = 360", "minutes = 0", "time"), ("quiet = [22:00:00, 06:00:00]", "quiet = [22:00:00, 6]", "replace|tzinfo|int"), ("quiet = [22:00:00, 06:00:00]", "quiet = [01:00:00]", "values to unpack"), ("America/New_York", "America/Nowhere", "Nowhere"),
+    ("rest = 360", "minutes = 0", "time"), ("days = 2", "day = 2", "day"), ("days = 2", "days = 0", "ahead"), ("count_to = [\"Halloween\"", "count_to = [\" \"", "counts"),
+    ("weather_times = [[07:00:00, 08:30:00]", "weather_times = [[07:00:00, 07:00:00]", "from and to"), ("weather_times =", "weather_time =", "weather_time"), ("quiet = [22:00:00, 06:00:00]", "quiet = [22:00:00, 6]", "replace|tzinfo|int"), ("quiet = [22:00:00, 06:00:00]", "quiet = [01:00:00]", "values to unpack"), ("America/New_York", "America/Nowhere", "Nowhere"),
     ("messages = [\"a joke", "message = [\"a joke", "message"), ('"the pool" = ["Water"]', '"the pool" = ["Wind"]', "Wind"), ('address = "https', 'adress = "https', "adress")])
 def test_a_slip_is_an_error_that_names_it(old: str, new: str, reason: str) -> None:
     assert EXAMPLE.count(old) == 1

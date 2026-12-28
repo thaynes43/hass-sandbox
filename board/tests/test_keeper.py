@@ -68,7 +68,7 @@ def test_what_hangs_there_is_written_down_once_with_its_reason(home: Home) -> No
     home.run(45)
     assert [(one.title, one.why, (one.at - MORNING) / MINUTE) for one in home.hung()] == [
         ("Clock", Why.CLOCK, 0.25), ("Quote", Why.TURN, 10.25), ("Clock", Why.CLOCK, 40.25)]
-    assert home.hung()[0].turns == 3  # the time turned its flaps twice
+    assert home.hung()[0].turns == 2  # the time turned its flaps once, and not again right before the quote
 
 
 def test_a_restart_loses_nothing(tmp_path: Path) -> None:
