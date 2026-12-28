@@ -48,7 +48,7 @@ a reminder gets past it.
   bedtime the board goes dark at once.
 - While the board sleeps nothing is asked, made or used up. What people sent is there in the morning. What was to
   stay for the day is not.
-- A source rests from the end of its last card, but a card that says when to leave does not wait for that. The one that has waited longest comes first. If somebody only looks at a card, that is
+- A source rests from the end of its last card, but a card for a departure (`due`) does not wait for that. The one that has waited longest comes first. If somebody only looks at a card, that is
   not its turn.
 - A source that fails stops nobody. A card that cannot be drawn goes, because nobody knows whether it is still true, and
   comes back when it can.
@@ -61,7 +61,8 @@ A source is one class with `key`, `name` and two methods (`boardkeeper/card.py`)
 
 - `offer(now, seen)` gives the card for this moment, or `None`. It must not wait for anything. `seen` says when each card last had
   its time, so that a list repeats nothing before all of it has been there.
-- `draw(card, now, hung)` gives the flaps as they are now, or `None` when the card is not true any more.
+- `draw(card, now, hung)` gives the flaps as they are now, or `None` when the card is not true any more. Then it does not come
+  again, except if it is `due`: then it is there again as soon as it is true again.
 
 A `fresh_until` stays the same for the same `key`. A card that names a time of day must be drawn anew in `draw`.
 `tests/test_sources.py` asks every source the same questions. Put a new one in its list first.
@@ -93,19 +94,23 @@ Something on the board that is not true is a fault here. So the card rather says
 
 - **When to leave** stands there only if the calendar of the school has the day as a school day and nobody has doubts: no menu and
   no all-day event of the family says "no school", "holiday", "break", "closed", "canceled", "delay" or the like. Without lunch, weather and events it stands there too.
+  A closed kitchen ("Kitchen closed", "No school lunch") says nothing about the school. If there is a doubt, the card shows the whole event, and if there is no event,
+  THE MENU SAYS: and the words of the menu.
 - **Children who leave one after the other** (`[[school.departures]]`) have a card each. The first is there from half an hour before (`before`)
   until this child leaves, the next from then until the next one leaves, with no quote and no clock in between. The last ten minutes before each belong to its card. In the first line are the name of the child, its
   colour and its time, so nobody takes the second time for the first. `leave` and `bus` are two different times: a bus comes at its time, and one
   has to leave before. If not all has room, a dish is made shorter first, and then goes what only the other child has today, because that is on the
   other card. In the evening one card is about both, with times and lunches if there is room, or only the lunches with the names, or only the times. If one row
   is left, it is for the first child, and with many events nobody is named.
-- **If only one of their schools is closed** only this card goes. The board knows it from the calendar of the family, if a whole day says so and names the child
-  or its school ("Noodle: no school"), or from a kitchen that says "No school" while the other one cooks. "No school bus" and "Kitchen closed" are
-  not enough: then the card stays and does not say when to leave.
+- **If only one of their schools is closed** only this card goes. The board knows it from the calendar of the family or of the school, if a whole day says this about the child
+  or its school and nothing else ("Noodle: no school", "Lakeside is closed today"), or from a kitchen that says "No school" while the other one cooks. With any
+  other word it may mean something else ("Noodle: no school - canceled", "Noodle: swim school closed"): then the card stays, does not say when to leave,
+  and shows these words. If the event is taken away again, the card is there again at once.
 - **NO SCHOOL** needs a day off in the calendar of the school, and no school of the house with a lunch on that day. If one has a
   lunch, the card says neither that there is no school nor when to leave.
 - **EARLY RELEASE** comes without a time, because the calendar does not know it. Whoever knows it can set it (`early`). Any other note of the
-  school, such as a delay, stands there in its own words, and then nobody is told when to leave.
+  school, such as a delay, stands there in its own words, and then nobody is told when to leave. A note that names only the other child or its
+  school ("Early Release - Lakeside only") is not on the card of this one. If it is not clear for whom it is, it stands there in its own words.
 - **A snow day that no calendar mentions** only a person can know. Whoever says "No school today" (`POST /v1/no_school`) takes the time to leave away,
   whatever calendar, menus and notes say. NO SCHOOL TODAY goes up at once and over everything, also if the card is switched off or rests, and if the
   board sleeps, as soon as it wakes. It stays for half an hour. Before it would be time to leave the card has its own turn and

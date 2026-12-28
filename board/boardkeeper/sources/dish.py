@@ -49,7 +49,7 @@ def of_building(choices: Sequence[str], building: Collection[str]) -> Sequence[s
     for text in texts:
         names = [*_NAMED.finditer(text)]
         for name, after in zip(names, [*names[1:], None], strict=False):
-            if ours & {name[1], *re.split(r" AND | ?[&/] ?", name[1])}:
+            if ours & {name[1], *(part for part in re.split(r" AND | ?[&/] ?", name[1]) if len(part) > 1)}:
                 return [text[name.end() : after.start() if after else None]]
     return choices
 

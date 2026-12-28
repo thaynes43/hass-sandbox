@@ -11,6 +11,7 @@ import pytest
 
 from boardkeeper.card import Setting
 from boardkeeper.core import State
+from boardkeeper.flaps import plain, words
 from boardkeeper.house import Event, House, Menu, NoSchool, SchoolDay, Weather
 from boardkeeper.plan import read
 from boardkeeper.sources.calendar import Reminder
@@ -181,6 +182,33 @@ def test_an_early_release_has_the_time_of_each() -> None:
     assert [told(source.offer(at, {}))[1] for at in (NOW, THEN, EVENING)] == ["EARLY RELEASE"] * 3
 
 
+@pytest.mark.parametrize("note, robo, noodle", [
+    ("Early Release - Lakeside only", ("LEAVE 7:30", ""), ("BUS 8:10", "OUT EARLY AT 11:45")), ("Early Release (Hillside)", ("LEAVE 7:30", "OUT EARLY AT 12:30"), ("BUS 8:10", "")),
+    ("Early Release - Hillside and Lakeside", ("LEAVE 7:30", "OUT EARLY AT 12:30"), ("BUS 8:10", "OUT EARLY AT 11:45")),
+    ("Lakeside: 2 hour delay", ("LEAVE 7:30", ""), ("", "LAKESIDE: 2 HOUR DELAY")),
+    ("Early Release - all except Lakeside", ("LEAVE 7:30", "EARLY RELEASE -"), ("BUS 8:10", "EARLY RELEASE -")),
+    ("Early Release - Elmwood only", ("LEAVE 7:30", "EARLY RELEASE"), ("BUS 8:10", "EARLY RELEASE")), ("Early Release - Lakeside book fair", ("LEAVE 7:30", "EARLY RELEASE -"), ("BUS 8:10", "OUT EARLY AT 11:45")),
+    ("2 hour delay for Lakeside and Elmwood", ("", "2 HOUR DELAY FOR"), ("", "2 HOUR DELAY FOR"))])
+def test_a_note_of_the_school_that_names_one_of_them_is_not_for_the_other(note: str, robo: tuple[str, str], noodle: tuple[str, str]) -> None:
+    source = two(SchoolDay(True, note))
+    for at, name, (time_, line) in ((NOW, "v ROBO", robo), (THEN, "w NOODLE", noodle)):
+        card = told(source.offer(at, {}))
+        assert card[0] == (f"{name}{time_.rjust(22 - len(name))}" if time_ else name)
+        assert (card[1] == line) if line else not [row for row in card if "EARLY" in row or "DELAY" in row]
+
+
+def test_the_evening_says_an_early_release_of_one_in_the_words_of_the_school() -> None:
+    card = told(two(OPEN, SchoolDay(True, "Early Release - Lakeside only"), events=(PIANO,)).offer(EVENING, {}))
+    assert card[1:3] == ["EARLY RELEASE", "- LAKESIDE ONLY"] and card[-1].endswith("PIANO")
+
+
+@pytest.mark.parametrize("minute, name", [(5, "ROBO"), (35, "NOODLE")])
+def test_on_a_day_with_a_delay_a_rest_costs_no_card(minute: int, name: str) -> None:
+    day = Day([Clock(), two(SchoolDay(True, "2 hour delay"))], {"school": Setting(rest=timedelta(hours=8))})
+    day.run(minute)
+    assert name.title() in str(day.shown)
+
+
 def test_a_delay_takes_the_time_of_both_away() -> None:
     source = two(SchoolDay(True, "2 hour delay"), hill=menu("Star Puffs"), lake=menu("Moon Rings"))
     assert [told(source.offer(at, {}))[0] for at in (NOW, THEN)] == ["v ROBO", "w NOODLE"]
@@ -226,6 +254,80 @@ def test_it_may_be_the_school_of_the_first_child_and_the_evening_knows_it_too() 
     assert said(source.offer(EVENING, {}))[1:] == ["w.NOODLE......BUS.8:10", "g.LUNCH...ROCKET.RINGS", "b......ROBO:.NO.SCHOOL"]
 
 
+@pytest.mark.parametrize("title", [
+    "Noodle: swim school closed", "Noodle: no school (Fri)", "Noodle: no school - canceled", "No school for Noodle’s friend", "Playdate with Pickle (no school), Noodle after lunch",
+    "Noodle: no school?", "Noodle: no school until ten", "No school for Noodle and a friend", "Lakeside: swimming hall closed"])
+def test_only_a_bare_word_about_a_child_or_its_school_takes_its_card_away(title: str) -> None:
+    """All else may mean something else. The card stays without its time, and with what the calendar says in its own words."""
+    source = two(OPEN, events=(all_day(title),))
+    assert told(source.offer(NOW, {}))[0] == "v ROBO      LEAVE 7:30"
+    card = told(source.offer(THEN, {}))
+    assert card[0] == "w NOODLE" and " ".join(row.removeprefix("b").strip() for row in card[1:] if set(row) != {"w"}) == " ".join(plain(title).split())
+
+
+@pytest.mark.parametrize("title", ["Noodle: no school today", "No school today for Noodle!", "Lakeside is closed today", "Noodle, Lakeside: no school", "No school (Noodle)", "NO SCHOOL - LAKESIDE ONLY"])
+def test_a_bare_word_may_be_written_in_many_ways(title: str) -> None:
+    source = two(OPEN, events=(all_day(title),))
+    assert told(source.offer(NOW, {}))[0] == "v ROBO      LEAVE 7:30" and source.offer(THEN, {}) is None
+
+
+def test_a_kitchen_that_says_more_than_the_bare_word_takes_no_card_away() -> None:
+    for notice in ("No School - canceled", "No school Friday", "Closed", "Swim school closed", "No school?"):
+        card = told(two(OPEN, hill=menu("Star Puffs"), lake=menu(notice=notice)).offer(THEN, {}))
+        assert (card[0], card[2:]) == ("w NOODLE", ["THE MENU SAYS:", notice.upper()])
+
+
+@pytest.mark.parametrize("title, rows", [
+    ("Noodle: no school " + "for a very long time " * 4, ["NOODLE: NO SCHOOL", "FOR A VERY LONG"]), ("Noodle: no school Supercalifragilisticexpialidocious", ["NOODLE: NO SCHOOL"]),
+    ("Noodle: no school (Fri)", ["NOODLE: NO SCHOOL", "(FRI)"])])
+def test_words_that_are_too_long_for_the_card_are_cut(title: str, rows: list[str]) -> None:
+    card = told(two(OPEN, events=(all_day(title),)).offer(THEN, {}))
+    assert all(row.removeprefix("b").strip().startswith(start) for row, start in zip(card[2:4], rows, strict=False))
+
+
+@pytest.mark.parametrize("restarts", ["", "before", "after"])
+@pytest.mark.parametrize("rest", [0, 600])
+@pytest.mark.parametrize("minutes, head", [(14, "ROBO      LEAVE 7 30"), (44, "NOODLE      BUS 8 10")])
+def test_a_wrong_word_that_is_taken_back_brings_the_card_back_at_once(tmp_path: Path, restarts: str, rest: int, minutes: float, head: str) -> None:
+    def restart(when: str) -> None:
+        if when == restarts:
+            snow.restart()
+            snow.school.departures = [ROBO, NOODLE]
+
+    snow, name = Snow(tmp_path, school=Setting(rest=timedelta(minutes=rest))), head.split()[0]
+    snow.school.departures = [ROBO, NOODLE]
+    assert snow.run(minutes)[0] == head
+    restart("before")
+    snow.house.calendars = {"family": (all_day(f"{name}: no school"),)}
+    assert name not in " ".join(snow.run(5))
+    restart("after")
+    snow.house.calendars = {"family": ()}
+    assert snow.run(0.75)[0] == head
+
+
+def test_it_comes_back_also_if_something_else_was_there_at_that_time(tmp_path: Path) -> None:
+    snow = Snow(tmp_path)
+    snow.school.departures = [ROBO, NOODLE]
+    assert snow.run(40)[0] == "NOODLE      BUS 8 10"
+    snow.keeper.message(words("Hello!"), "Hello", 5)
+    snow.house.calendars = {"family": (all_day("Noodle: no school"),)}
+    assert snow.run(8)[0] not in ("HELLO!", "NOODLE      BUS 8 10")
+    snow.house.calendars = {"family": ()}
+    assert snow.run(0.75)[0] == "NOODLE      BUS 8 10"
+
+
+def test_a_card_that_a_person_has_taken_away_stays_away(tmp_path: Path) -> None:
+    snow = Snow(tmp_path)
+    snow.school.departures = [ROBO, NOODLE]
+    snow.run(44)
+    shown = snow.keeper.state.shown
+    snow.keeper.remove(shown.card.key if shown else "")
+    snow.house.calendars = {"family": (all_day("Noodle: no school"),)}
+    snow.run(2)
+    snow.house.calendars = {"family": ()}
+    assert "NOODLE" not in " ".join(snow.run(5))
+
+
 @pytest.mark.parametrize("title", ["Noodle: no school bus", "Noodle: no school lunch", "Noodle: no school on Friday", "Noodle: no school tomorrow", "No school for Noodle on Friday", "Noodle: no school (Friday)", "No school for Noodle Jan 9", "Noodle: late start", "Lakeside kitchen closed"])
 def test_what_is_not_certain_takes_only_the_time_of_this_child_away(title: str) -> None:
     source = two(OPEN, events=(all_day(title),))
@@ -233,8 +335,8 @@ def test_what_is_not_certain_takes_only_the_time_of_this_child_away(title: str) 
 
 
 @pytest.mark.parametrize("source", [
-    two(OPEN, lake=menu(notice="No School")), two(OPEN, hill=menu("Star Puffs"), lake=menu(notice="Kitchen closed")), two(OPEN, hill=menu("Star Puffs"), lake=menu(notice="No school lunch")),
-    two(OPEN, hill=menu("No School"), lake=menu("No School")), two(OPEN, events=(all_day("No school for Robo and Noodle"),)), two(OPEN, events=(all_day("No school"),)), two(OPEN, events=(all_day("Team B: day off"),))])
+    two(OPEN, lake=menu(notice="No School")),
+    two(OPEN, hill=menu("No School"), lake=menu("No School")), two(OPEN, events=(all_day("No school for Robo and Noodle"),)), two(OPEN, events=(all_day("Robo: no school"), all_day("Noodle: no school"))), two(OPEN, events=(all_day("No school"),)), two(OPEN, events=(all_day("Team B: day off"),))])
 def test_if_nobody_knows_whether_it_is_only_one_the_card_says_less_for_both(source: School) -> None:
     for at, line in ((NOW, "LEAVE"), (THEN, "BUS")):
         assert line not in "".join(told(source.offer(at, {}))) and "NO SCHOOL TODAY" not in " ".join(told(source.offer(at, {})))
@@ -254,6 +356,39 @@ def test_a_card_that_hangs_there_follows_what_the_calendar_says_now() -> None:
     assert "Noodle" in str(day.went_up[-2][1]) and day.shown == "clock"
     source.house.calendars, source.house.school = {"family": ()}, {TODAY: OFF}
     assert source.offer(day.now, {}) is None
+
+
+@pytest.mark.parametrize("note", ["No School - all except Lakeside", "No School - Elmwood only", "No School: Elmwood and Lakeside only"])
+def test_a_day_off_for_some_is_no_day_off_for_all(note: str) -> None:
+    for at, name in ((NOW, "v ROBO"), (THEN, "w NOODLE")):
+        card = told(two(SchoolDay(False, note)).offer(at, {}))
+        assert card[0] == name and " ".join(card[1:3]) == note.upper()
+    assert told(two(OPEN, SchoolDay(False, note)).offer(EVENING, {}))[0] == "TOMORROW IS TUESDAY"
+
+
+def test_a_day_off_of_one_school_in_the_calendar_is_no_day_off_for_the_other() -> None:
+    for kitchen in (menu("Star Puffs"), None):
+        source = two(SchoolDay(False, "Lakeside: no school"), hill=kitchen)
+        assert told(source.offer(NOW, {}))[:2] == ["v ROBO", "LAKESIDE: NO SCHOOL"] and source.offer(THEN, {}) is None
+    source = two(SchoolDay(False, "No School - Lakeside only"), hill=menu("Star Puffs"))
+    card = told(source.offer(NOW, {}))
+    assert card[0] == "v ROBO" and " ".join(card[1:3]) == "NO SCHOOL - LAKESIDE ONLY" and source.offer(THEN, {}) is None
+
+
+# What a kitchen says when there is nothing else
+
+
+@pytest.mark.parametrize("notice", ["Kitchen closed", "Kitchen is closed today", "Cafeteria closed", "No school lunch"])
+def test_a_closed_kitchen_is_no_closed_school(notice: str) -> None:
+    source = two(OPEN, hill=menu(notice=notice), lake=menu(notice=notice))
+    assert [told(source.offer(at, {}))[0] for at in (NOW, THEN)] == ["v ROBO      LEAVE 7:30", "w NOODLE      BUS 8:10"]
+
+
+@pytest.mark.parametrize("notice", ["2 hour delay", "Holiday", "Closed", "Kitchen closed, snow day"])
+def test_a_doubt_with_nothing_else_leaves_the_card_and_says_whose_word_it_is(notice: str) -> None:
+    source = two(OPEN, lake=menu(notice=notice))
+    for at, name in ((NOW, "v ROBO"), (THEN, "w NOODLE")):
+        assert [row for row in told(source.offer(at, {})) if len({*row}) > 1] == [name, "THE MENU SAYS:", *([notice.upper()] if len(notice) < 20 else ["KITCHEN CLOSED,", "SNOW DAY"])]
 
 
 # The buildings of a school

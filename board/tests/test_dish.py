@@ -39,6 +39,7 @@ def test_the_main_dish_comes_first_and_ends_in_no_small_word(choice: str, told: 
     (["JUNE SURPRISE:  ACORN: Comets, Dip, OAK AND BIRCH: Baked Moon, Dip, ELM: Rings"], ["Birch"], ["BAKED MOON"]), (["Moon Puffs, Dust"], ["B"], ["MOON PUFFS"]),
     (["COMET BAR: c/o Moonpuff, r/f Ice"], ["C", "F"], ["COMET BAR"]), (["Moon Puffs", "R/F Ice"], ["F"], ["MOON PUFFS"]),
     (["A/B Comet, Dip", "D/E Rings, Dip"], ["C", "Acorn"], []), (["Acorn:  Comet, Dots", "Birch:  Ribbons"], ["Elm", "A"], []), (["Acorn:  Birch Hill:  Ribbons"], ["Acorn"], []),
+    (["M&M Moon: Vanilla"], ["M"], ["M&M MOON"]), (["M & N Moon: Vanilla", "Elm: Rings"], ["M"], []), (["M/N: Puffs", "O: Rings"], ["O"], ["RINGS"]), (["Oak & Birch: Puffs"], ["Birch"], ["PUFFS"]),
     (["June Surprise: ACORN: Comet Day 9, BIRCH: Rings"], ["Acorn"], []), (["Birchwood: Comet", "Elm: Rings"], ["Birch"], [])])
 def test_of_a_menu_for_several_buildings_ours_has_its_own_dish(choices: list[str], building: list[str], told: list[str]) -> None:
     assert dish(choices, 14, 21, building) == told

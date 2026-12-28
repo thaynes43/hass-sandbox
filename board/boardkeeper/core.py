@@ -333,9 +333,12 @@ def _fresh(state: State, now: datetime, by_key: Mapping[str, Source], settings: 
     if state.shown is not None and not stays(state.shown):
         state = _finish(state)
     if state.shown is not None:
-        source = state.shown.card.source
-        state, drawn = _draw(state, now, state.shown, by_key)
-        state = replace(state, shown=drawn) if drawn else _leave(state) if source in state.faults else _finish(state)
+        shown, source = state.shown, state.shown.card.source
+        state, drawn = _draw(state, now, shown, by_key)
+        if drawn is None and source not in state.faults:
+            state = replace(_untrue(state, shown), shown=None, why=Why.NOTHING)
+        else:
+            state = replace(state, shown=drawn) if drawn else _leave(state)
     state = _keep(state, stays)
     return replace(state, done={key: until for key, until in state.done.items() if until > state.at})
 
@@ -373,7 +376,7 @@ def _offer(state: State, now: datetime, source: Source, setting: Setting, seen: 
     card = source.offer(now, seen)
     if card is None or card.source != source.key or card.key in state.done or card.fresh_until <= state.at:
         return None
-    if not card.firm and not setting.allows(now, state.last.get(source.key)):
+    if not card.due and not setting.allows(now, state.last.get(source.key)):
         return None  # it rests. When to leave does not wait for that, for another child may have had the last card
     minutes = None if card.firm else setting.minutes if setting.minutes is not None else card.minutes
     if card.level is Level.REMINDER:
@@ -406,7 +409,7 @@ def _choose(state: State, now: datetime, offers: list[Held], by_key: Mapping[str
         if drawn is not None:
             return _up(_without(state, held.card.key), drawn, _why(held))
         if held.card.source not in state.faults:  # if it failed, it may come back
-            state = _ended(_without(state, held.card.key), held)
+            state = _untrue(_without(state, held.card.key), held)
     return state if shown is None or not shown.over else replace(state, why=Why.STAYS)
 
 
@@ -429,6 +432,11 @@ def _leave(state: State) -> State:
 def _finish(state: State) -> State:
     """What hangs there goes and does not come back."""
     return state if state.shown is None else replace(_ended(state, state.shown), shown=None, why=Why.NOTHING)
+
+
+def _untrue(state: State, held: Held) -> State:
+    """Its source says that it is not true any more. What is due then comes again if it is true after all."""
+    return state if held.card.due else _ended(state, held)
 
 
 def _ended(state: State, held: Held) -> State:

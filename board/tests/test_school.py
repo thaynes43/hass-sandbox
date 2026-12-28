@@ -229,6 +229,11 @@ def test_another_note_of_the_school_is_said_and_may_be_about_the_morning(note: s
     assert card[0] == "MONDAY" and " ".join(card[1:-1]) == " ".join(note.upper().split()) and card[-1].endswith("SOCCER") and card[1] == words
 
 
+def test_a_day_with_school_has_a_card_also_if_only_the_kitchen_is_closed() -> None:
+    assert told(school(OPEN, ours=menu(notice="Kitchen closed")).offer(NOW, {})) == ["MONDAY      LEAVE 7:30", "HAVE A GOOD DAY!"]
+    assert told(school(OPEN, ours=menu(notice="Holiday")).offer(NOW, {})) == ["MONDAY", "THE MENU SAYS:", "HOLIDAY"]
+
+
 # Lunch
 
 
