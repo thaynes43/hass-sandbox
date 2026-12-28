@@ -161,10 +161,10 @@ class School:
 
     def _alone(self, day: date) -> list[Departure]:
         """Those whose school is closed while the others go: the family names them, or only their kitchen says so. The calendar of the school
-        does not know it. If it is so for all, it is no matter of one school."""
+        does not know it. If it is so for all, and also if the family names nobody, it is no matter of one school."""
         cooks = [one for one in self.departures if any(map(_cooks, self._menus(day, one)))]
         found = [one for one in self.departures if one.name and (
-            any(_named(title, [one]) and _alone(title, one) for title in self._titles(day, one))
+            any(_alone(title, one) for title in self._titles(day, one))
             or (cooks and one not in cooks and any(_alone(text) for menu in self._menus(day, one) for text in (menu.notice, *menu.choices))))]  # fmt: skip
         return found if len(found) < len(self.departures) else []
 

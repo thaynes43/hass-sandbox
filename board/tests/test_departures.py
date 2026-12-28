@@ -179,7 +179,7 @@ def test_it_may_be_the_school_of_the_first_child_and_the_evening_knows_it_too() 
     assert said(source.offer(EVENING, {}))[1:] == ["w.NOODLE......BUS.8:10", "g.LUNCH...ROCKET.RINGS", "b......ROBO:.NO.SCHOOL"]
 
 
-@pytest.mark.parametrize("title", ["Noodle: no school bus", "Noodle: no school lunch", "Noodle: no school on Friday", "Noodle: no school tomorrow", "Noodle: late start", "Lakeside kitchen closed"])
+@pytest.mark.parametrize("title", ["Noodle: no school bus", "Noodle: no school lunch", "Noodle: no school on Friday", "Noodle: no school tomorrow", "No school for Noodle on Friday", "Noodle: no school (Friday)", "No school for Noodle Jan 9", "Noodle: late start", "Lakeside kitchen closed"])
 def test_what_is_not_certain_takes_only_the_time_of_this_child_away(title: str) -> None:
     source = two(OPEN, events=(all_day(title),))
     assert told(source.offer(NOW, {}))[0] == "v ROBO      LEAVE 7:30" and told(source.offer(THEN, {}))[0] == "w NOODLE"
@@ -187,7 +187,7 @@ def test_what_is_not_certain_takes_only_the_time_of_this_child_away(title: str) 
 
 @pytest.mark.parametrize("source", [
     two(OPEN, lake=menu(notice="No School")), two(OPEN, hill=menu("Star Puffs"), lake=menu(notice="Kitchen closed")), two(OPEN, hill=menu("Star Puffs"), lake=menu(notice="No school lunch")),
-    two(OPEN, hill=menu("No School"), lake=menu("No School")), two(OPEN, events=(all_day("No school for Robo and Noodle"),)), two(OPEN, events=(all_day("No school"),))])
+    two(OPEN, hill=menu("No School"), lake=menu("No School")), two(OPEN, events=(all_day("No school for Robo and Noodle"),)), two(OPEN, events=(all_day("No school"),)), two(OPEN, events=(all_day("Team B: day off"),))])
 def test_if_nobody_knows_whether_it_is_only_one_the_card_says_less_for_both(source: School) -> None:
     for at, line in ((NOW, "LEAVE"), (THEN, "BUS")):
         assert line not in "".join(told(source.offer(at, {}))) and "NO SCHOOL TODAY" not in " ".join(told(source.offer(at, {})))
