@@ -118,6 +118,59 @@ class TestEnsureScript:
 
 
 # ---------------------------------------------------------------------------
+# HAProvisioner.ensure_automation
+# ---------------------------------------------------------------------------
+
+class TestEnsureAutomation:
+    """Looked up by its id in the automation editor, since the entity id follows the alias."""
+
+    @pytest.mark.asyncio
+    async def test_creates_automation_when_missing(self):
+        with patch("providers.secrets.resolve_secret", return_value="tok"):
+            prov = HAProvisioner(ha_url="http://ha:8123", ha_token_env="TOKEN")
+        mock_get = AsyncMock(side_effect=_make_404())
+        mock_post = AsyncMock(return_value={"result": "ok"})
+
+        with patch.object(HaRestClient, "get", mock_get), \
+             patch.object(HaRestClient, "post", mock_post), \
+             patch.object(HaRestClient, "close", new_callable=AsyncMock):
+            created = await prov.ensure_automation("my_net", {"alias": "Net"})
+
+        assert created is True
+        mock_get.assert_called_once_with("/api/config/automation/config/my_net")
+        mock_post.assert_called_once_with("/api/config/automation/config/my_net", json={"alias": "Net"})
+
+    @pytest.mark.asyncio
+    async def test_skips_when_automation_exists(self):
+        """An existing one is never changed, not even when its config differs."""
+        with patch("providers.secrets.resolve_secret", return_value="tok"):
+            prov = HAProvisioner(ha_url="http://ha:8123", ha_token_env="TOKEN")
+        mock_get = AsyncMock(return_value={"id": "my_net", "alias": "Net, edited"})
+        mock_post = AsyncMock()
+
+        with patch.object(HaRestClient, "get", mock_get), \
+             patch.object(HaRestClient, "post", mock_post), \
+             patch.object(HaRestClient, "close", new_callable=AsyncMock):
+            created = await prov.ensure_automation("my_net", {"alias": "Net"})
+
+        assert created is False
+        mock_post.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_propagates_non_404_errors(self):
+        with patch("providers.secrets.resolve_secret", return_value="tok"):
+            prov = HAProvisioner(ha_url="http://ha:8123", ha_token_env="TOKEN")
+        mock_post = AsyncMock()
+
+        with patch.object(HaRestClient, "get", AsyncMock(side_effect=_make_500())), \
+             patch.object(HaRestClient, "post", mock_post), \
+             patch.object(HaRestClient, "close", new_callable=AsyncMock):
+            with pytest.raises(aiohttp.ClientResponseError, match="500"):
+                await prov.ensure_automation("my_net", {"alias": "Net"})
+        mock_post.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
 # HAProvisioner.ensure_helper
 # ---------------------------------------------------------------------------
 
