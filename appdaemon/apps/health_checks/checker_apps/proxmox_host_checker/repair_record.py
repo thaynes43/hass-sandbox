@@ -4,6 +4,7 @@ It is one line of JSON in an ``input_text`` helper of Home Assistant, at most 25
 
 ``a``  when the last automatic and manual power cycles began (unix seconds, oldest first)
 ``p``  where the current outage stands: ``""`` nothing tried yet, ``"cut"`` the outlet may be off,
+       ``"unseen"`` it was switched on, but Home Assistant only shows an "on" from before the cut,
        ``"wait"`` it is on again and the server has time to start, ``"failed"`` it did not
 ``t``  since when that is so
 ``c``  when a person last cancelled a planned repair
@@ -25,8 +26,8 @@ MAX_LENGTH = 255
 _KEEP_S = 24 * 3600
 _KEEP = 10
 
-CUT, WAIT, FAILED = "cut", "wait", "failed"
-_PHASES = ("", CUT, WAIT, FAILED)
+CUT, UNSEEN, WAIT, FAILED = "cut", "unseen", "wait", "failed"
+_PHASES = ("", CUT, UNSEEN, WAIT, FAILED)
 
 
 @dataclass(frozen=True)
@@ -41,8 +42,11 @@ class RepairRecord:
         kept = [at for at in self.attempts if now - at < _KEEP_S]
         return replace(self, attempts=tuple([*kept, int(now)][-_KEEP:]), phase=CUT, at=int(now))
 
-    def powered(self, now: float) -> "RepairRecord":
-        return replace(self, phase=WAIT, at=int(now))
+    def powered(self, now: float, seen: bool = True) -> "RepairRecord":
+        return replace(self, phase=WAIT if seen else UNSEEN, at=int(now))
+
+    def seen_on(self) -> "RepairRecord":
+        return replace(self, phase=WAIT)
 
     def failed(self, now: float) -> "RepairRecord":
         return replace(self, phase=FAILED, at=int(now))

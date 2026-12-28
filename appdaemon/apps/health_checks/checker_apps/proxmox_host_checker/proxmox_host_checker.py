@@ -12,7 +12,8 @@ The repair takes the power from a real server that holds copies of our data. So:
 * The outlet must never stay off. Before the power goes, two things are in place: a note in Home
   Assistant that a cycle is running (``repair_record.py``), so that a restarted AppDaemon switches the
   outlet on first of all, and a script in Home Assistant that switches it on after five minutes even
-  if AppDaemon never comes back. After the cut this app tries until the outlet reports on.
+  if AppDaemon never comes back. After the cut this app tries until the outlet reports on. An "on"
+  from before the cut proves nothing: then it goes on, and the script stays.
 * One attempt per outage.
 
 It uses no file at all, so it works while the shared storage hangs. Everything runs on the event loop
@@ -44,6 +45,7 @@ from health_checks.checker_apps.proxmox_host_checker.repair_record import (
     CUT,
     FAILED,
     MAX_LENGTH,
+    UNSEEN,
     WAIT,
     RepairRecord,
 )
@@ -86,11 +88,18 @@ TRY_AGAIN_S = 20
 RELOADS = 3
 RELOAD_EVERY_S = 600
 
-#: When Home Assistant switches the outlet on by itself.
+#: When Home Assistant switches the outlet on by itself, and how often at least. More than once,
+#: because its "on" may be an old one and a call can get lost.
 SAFETY_DELAY_MIN = 5
+SAFETY_TIMES = 5
 
 #: For the helpers that have no time limit of their own.
 HA_LIMIT_S = 30
+
+#: For a call over AppDaemon's connection. Stopping AppDaemon waits for it.
+SECOND_WAY_LIMIT_S = 8
+
+UNSEEN_NOTE = "Home Assistant never saw the outlet change, so it may be off: check it"
 
 
 @dataclass
@@ -138,7 +147,9 @@ class _Outlet:
         except HaDirectError as exc:
             self.log(f"Home Assistant did not take turn_on for {self._entity_id}: {exc}", level="WARNING")
         try:
-            await self._app.call_service("switch/turn_on", entity_id=self._entity_id)
+            await asyncio.wait_for(
+                self._app.call_service("switch/turn_on", entity_id=self._entity_id), SECOND_WAY_LIMIT_S
+            )
         except Exception as exc:
             self.log(f"Nor over AppDaemon's connection: {error_text(exc)}", level="WARNING")
 
@@ -197,8 +208,8 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
         #: One decision at a time: a round of checks, or a press.
         self._turn = asyncio.Lock()
         self._cutting = False  # the task that cuts the power and brings it back is running
-        self._power_may_be_off = False
-        self._note = ""
+        self._power_may_be_off = False  # by us, and nothing has shown yet that it is on again
+        self._stopping = False
 
         self._repair_status: str = REPAIR_IDLE
         self._repair_detail: str = ""
@@ -254,6 +265,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
 
     async def terminate(self) -> None:
         """AppDaemon stops this app. If that is in the middle of a cycle, the power comes back now."""
+        self._stopping = True
         if self._power_may_be_off and self._outlet:
             self.log(f"Stopping during a power cycle: turning on {self._switch}", level="WARNING")
             await self._outlet.turn_on()
@@ -301,6 +313,9 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
             self.log(f"Could not prepare the repair in Home Assistant: {error_text(exc)}", level="WARNING")
 
     def _safety_script(self) -> Dict[str, Any]:
+        """It has to go on whatever happens. In a script of Home Assistant an error of a call is the
+        end, unless ``continue_on_error`` is set, and so is a state condition about a missing entity.
+        """
         return {
             "alias": f"{self._checker_name} power back on",
             "description": (
@@ -313,9 +328,20 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
                 {"delay": {"minutes": SAFETY_DELAY_MIN}},
                 {
                     "repeat": {
-                        "until": [{"condition": "state", "entity_id": self._switch, "state": "on"}],
+                        "until": [
+                            {
+                                "condition": "template",
+                                "value_template": (
+                                    f"{{{{ repeat.index >= {SAFETY_TIMES} and is_state('{self._switch}', 'on') }}}}"
+                                ),
+                            }
+                        ],
                         "sequence": [
-                            {"action": "switch.turn_on", "target": {"entity_id": self._switch}},
+                            {
+                                "action": "switch.turn_on",
+                                "target": {"entity_id": self._switch},
+                                "continue_on_error": True,
+                            },
                             {"delay": {"seconds": 30}},
                         ],
                     }
@@ -334,6 +360,12 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
         if state is None:
             self._provisioned = False
         return state is not None and state["state"] == "on"
+
+    async def _keep_safety_running(self) -> None:
+        """A restart of Home Assistant ends the script. Starting it again would only put it off."""
+        state, _ = await self._read(self._safety_entity)
+        if state != "on":
+            await self._start_safety()
 
     async def _stop_safety(self) -> None:
         """Best effort: every round tries again, and an extra "on" for an outlet that is on is harmless."""
@@ -424,7 +456,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
                 self.log(f"Unknown repair action {action!r}", level="WARNING")
 
     async def _repair_pressed(self) -> None:
-        if self._cutting or (self._record and self._record.phase in (CUT, WAIT)):
+        if self._cutting or (self._record and self._record.phase in (CUT, UNSEEN, WAIT)):
             self.log("Repair requested, but one is running already", level="WARNING")
             return
         self.log("Repair requested by a person", level="INFO")
@@ -456,16 +488,17 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
             await self._refresh_auto_repair_config()
             host = NodeStatus(UNKNOWN, detail="error in the health check, see the AppDaemon log")
             try:
-                if self._cutting:
+                if not self._cutting:
+                    await self._keep_record()
+                if self._cutting or self._finish_an_open_cycle():
                     host, _ = await self._look_at_the_host()
                 else:
-                    await self._keep_record()
-                    if not self._finish_an_open_cycle():
-                        if self._safety_may_run and self._ha:
-                            await self._stop_safety()
-                        view = await self._look_around()
-                        host = view.host
-                        await self._decide(view)
+                    view = await self._look_around()
+                    host = view.host
+                    await self._decide(view)
+                    # Without the record nobody knows whether the script is still needed.
+                    if self._safety_may_run and self._record and not self._cutting and not self._power_may_be_off:
+                        await self._stop_safety()
             except Exception as exc:
                 self.log(f"Error in a round of checks: {exc!r}", level="ERROR")
             self._remember(host)
@@ -568,7 +601,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
 
     async def _decide(self, view: _View) -> None:
         host = view.host
-        if self._record and self._record.phase == WAIT:
+        if self._record and self._record.phase in (UNSEEN, WAIT):
             await self._watch_the_recovery(host)
         elif host.state == ONLINE:
             await self._begin_a_record()
@@ -592,10 +625,14 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
 
     async def _watch_the_recovery(self, host: NodeStatus) -> None:
         """The power is back. Has the server come up?"""
+        outlet, changed = await self._read(self._switch)
+        if self._record.phase == UNSEEN and outlet == "on" and changed >= max(self._record.attempts, default=0):
+            self._record = self._record.seen_on()
+            await self._write_record()
         record, now = self._record, self._now()
         waited = now - record.at
-        outlet, _ = await self._read(self._switch)
-        if outlet == "off" and waited < LATE_OFF_S:
+        self._power_may_be_off = record.phase == UNSEEN
+        if outlet == "off" and (record.phase == UNSEEN or changed < record.at + LATE_OFF_S):
             self.log(f"{self._switch} went off again right after the power cycle", level="WARNING")
             self._record = RepairRecord(record.attempts, CUT, int(now), record.cancelled)
             await self._write_record()
@@ -612,13 +649,19 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
         elif waited >= self._recovery_s:
             self._record = record.failed(now)
             self._pending_repair_events.append({"result": "failed", "duration_s": int(waited)})
+            note = UNSEEN_NOTE if record.phase == UNSEEN else ""
             self._set(
                 REPAIR_FAILED,
-                with_note(f"{self._node} is not online {span(self._recovery_s)} after the power cycle", self._note),
+                with_note(f"{self._node} is not online {span(self._recovery_s)} after the power cycle", note),
             )
         else:
+            if record.phase == UNSEEN:
+                self.log(f"Nothing shows that {self._switch} is on again: turning it on once more", level="WARNING")
+                self._outlet.call_service("switch/turn_on", entity_id=self._switch)
             self._waiting_for_the_host(waited)
             return
+        # It is decided. From here on the outlet belongs to people again.
+        self._power_may_be_off = False
         await self._write_record()
 
     def _waiting_for_the_host(self, waited: float) -> None:
@@ -647,6 +690,9 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
             except Exception as exc:
                 self.log(f"Error before the power cycle: {exc!r}", level="ERROR")
                 reason = "error in the health check, see the AppDaemon log"
+            if self._stopping:
+                reason = "AppDaemon is stopping"
+            # No await between this and the cut, or terminate() could come in between.
             if reason:
                 self._record = before
                 self._set(REPAIR_FAILED if by_hand else REPAIR_IDLE, f"No power cycle: {reason}")
@@ -695,6 +741,8 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
 
     async def _finish(self) -> None:
         try:
+            self._outlet.call_service("switch/turn_on", entity_id=self._switch)  # first of all
+            await self._keep_safety_running()
             await self._power_back_on()
         finally:
             self._cutting = False
@@ -718,18 +766,20 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
             # "failed" lets the page out at once. The tries go on.
             self._set(REPAIR_FAILED, f"{switch_not_on_detail(self._switch, note)}. Still trying")
             self._report_repair_status_only()
+            await self._keep_safety_running()
             lost = note in (MISSING_ENTITY_NOTE, UNAVAILABLE_ENTITY_NOTE)
             if lost and tries > 1 and reloads < RELOADS and self._now() - reloaded_at > RELOAD_EVERY_S:
                 reloads, reloaded_at = reloads + 1, self._now()
                 await self._reload_the_integration()
             await asyncio.sleep(TRY_AGAIN_S)
 
-        self._power_may_be_off = False
-        self._note = result.note
-        self._record = self._record.powered(self._now())
+        # With a note Home Assistant shows an "on" from before the cut. The rounds go on with it.
+        self._power_may_be_off = bool(result.note)
+        self._record = self._record.powered(self._now(), seen=not result.note)
         self._waiting_for_the_host(0)
         await self._write_record()
-        await self._stop_safety()
+        if not self._power_may_be_off:
+            await self._stop_safety()
         self._report_repair_status_only()
 
     async def _reload_the_integration(self) -> None:
@@ -778,9 +828,10 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
         self._report([])
 
     def _result(self, host: NodeStatus) -> Dict[str, str]:
-        if self._power_may_be_off and self._repair_status == REPAIR_FAILED:
-            # Whatever Prometheus says: we have switched a server off and cannot get it on again.
-            return {"name": CHECK_NAME, "status": "critical", "detail": self._repair_detail}
+        if self._repair_status == REPAIR_FAILED and host.state != OFFLINE:
+            # We have switched a server off, and it is not back. Missing data does not make that better.
+            if self._power_may_be_off or (self._record and self._record.phase == FAILED):
+                return {"name": CHECK_NAME, "status": "critical", "detail": self._repair_detail}
         if host.state == ONLINE:
             return {"name": CHECK_NAME, "status": "ok", "detail": "online"}
         if host.state != OFFLINE:

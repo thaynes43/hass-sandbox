@@ -23,6 +23,7 @@ def test_it_reads_what_it_wrote():
         RepairRecord().begin(NOW).powered(NOW + 60),
         RepairRecord().begin(NOW).powered(NOW + 60).failed(NOW + 960),
         RepairRecord().begin(NOW).powered(NOW + 60).over(),
+        RepairRecord().begin(NOW).powered(NOW + 60, seen=False),
         RepairRecord().cancel(NOW),
     ):
         assert RepairRecord.decode(record.encode()) == record
@@ -33,6 +34,8 @@ def test_the_phases_of_one_power_cycle():
     assert (started.phase, started.at, started.attempts) == ("cut", NOW, (NOW,))
     on = started.powered(NOW + 60)
     assert (on.phase, on.at, on.attempts) == ("wait", NOW + 60, (NOW,))
+    unseen = started.powered(NOW + 60, seen=False)
+    assert unseen.phase == "unseen" and unseen.seen_on() == on, "its time to start does not begin again"
     failed = on.failed(NOW + 960)
     assert (failed.phase, failed.attempts) == ("failed", (NOW,))
     assert failed.over().phase == ""

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import itertools
 import json
 import selectors
 import sys
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import jinja2
 import pytest
 
 mock_hass = MagicMock()
@@ -93,7 +95,10 @@ class House:
         self.ceph_health = 0.0
         self.prometheus_fails = False
         self.prometheus_stopped_at: Optional[float] = None
+        self.power = "on"  # the outlet itself; ``states`` is what Home Assistant shows
+        self.frozen = False  # Home Assistant gets no news about the outlet and keeps its old state
         self.lost_turn_ons = 0  # accepted by Home Assistant, never done by the outlet
+        self.refused_turn_ons = 0  # an error in Home Assistant, because UniFi does not answer
         self.outlet_gone_after_off = False
         self.after: list[tuple[Callable[[str, dict], bool], Callable[[], None]]] = []
         self.set(OUTLET, "on", at=START - 10 * HOUR)
@@ -117,6 +122,8 @@ class House:
         if before and before["state"] == state:
             changed = before["changed"]
         self.states[entity_id] = {"state": state, "changed": changed}
+        if entity_id == OUTLET and state in ("on", "off"):
+            self.power = state
 
     def server(self, name: str, value: int, at: Optional[float] = None) -> None:
         when = self.now if at is None else at
@@ -128,16 +135,18 @@ class House:
 
     def switch(self, state: str) -> None:
         """The outlet itself, whoever asked."""
-        if state == "on" and self.outlet != "on":
-            self.set(OUTLET, "on")
-            if self.boot_s is not None:
-                self.server("pve04", 1, at=self.now + self.boot_s)
-        elif state == "off" and self.outlet == "on":
+        if state == self.power:
+            return
+        self.power = state
+        if not self.frozen:
+            self.set(OUTLET, state)
+        if state == "off":
             self.cuts.append(self.now)
-            self.set(OUTLET, "off")
             self.server("pve04", 0)
             if self.outlet_gone_after_off:
                 del self.states[OUTLET]
+        elif self.boot_s is not None:
+            self.server("pve04", 1, at=self.now + self.boot_s)
 
     # -- Home Assistant
 
@@ -148,6 +157,9 @@ class House:
         if service in ("switch/turn_on", "switch/turn_off"):
             if self.outlet == "unavailable":
                 return
+            if service == "switch/turn_on" and self.refused_turn_ons:
+                self.refused_turn_ons -= 1
+                raise HaDirectError("HTTP 500")
             if service == "switch/turn_on" and self.lost_turn_ons:
                 self.lost_turn_ons -= 1
                 return
@@ -171,20 +183,42 @@ class House:
             run.cancel()
 
     async def run_script(self, entity_id: str) -> None:
-        """Plays the script as it was given to Home Assistant."""
+        """Plays the script as it was given to Home Assistant, by the rules of its helpers/script.py."""
         wait, repeat = self.scripts[entity_id]["sequence"]
         await asyncio.sleep(datetime.timedelta(**wait["delay"]).total_seconds())
-        until = repeat["repeat"]["until"][0]
-        assert until["condition"] == "state"
-        while True:
-            for step in repeat["repeat"]["sequence"]:
-                if "delay" in step:
-                    await asyncio.sleep(datetime.timedelta(**step["delay"]).total_seconds())
-                else:
-                    self.do(step["action"].replace(".", "/"), step["target"])
-            if self.states.get(until["entity_id"], {}).get("state") == until["state"]:
-                break
-        self.set(entity_id, "off")
+        try:
+            for index in itertools.count(1):
+                for step in repeat["repeat"]["sequence"]:
+                    if "delay" in step:
+                        await asyncio.sleep(datetime.timedelta(**step["delay"]).total_seconds())
+                        continue
+                    try:
+                        self.do(step["action"].replace(".", "/"), step["target"])
+                    except HaDirectError:
+                        if not step.get("continue_on_error"):
+                            return  # an error ends a script
+                if self.is_over(repeat["repeat"]["until"], index):
+                    return
+        finally:
+            if self.script_runs.get(entity_id) is asyncio.current_task():
+                self.set(entity_id, "off")
+
+    def is_over(self, conditions: list[dict], index: int) -> bool:
+        for condition in conditions:
+            if condition["condition"] == "state":
+                found = self.states.get(condition["entity_id"])
+                if found is None:
+                    return True  # an error in the condition ends the loop
+                if found["state"] != condition["state"]:
+                    return False
+            else:
+                text = jinja2.Template(condition["value_template"]).render(
+                    repeat={"index": index},
+                    is_state=lambda entity_id, state: self.states.get(entity_id, {}).get("state") == state,
+                )
+                if text.lower() != "true":
+                    return False
+        return True
 
     def restart_home_assistant(self) -> None:
         for entity_id in list(self.script_runs):
@@ -301,7 +335,10 @@ class AppDaemon:
     async def _service(self, service: str, data: dict) -> dict:
         if self.line.dead:
             await asyncio.Event().wait()
-        self.house.do(service, data)
+        try:
+            self.house.do(service, data)
+        except HaDirectError:
+            return {"success": False}
         return ok_result()
 
     def _fired(self, event: str, command: str, payload: str) -> None:
@@ -1220,6 +1257,405 @@ class TestThePowerComesBack:
             assert house.outlet == "on"
             assert ad.check["status"] == "ok"
             assert any("error in the health check" in report["repair_state"]["detail"] for report in ad.reports)
+
+        play(scenario())
+
+
+    def turn_ons(self, ad: AppDaemon) -> int:
+        return sum(what == "switch/turn_on" for what, _ in ad.line.steps)
+
+    # -- the record cannot be read after a restart
+
+    @pytest.mark.parametrize("answer", ["fails", "unavailable", "unknown"])
+    def test_the_net_stays_while_the_record_cannot_be_read(self, answer):
+        """AppDaemon dies after the cut, and the next one dies too, before it could read the record."""
+
+        async def scenario():
+            house = House()
+            first = AppDaemon(house)
+            first.line.fault = lambda number, what, data: "dies after" if what == "switch/turn_off" else None
+            await an_outage(house, first)
+            await until(lambda: first.line.dead)
+            first.die()
+            assert house.power == "off"
+
+            second = AppDaemon(house)
+            if answer == "fails":
+                second.line.fault = lambda number, what, data: "fails" if data.get("entity_id") == RECORD else None
+            else:
+                house.set(RECORD, answer)
+            await second.start()
+            await asyncio.sleep(70)
+            assert second.reports, "it has made its rounds"
+            second.die()
+            await asyncio.sleep(10 * MINUTE)
+            assert house.power == "on"
+
+        play(scenario())
+
+    # -- Home Assistant shows an old "on"
+
+    @pytest.mark.parametrize("lost", [1, 2, 5])
+    def test_an_old_on_is_no_proof(self, lost):
+        """The off got through, Home Assistant never saw it, and the first turn_ons are lost."""
+
+        async def scenario():
+            house = House()
+            house.frozen, house.lost_turn_ons = True, lost
+            ad = await an_outage(house)
+            await asyncio.sleep(40 * MINUTE)
+            assert len(house.cuts) == 1
+            assert house.power == "on"
+            assert ad.check["status"] == "ok"
+
+        play(scenario())
+
+    @pytest.mark.parametrize("again", [True, False])
+    def test_an_old_on_and_appdaemon_dies(self, again):
+        """Right after it has taken the old "on" for a new one."""
+
+        async def scenario():
+            house = House()
+            house.frozen, house.lost_turn_ons = True, 2
+            ad = await an_outage(house)
+            await until(lambda: "power is back" in ad.repair["detail"])
+            await asyncio.sleep(3)
+            ad.die()
+            assert house.power == "off"
+            if again:
+                await AppDaemon(house).start()
+            await asyncio.sleep(12 * MINUTE)
+            assert house.power == "on"
+            assert len(house.cuts) == 1
+
+        play(scenario())
+
+    def test_an_old_on_and_appdaemon_dies_later(self):
+        """It has made a round of checks in between. The script must still be there."""
+
+        async def scenario():
+            house = House()
+            house.frozen, house.lost_turn_ons = True, 10_000
+            ad = await an_outage(house)
+            await until(lambda: "power is back" in ad.repair["detail"])
+            await asyncio.sleep(100)
+            ad.die()
+            house.lost_turn_ons = 0
+            assert house.power == "off"
+            await asyncio.sleep(5 * MINUTE)
+            assert house.power == "on"
+
+        play(scenario())
+
+    def test_an_old_on_that_turns_out_to_be_on(self):
+        """Home Assistant gets its news back. From then on an off is a person's again."""
+
+        async def scenario():
+            house = House()
+            house.boot_s = None
+            house.frozen, house.lost_turn_ons = True, 1
+            ad = await an_outage(house)
+            await until(lambda: house.cuts and house.power == "on")
+            house.frozen = False
+            house.set(OUTLET, "unavailable")
+            await asyncio.sleep(1)
+            house.set(OUTLET, "on")
+            await asyncio.sleep(70)
+            assert record(house).phase == "wait"
+            assert house.states[SCRIPT]["state"] == "off"
+            await asyncio.sleep(4 * MINUTE)
+            house.set(OUTLET, "off")
+            await asyncio.sleep(HOUR)
+            assert house.power == "off"
+            assert "switched off by hand" in ad.repair["detail"]
+
+        play(scenario())
+
+    def test_the_script_comes_when_appdaemon_gets_nothing_through(self):
+        """AppDaemon lives and tries. It must not put the script off with every try."""
+
+        async def scenario():
+            house = House()
+            ad = AppDaemon(house)
+            ad.line.fault = lambda number, what, data: "fails" if what == "switch/turn_on" else None
+            ad.app.call_service = AsyncMock(return_value={"success": False})
+            await an_outage(house, ad)
+            await until(lambda: house.cuts)
+            await asyncio.sleep(6 * MINUTE)
+            assert house.power == "on"
+
+        play(scenario())
+
+    @pytest.mark.parametrize("again", [True, False])
+    @pytest.mark.parametrize("after_min", [2, 6, 10])
+    def test_an_old_on_that_turns_out_to_be_off(self, after_min, again):
+        """Home Assistant gets its news back. That off is ours, however late it shows."""
+
+        async def scenario():
+            house = House()
+            house.frozen, house.lost_turn_ons = True, 10_000
+            ad = await an_outage(house)
+            await until(lambda: "power is back" in ad.repair["detail"])
+            await asyncio.sleep(after_min * MINUTE)
+            if again:
+                ad.die()
+            house.frozen, house.lost_turn_ons = False, 0
+            house.set(OUTLET, "off")
+            if again:
+                ad = await AppDaemon(house).start()
+            await asyncio.sleep(2 * MINUTE)
+            assert house.power == "on"
+            await asyncio.sleep(10 * MINUTE)
+            assert ad.check["status"] == "ok"
+            assert len(house.cuts) == 1
+
+        play(scenario())
+
+    @pytest.mark.parametrize("again", [True, False])
+    def test_a_person_who_switches_it_off_during_the_recovery(self, again):
+        """The on was seen, so this off is not ours, also when AppDaemon was away meanwhile."""
+
+        async def scenario():
+            house = House()
+            house.boot_s = None
+            ad = await an_outage(house)
+            await until(lambda: "power is back" in ad.repair["detail"])
+            await asyncio.sleep(5 * MINUTE)
+            if again:
+                ad.die()
+            house.set(OUTLET, "off")
+            if again:
+                ad = await AppDaemon(house).start()
+            await asyncio.sleep(HOUR)
+            await ad.app.terminate()
+            assert house.power == "off"
+            assert "switched off by hand" in ad.repair["detail"] or "did not help" in ad.repair["detail"]
+
+        play(scenario())
+
+    def test_after_the_failure_nobody_switches_it_any_more(self):
+        """The page is out, and somebody may be working on the server. Home Assistant would not see it."""
+
+        async def scenario():
+            house = House()
+            house.frozen, house.lost_turn_ons = True, 10_000
+            ad = await an_outage(house)
+            await until(lambda: ad.repair["status"] == "failed")
+            await asyncio.sleep(2 * MINUTE)
+            tried = self.turn_ons(ad)
+            house.states.pop(OUTLET)
+            await asyncio.sleep(10 * MINUTE)
+            await ad.app.terminate()
+            assert self.turn_ons(ad) == tried
+            assert house.states[SCRIPT]["state"] == "off"
+
+        play(scenario())
+
+    def test_an_old_on_and_nothing_helps(self):
+        """The page says where to look. After that the outlet belongs to the person who comes."""
+
+        async def scenario():
+            house = House()
+            house.frozen, house.lost_turn_ons = True, 10_000
+            ad = await an_outage(house)
+            await asyncio.sleep(40 * MINUTE)
+            assert ad.repair["status"] == "failed"
+            assert ad.check["status"] == "critical"
+            assert "never saw the outlet change" in ad.check["detail"]
+            tried = self.turn_ons(ad)
+            assert tried > 10
+            await asyncio.sleep(2 * HOUR)
+            assert self.turn_ons(ad) == tried
+            assert len(house.cuts) == 1
+
+        play(scenario())
+
+    def test_with_a_new_on_it_is_said_once(self):
+        async def scenario():
+            house = House()
+            house.boot_s = None
+            ad = await an_outage(house)
+            await asyncio.sleep(HOUR)
+            assert self.turn_ons(ad) == 1
+
+        play(scenario())
+
+    # -- the script in Home Assistant is all that is left
+
+    @staticmethod
+    async def _only_the_script_is_left(house: House) -> None:
+        ad = AppDaemon(house)
+        ad.line.fault = lambda number, what, data: "dies after" if what == "switch/turn_off" else None
+        await an_outage(house, ad)
+        await until(lambda: ad.line.dead)
+        ad.die()
+        assert house.power == "off"
+
+    def test_the_script_goes_on_when_unifi_does_not_answer(self):
+        """An error of a call ends a script in Home Assistant, unless it is told to go on."""
+
+        async def scenario():
+            house = House()
+            house.refused_turn_ons = 8
+            await self._only_the_script_is_left(house)
+            await asyncio.sleep(15 * MINUTE)
+            assert house.refused_turn_ons == 0
+            assert house.power == "on"
+
+        play(scenario())
+
+    def test_the_script_goes_on_when_the_outlet_is_gone(self):
+        """A condition about an entity that does not exist ends a loop in Home Assistant."""
+
+        async def scenario():
+            house = House()
+            house.outlet_gone_after_off = True
+            await self._only_the_script_is_left(house)
+            await asyncio.sleep(9 * MINUTE)
+            house.set(OUTLET, "off")
+            await asyncio.sleep(2 * MINUTE)
+            assert house.power == "on"
+
+        play(scenario())
+
+    def test_the_script_does_not_trust_an_old_on(self):
+        async def scenario():
+            house = House()
+            house.frozen, house.lost_turn_ons = True, 3
+            await self._only_the_script_is_left(house)
+            await asyncio.sleep(10 * MINUTE)
+            assert house.power == "on"
+
+        play(scenario())
+
+    def test_the_net_hangs_again_after_a_restart_of_home_assistant(self):
+        """The restart has ended the script. The outlet does not listen, and then AppDaemon dies too."""
+
+        async def scenario():
+            house = House()
+            house.after.append((lambda what, data: what == "switch/turn_off", house.restart_home_assistant))
+            house.lost_turn_ons = 10_000
+            ad = await an_outage(house)
+            await until(lambda: ad.repair["status"] == "failed")
+            await asyncio.sleep(3 * MINUTE)
+            ad.die()
+            assert house.power == "off"
+            house.lost_turn_ons = 0
+            await asyncio.sleep(10 * MINUTE)
+            assert house.power == "on"
+
+        play(scenario())
+
+    def test_the_net_hangs_again_for_an_off_that_arrives_late(self):
+        async def scenario():
+            house = House()
+            ad = await an_outage(house)
+            await until(lambda: house.cuts and house.power == "on")
+            await asyncio.sleep(20)
+            house.switch("off")
+            house.lost_turn_ons = 2
+            await until(lambda: record(house).phase == "cut")
+            await asyncio.sleep(3)
+            ad.die()
+            assert house.power == "off"
+            await asyncio.sleep(10 * MINUTE)
+            assert house.power == "on"
+
+        play(scenario())
+
+    # -- the rest
+
+    def test_a_late_off_that_is_seen_late(self):
+        """AppDaemon was away when it happened. It counts when the outlet went off, not when we look."""
+
+        async def scenario():
+            house = House()
+            ad = await an_outage(house)
+            await until(lambda: "power is back" in ad.repair["detail"])
+            ad.die()
+            await asyncio.sleep(MINUTE)
+            house.switch("off")
+            await asyncio.sleep(5 * MINUTE)
+            await AppDaemon(house).start()
+            await asyncio.sleep(3 * MINUTE)
+            assert house.power == "on"
+
+        play(scenario())
+
+    def test_a_failed_repair_stays_critical_without_data(self):
+        """Prometheus stops during the repair. Nobody knows then whether the server is back."""
+
+        async def scenario():
+            house = House()
+            house.boot_s = None
+            ad = await an_outage(house)
+            await until(lambda: house.cuts)
+            house.prometheus_fails = True
+            await asyncio.sleep(10 * MINUTE)
+            assert ad.check["status"] == "unknown", "it still has time"
+            await asyncio.sleep(10 * MINUTE)
+            assert ad.repair["status"] == "failed"
+            assert ad.check["status"] == "critical"
+            again = await AppDaemon(house).start()
+            await asyncio.sleep(2 * MINUTE)
+            assert again.check["status"] == "critical"
+            house.prometheus_fails = False
+            house.server("pve04", 1)
+            await asyncio.sleep(3 * MINUTE)
+            assert again.check["status"] == "ok"
+
+        play(scenario())
+
+    def test_a_stopped_app_cuts_no_power(self):
+        """It is stopped during the last look. Afterwards nobody would be there to switch it on."""
+
+        async def scenario():
+            house = House()
+            ad = AppDaemon(house)
+            started = []
+
+            def stop(number, what, data):
+                if number and not started:
+                    started.append(asyncio.get_running_loop().create_task(ad.app.terminate()))
+
+            ad.line.fault = stop
+            await an_outage(house, ad)
+            await asyncio.sleep(17 * MINUTE)
+            assert started
+            assert house.cuts == []
+
+        play(scenario())
+
+    def test_stopping_does_not_wait_for_ever(self):
+        async def scenario():
+            house = House()
+            ad = await an_outage(house)
+            await until(lambda: house.cuts)
+            ad.line.fault = lambda number, what, data: "fails"
+            ad.app.call_service = lambda service, **data: asyncio.get_running_loop().create_task(asyncio.Event().wait())
+            await asyncio.wait_for(ad.app.terminate(), 20)
+
+        play(scenario())
+
+    def test_it_says_what_it_does_when_the_record_is_read_late(self):
+        async def scenario():
+            house = House()
+            house.set(RECORD, RepairRecord((START - 60,), "cut", START - 60).encode())
+            house.switch("off")
+            ad = AppDaemon(house)
+            asked = []
+
+            def later(number, what, data):
+                if data.get("entity_id") == RECORD and what == "read":
+                    asked.append(1)
+                    return "fails" if len(asked) == 1 else None
+
+            ad.line.fault = later
+            await ad.start()
+            await until(lambda: ad.repair["status"] == "in_progress")
+            await asyncio.sleep(3)
+            assert house.power == "on"
+            assert all("error" not in result["detail"] for report in ad.reports for result in report.get("results", []))
 
         play(scenario())
 
