@@ -92,8 +92,6 @@ export function countdownChannel(keys: Keys, request: Request, unsure: Unsure = 
   async function read(): Promise<Settings> {
     const { sent } = unsure
     const model = await exchange({ op: 'read', sent })
-    // An older gateway does not send the form.
-    if (!model.fields) throw new Error('unavailable')
     // Another change may have gone out while this was on its way.
     if (unsure.sent === sent) unsure.sent = undefined
     return { ...model, lost: !!sent && !model.said }

@@ -92,9 +92,8 @@ test('without a link over midnight no date is called today any more, and every c
   assert.match(drawn(cycle, midnight), /Period Day 1 Day 2 Day 3 Day 4 Day 5 Day 6 1 Science/)
 })
 
-test('a gateway from before these words still gives the rotation, or else what it says of the schedule', () => {
-  assert.match(drawn(schedule({ schoolDays: ROWS, scheduleCycle: CYCLE })), /Period Day 1 Day 2 Day 3 Day 4 Day 5 Day 6 1 Science Mx\. Alder – – – – – 2 – Lunch Lunch – – – – $/)
-  assert.match(drawn(schedule({ schoolDays: ROWS })), /Schedule Summary/)
+test('a schedule without days or a rotation still says what its sensor says', () => {
+  assert.match(drawn(schedule({})), /Schedule Summary/)
 })
 
 test('a lunch entry without menus still says what it knows, and never leaves the sheet empty', () => {

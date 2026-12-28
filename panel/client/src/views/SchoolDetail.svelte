@@ -40,14 +40,14 @@
     {@const reading = describe(entry, now)}
     {@const { schoolDays: listed = [], scheduleCycle: cycle } = entry}
     {@const sheet = dated(entry.scheduleSheet, now)}
-    {#if cycle || sheet}
+    {#if sheet}
       {@const selected = picked[entry.key]}
-      {@const dayOf = (wanted?: string) => sheet?.days.find(({ date }) => date === wanted)}
-      {@const day = !cycle || (selected && selected !== 'rotation') ? dayOf(selected) ?? dayOf(sheet?.shown) : null}
+      {@const dayOf = (wanted?: string) => sheet.days.find(({ date }) => date === wanted)}
+      {@const day = !cycle || (selected && selected !== 'rotation') ? dayOf(selected) ?? dayOf(sheet.shown) : null}
       {@const rows = listed.filter(({ date }) => date === day?.date)}
       <article class="card school-entry timetable" data-testid="detail-{entry.key}">
         {@render head(entry, '', [...listed, cycle].some(item => item?.status === 'partial'))}
-        {#if sheet?.days.length}
+        {#if sheet.days.length}
           <div class="schedule-dates" role="group" aria-label="Schedule views for {entry.label}">
             {#if cycle}
               <button type="button" aria-pressed={!day} data-testid="school-rotation-{entry.key}"
@@ -91,7 +91,7 @@
             <div role="row">
               <span role="columnheader">Period</span>
               {#each { length: cycle.days.length }, index}
-                {@const tag = sheet?.tags[index]}
+                {@const tag = sheet.tags[index]}
                 <div role="columnheader" data-tag={tag}>
                   Day {index + 1}
                   {#if tag}<span>{tag}</span>{/if}
@@ -102,7 +102,7 @@
               <div role="row">
                 <span role="rowheader">{row + 1}</span>
                 {#each cycle.days as classes, index (index)}
-                  <div role="cell" data-tag={sheet?.tags[index]}>
+                  <div role="cell" data-tag={sheet.tags[index]}>
                     {#each classes.filter(item => Number(item.period) === row + 1) as item, at (at)}
                       {@render subject(item)}
                     {:else}
@@ -113,14 +113,12 @@
               </div>
             {/each}
           </div>
-          {#if sheet}
-            <div class="legend" data-testid="school-legend-{entry.key}">
-              <span>Icons</span>
-              {#each sheet.legend as item, at (at)}
-                {@render subject({ ...item, who: item.course })}
-              {/each}
-            </div>
-          {/if}
+          <div class="legend" data-testid="school-legend-{entry.key}">
+            <span>Icons</span>
+            {#each sheet.legend as item, at (at)}
+              {@render subject({ ...item, who: item.course })}
+            {/each}
+          </div>
         {/if}
         <Facts rows={attributeRows(entry, now)} />
       </article>

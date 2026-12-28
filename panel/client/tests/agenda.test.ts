@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { localDay, previewCue, type HomeAgenda } from '../src/core/agenda.ts'
 import { readView } from '../src/core/view-model.ts'
@@ -32,12 +31,6 @@ test('the card comes with one of the calendar entries, and one of another shape 
     const read = readView('home', { item_1: row({ agenda }) })
     assert.deepEqual([read.skipped, read.byGroup.calendar.map((entry) => 'agenda' in entry)], [0, [false]], JSON.stringify(agenda))
   }
-})
-
-test('a gateway of an earlier version sends no card, and the panel says where the calendar is', () => {
-  const view = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
-  assert.match(view, /\{:else if entries\.some\(\(\{ kind \}\) => kind === 'calendar'\)\}\s+<!--[^>]+-->\s+<span class="reading muted">Tap to see the calendar<\/span>/)
-  assert.doesNotMatch(view, /homeAgenda/)
 })
 
 test("a day is the household's, wherever the panel stands", () => {

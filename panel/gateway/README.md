@@ -753,7 +753,7 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   calendars without a reading, and `partial` when the feed left events out. The words depend on the time, so the
   feed has Home sent anew when an event begins or ends and at midnight, to every display at once. Without the
   feed that happens within about a minute. A client from before it ignores the field and reads the entries
-  itself; one after it says "Tap to see the calendar" when an older gateway sends none.
+  itself. The client of 28 December 2026 and later needs it: without it the card lists the calendars by name.
 - **The week that stands in.** The first calendar entry of Home also has `week`: the same entries as the
   calendar's own answer would have them (`calendar_layout.stand_in`), seven days from today with their `hours`,
   for a display that only looks. The calendar sheet shows it while the calendar cannot be read. A calendar

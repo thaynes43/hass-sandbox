@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
-import type { Settings } from '../src/core/photo-settings.ts'
+import type { Form, Settings } from '../src/core/photo-settings.ts'
 import { parseEntry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
@@ -17,7 +17,7 @@ const MODEL: Settings = {
     show_favorite_people_only: false, favorite_people: [], location_aliases: {}, download_quality: 'preview',
   },
   revision: 'a'.repeat(64), viewer: { paused: false, interval: 30, resume: 600 }, status: 'idle',
-  fetched: { at: LAST, text: '“Beach Days” · 20 photos' }, active: 0, people: [], albums: [], empty: [],
+  fetched: { at: LAST, text: '“Beach Days” · 20 photos' }, active: 0, people: [], albums: [], empty: [], form: {} as Form,
 }
 
 function entry(key: string, state: string, more: Record<string, unknown>) {

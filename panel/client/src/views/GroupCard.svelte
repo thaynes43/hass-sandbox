@@ -11,7 +11,6 @@
   import { countdownScenes, listedCountdowns } from '../core/countdown-view.ts'
   import { previewCue } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
-  import { climateGlance } from '../core/climate-glance.ts'
   import { GLANCE_MS, movieGlance, turnShelf, type ShelfHold, type ShelfTurn } from '../core/movie-view.ts'
   import { noticeCard } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT, LABELS } from '../core/layout.ts'
@@ -82,7 +81,7 @@
   const counts = $derived(accessCounts(group === 'locks' ? entries : doors))
   const more = $derived(counts.slice(1).reduce((sum, { flag, count }) => (flag ? sum + count : sum), 0))
   const lost = $derived(entries.filter((entry) => entry.kind === 'camera' && describe(entry, $now).tone === 'na').length)
-  const thermostats = $derived(entries.filter((entry) => group === 'climate' && entry.kind === 'climate'))
+  const thermostats = $derived(entries.filter((entry) => group === 'climate' && entry.details?.glance))
   // A third cell would cut the temperatures that are set. A tall place gives the others a line of their own.
   const floors = $derived(thermostats.slice(0, 2))
   /** One line has no room for the longer word. */
@@ -91,7 +90,7 @@
   // and whether all checks are well in a place too narrow to list them.
   // One lock that is not as expected gives the card its own name and state.
   const one = $derived(counts[0]?.entry)
-  const doing = $derived([...new Set(thermostats.map((entry) => climateGlance(entry).doing))])
+  const doing = $derived([...new Set(thermostats.map((entry) => entry.details!.glance!.doing))])
   const fact = $derived(one ? reached(describe(one, $now).value)
     : counts.length ? (counts[0].status === 'closed' ? 'Closed' : reached(counts[0].text) + (more ? ` +${more}` : ''))
     : group === 'cameras' && entries.length ? (lost ? `${lost} offline` : 'All online')
@@ -261,9 +260,6 @@
     <WeatherGlance now={$now} plan={weather} />
   {:else if agenda}
     <CalendarGlance {agenda} {visible} fitted={rows => visible = rows} />
-  {:else if entries.some(({ kind }) => kind === 'calendar')}
-    <!-- From a gateway of an earlier version, until this page is replaced as well. -->
-    <span class="reading muted">Tap to see the calendar</span>
   {:else if lunch}
     <LunchGlance card={lunch} />
   {:else if schedule}

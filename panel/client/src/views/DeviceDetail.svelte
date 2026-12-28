@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { climateGlance } from '../core/climate-glance.ts'
+  import type { Glance } from '../core/climate-glance.ts'
   import { describe, levelOf, words, type Entry } from '../core/view-model.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
   import { deviceDetails, deviceReadings, FAVORITES, kelvin } from '../core/device-details.ts'
@@ -30,7 +30,7 @@
 
   const { kind, label } = $derived(entry)
   const reading = $derived(describe(entry, $now))
-  const climate = $derived(climateGlance(entry))
+  const climate = $derived(entry.details?.glance as Glance)
   const available = $derived(reading.tone !== 'na')
   const humidity = $derived(available && kind === 'climate' ? levelOf(entry, 'current_humidity') : null)
   const isOn = $derived(available && entry.state === 'on')
