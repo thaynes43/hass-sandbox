@@ -176,18 +176,19 @@ JSON over HTTP, each request with `Authorization: Bearer …`. Only `/healthz` n
 
 | | |
 |---|---|
-| `GET /v1/board` | what hangs there, since when, until when and why. What was interrupted, what waits, and the next cards with their times |
+| `GET /v1/board` | what hangs there, since when, until when and why. What was interrupted, what waits, and the next cards with their times. Of each of these `look` is whether one can see it now, and `again` whether something with its name was there today already. While the board sleeps `cells` are still the old flaps, and `shown` is what goes on in the morning |
 | `GET /v1/sources` | each source with its settings, and which are fun |
 | `GET /v1/history?day=2026-01-05` | what hung there on a day. `&who=old` for the old program |
 | `GET /v1/shelf` | the saved messages and pictures |
 | `POST /v1/message` | `words` with an optional `frame`, or `cells` with a `title`. `minutes`, `wait`, and a `number` so that a double tap sends once |
 | `POST /v1/surprise`, `/v1/clear` | something fun, or an empty board for half an hour |
-| `POST /v1/look` | `source`: what this one has now, for a minute, also if it is switched off |
+| `POST /v1/look` | `source`: what this one has now, for a minute, also if it is switched off. With `card`, one of the next cards, it is that one and no other |
 | `POST /v1/show`, `/v1/remove` | `card`: what waits goes up now, or goes away |
+| `POST /v1/empty` | `queue`, as it stands in `/v1/board`: all that waits goes at once, and at night what goes on in the morning too. If something else waits by now nothing goes |
 | `POST /v1/earlier` | `card`, and `over`, the one before it on the screen. If somebody else was faster nothing moves |
 | `POST /v1/source`, `/v1/quiet` | the settings of a `source`, or when the board sleeps. `was` is what the person saw and `is` what it shall be |
 | `GET /v1/ai` | whether there is an AI, and for messages and pictures their ideas and how many requests people have left today, at most |
-| `POST /v1/no_school` | `is`: true if there is no school today, false to take it back. Twice the same is once. In `/v1/board` it stands under `no_school`, null for a board without a school card |
+| `POST /v1/no_school` | `is`: true if there is no school today, false to take it back. Twice the same is once. `day` is the date on which somebody was asked, and after midnight that question is over. In `/v1/board` it stands under `no_school`, null for a board without a school card |
 | `POST /v1/ai/make` | `kind` (`message` or `picture`) and `wish`. The answer has a `number` at once |
 | `GET /v1/ai/made?number=1` | `working`, or the `piece`, or in `why_not` why there is none. It hangs nowhere until somebody sends it |
 | `POST /v1/ai/stop` | `number`: nobody waits for it any more |
@@ -195,7 +196,10 @@ JSON over HTTP, each request with `Authorization: Bearer …`. Only `/healthz` n
 | `POST /v1/shelf/put`, `/v1/shelf/take` | saves something under a `key`, or takes it away. `was` is the thing that the person saw there, or null for a new one. `by_itself` is whether it has its turns, and without it it has |
 
 After each `POST` the answer is the board as it is then, with the number or the ideas if it was about these. What cannot be done has a reason in `why_not` that one can show to a person.
-409 also means that somebody else was faster, so two displays never undo each other.
+409 also means that somebody else was faster, so two displays never undo each other. While the board sleeps nothing can be looked at or go up: that is a 409 as well, and
+says until when it sleeps.
+
+The next cards are the same calculation run ahead, minute by minute. That takes about 0.05 s, and 0.3 s with twenty messages in the queue. It is good until something changes.
 
 ### Two days side by side
 

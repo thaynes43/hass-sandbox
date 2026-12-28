@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections.abc import Sequence
+from functools import lru_cache
 
 ROWS, COLUMNS = 6, 22
 
@@ -50,6 +51,8 @@ def read(cells: Cells) -> list[str]:
     return ["".join(_SIGN[flap] for flap in row) for row in cells]
 
 
+# A look ahead asks this for the same titles at each minute of some hours.
+@lru_cache(2000)
 def plain(text: str) -> str:
     """Words from outside with signs that have a flap: É becomes E, and what the board cannot show is left out. A number stays the number
     that it was: 1½ becomes 1 1/2 and not 11/2."""

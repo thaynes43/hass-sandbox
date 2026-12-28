@@ -55,7 +55,9 @@ class Birthday:
         return None
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
-        return self._face(now, int(card.key.rsplit(" ", 1)[1]))
+        *_, day, number = card.key.split()
+        drawn = self._face(now, int(number))
+        return drawn if day == f"{now:%Y-%m-%d}" else None  # another day has other birthdays
 
     def _titles(self, now: datetime) -> list[str]:
         self.house.needs(self.calendar)

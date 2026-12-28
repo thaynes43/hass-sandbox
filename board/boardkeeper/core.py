@@ -43,7 +43,7 @@ class Why(StrEnum):
     SENT = "Somebody sent it"
     REMINDER = "It starts soon"
     CALLED = "Somebody wanted to see it now"
-    BACK = "It was interrupted and goes on"
+    BACK = "Back after an interruption"
     STAYS = "Nothing else is there"
     NOTHING = "There is nothing to show"
     ASLEEP = "The board sleeps"

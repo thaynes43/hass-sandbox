@@ -53,7 +53,8 @@ class Today:
         return Card(f"{self.key} {now:%Y-%m-%d}", self.key, BETWEEN.join(self._titles(now)), "The whole day", cells, Level.ITS_TIME, until, 60)
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
-        return self._face(now)
+        drawn = self._face(now)
+        return drawn if card.key.endswith(f"{now:%Y-%m-%d}") else None  # another day has other things
 
     def _titles(self, now: datetime) -> list[str]:
         whole = [event.title or "Something" for event in _ahead(self.house, self.calendar, now) if event.all_day and event.start <= now]

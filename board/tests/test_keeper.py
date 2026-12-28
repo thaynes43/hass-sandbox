@@ -317,7 +317,7 @@ def test_a_look_ahead_changes_nothing_and_is_not_made_for_each_look(home: Home) 
     home.keeper.message(HELLO, "Hello", 5)
     second = home.keeper.next(home.keeper.state)
     assert second is not first and second[0].card and second[0].card.title == "Clock"
-    home.now += MINUTE
+    home.now = second[0].at + MINUTE
     assert home.keeper.next(home.keeper.state) is not second
 
 
