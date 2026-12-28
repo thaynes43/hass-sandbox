@@ -1847,6 +1847,7 @@
 <!-- TODO: screenshot of a Grafana panel showing checker status history (appdaemon_health_checker_status) -->
 
 <p>The controller publishes the same health data as Prometheus metrics, which the cluster's Prometheus collects for Grafana: every checker's and check's status, how long each has been in that state, repair outcomes and recovery times, and values some checkers report themselves, such as humidity, battery level and the image-generation queue. That gives history and graphs behind the alerts. See <code>appdaemon/providers/metrics/README.md</code> for the interface and the <em>Prometheus Metrics</em> section of <code>appdaemon/apps/health_checks/README.md</code> for every metric.</p>
+<p>The same endpoint also serves the numbers of <code>ha_update_metrics</code>: waiting updates per integration, the time of the last automatic backup, Z-Wave nodes by status, the Zigbee firmware queue and ESPHome versions. That app is not a health check, so it has no tile and sends no alerts. Its metrics are listed in <code>appdaemon/apps/ha_update_metrics/README.md</code>.</p>
 <h2 id="dashboard-experience">Dashboard Experience</h2>
 <h3 id="compact-health-bar">Compact Health Bar</h3>
 <p>The compact card is designed for wall-mounted displays where screen space is limited. It shows a single row of colored status indicators — one per checker — with the overall system status.</p>
