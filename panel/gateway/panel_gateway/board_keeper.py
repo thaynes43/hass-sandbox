@@ -142,7 +142,8 @@ class Keeper:
 
     def _no_answer(self, error: Exception) -> None:
         if not self._silent:
-            log.warning("The board program does not answer: %r", error.__cause__ or error)
+            why = error.__cause__ or error  # only a fault of the line is told whole: what cannot be read may be in the words of the others
+            log.warning("The board program does not answer: %s", repr(why) if isinstance(why, OSError) else type(why).__name__)
         self._silent = True
         if not self._knows:
             self._tell_displays(None)

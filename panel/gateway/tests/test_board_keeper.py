@@ -203,6 +203,19 @@ async def test_an_odd_answer_is_no_answer(board: Boardkeeper, monkeypatch: pytes
 
 
 @async_test
+async def test_the_log_says_what_is_wrong_and_nothing_of_what_was_told(board: Boardkeeper, caplog: pytest.LogCaptureFixture) -> None:
+    odd = {
+        http(401, {}): "OSError('HTTP 401')", http(500, {"why_not": "Made-up words"}): "OSError('HTTP 500')",
+        http(200, b'{"why": "Made-up words \xff"}'): "UnicodeDecodeError", http(200, {"cells": "Made-up words"}): "KeyError",
+    }
+    for answer, kind in odd.items():
+        caplog.clear()
+        async with answers(answer) as (url, _):
+            assert await code_of(line(board, url=url).look()) == "ValueError: unavailable"
+        assert [record.getMessage() for record in caplog.records] == [f"The board program does not answer: {kind}"]
+
+
+@async_test
 async def test_a_refusal_has_the_words_of_the_board(board: Boardkeeper) -> None:
     keeper = line(board)
     assert await code_of(keeper.tell("/v1/look", source="riddle x")) == "Not: That is not there any more."

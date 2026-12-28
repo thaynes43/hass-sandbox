@@ -414,6 +414,16 @@ frames. Upcoming automations appear in time order. Hold Board or choose More inf
 readings. The preview shows what the controller selected. The physical display can differ while it sleeps
 or after a failed write.
 
+Once the program in [`board/`](../../board/README.md) keeps the board (`PANEL_BOARD_URL` of the runtime), Queue is another page, and
+the old lists are gone. No display shows both. On the left is what hangs there, why, and until when, with **Take it off** and, on a
+board that knows a school, **No school today**, which asks first and then turns into the way back. On the right is what comes, each with
+its time, and "Goes on" or "Waits" where it does. A tap there only chooses. What can be done with the chosen one is on the keys below, which
+never move: **Show it now**, **Sooner**, **Later**, **Take it out**. **Clear the queue** asks first. What the board answers stands beside the
+heading: done, or why not. On the first level the line above the board says it all at once ("School day, until 8:00 AM. Then Weather"). The key
+with the time has **After this one**, for a message that does not cover what hangs there. Automations begins with the quiet hours, and
+then has each kind of card with how long it stays, how long it rests and its hours. The gateway sends all these words, keys included, so
+`BoardDetail.svelte` only draws them. A viewer sees the same page without keys.
+
 Three large keys are for everybody, small children too. **Pictures** has ready drawings, those of the
 season first, and a line for what AI should draw. **Words** has ready messages with a small drawing each,
 ideas for AI, and a line for one's own words. **Paint** has seven large colors; the letters and the black
@@ -576,7 +586,7 @@ however fast they are tapped.
 A key drawn anew with the same name counts as the same key. So a key whose row goes with the tap needs the name of
 that row in its `aria-label` ("Cancel Printer"), or the next row's key takes the second tap.
 A key that folds something, or asks its own question, and keeps its name calls `ending()`. The Board calls `ending(1000)`
-where a slow second tap would replace, move or send something: after Edit and every other jump to another tab, when the
+where a slow second tap would replace, move or send something: after "Take it off", because the same key then stands for the next card, after Edit and every other jump to another tab, when the
 keys of a saved item come up and when they go. That holds for the place alone, so any other key works at once. A key of
 the Board that turns into its question ("Delete for good?") is closed as a whole for the same second, and each further tap starts
 that second anew: whoever taps on and on never answers it. The rows of a
