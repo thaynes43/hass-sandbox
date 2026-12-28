@@ -36,7 +36,7 @@ DEPENDENCIES = {"Zigbee", "Z-Wave", "Cloud", "UniFi Protect", "MQTT Broker"}
 AGGREGATE = {"label": "Health", "group": "health", "kind": "appdaemon", "state": "ok", "attributes": {}}
 ROW_KEY = re.compile(r"[a-z][a-z0-9]{0,39}")
 PRIVATE = ("ynthetic", "invalid", "repair", "checks", "links", "detail", "error", "_", "2026-01-01", ATTRIBUTE)
-# Measured on the row module: 26 rows add 2 496 to 2 652 bytes to a snapshot, and one
+# Measured on the row module: 27 rows add 2 496 to 2 652 bytes to a snapshot, and one
 # status change is a patch of about 170 bytes (one added row, one removed key).
 SNAPSHOT_ROWS_BYTES = 3072
 PATCH_BYTES = 320
@@ -98,12 +98,12 @@ def _health(model: dict[str, Any]) -> dict[str, dict[str, Any]]:
 # --- the fixed table -------------------------------------------------------------------
 
 
-def test_the_table_is_the_26_production_checkers() -> None:
-    assert len(table._CHECKERS) == len(set(IDS)) == len(set(LABELS.values())) == 26
+def test_the_table_is_the_27_production_checkers() -> None:
+    assert len(table._CHECKERS) == len(set(IDS)) == len(set(LABELS.values())) == 27
     assert {label for _, label, dependency in table._CHECKERS if dependency} == DEPENDENCIES
-    assert sorted(table._LABEL_RANK) == list(range(26))
+    assert sorted(table._LABEL_RANK) == list(range(27))
     for label in LABELS.values():
-        assert re.fullmatch(r"[A-Za-z][A-Za-z -]{1,23}", label)
+        assert re.fullmatch(r"[A-Za-z][A-Za-z0-9 -]{1,23}", label)
 
 
 def test_the_table_matches_the_production_app_configuration() -> None:
@@ -124,7 +124,7 @@ def test_legacy_entries_without_public_results_keep_only_table_indexes_and_statu
     raw = {**_published(zwave="critical"), "synthetic_extra": _entry("critical"), "Zigbee": _entry("critical")}
     report = upstream_value(ATTRIBUTE, raw)
     assert isinstance(report, CheckerReport)
-    assert report.statuses == tuple((n, "critical" if n == 1 else "ok") for n in range(26))
+    assert report.statuses == tuple((n, "critical" if n == 1 else "ok") for n in range(27))
     for private in PRIVATE:
         assert private not in repr(report.statuses)
 
@@ -273,7 +273,7 @@ def test_all_26_reports_are_bounded_before_serialization() -> None:
     result = _reading("Primary Bedroom State", "100 shade batteries reporting normally", status="critical")
     raw = {key: _entry("critical", checks=[result] * 5000, last_check=CHECKED) for key in IDS}
     rows = _health(_model("critical", raw))
-    assert len(rows) == 26
+    assert len(rows) == 27
     for row in rows.values():
         assert row["healthReport"]["clipped"] and len(row["healthReport"]["results"]) == 20
     assert len(json.dumps(rows, separators=(",", ":"))) < 80_000
@@ -334,7 +334,7 @@ def test_history_is_limited_across_the_board_before_retention_and_transfer() -> 
     baseline = _rows({key: _entry(last_check=CHECKED) for key in IDS})
     assert len(json.dumps(rows)) - len(json.dumps(baseline)) < 4096
     # The sheet can say how many there are in all.
-    assert sum(row["healthReport"]["alerts"] for row in rows.values()) == 25 * 50 + 1
+    assert sum(row["healthReport"]["alerts"] for row in rows.values()) == 26 * 50 + 1
 
 
 # --- rows ------------------------------------------------------------------------------
@@ -367,7 +367,7 @@ def test_reported_names_and_flags_are_never_used() -> None:
 
 def test_all_26_rows_carry_nothing_private() -> None:
     rows = _rows(_published(zigbee="critical", fans="warning", ups="degraded", voice="unknown"))
-    assert len(rows) == 26
+    assert len(rows) == 27
     assert {row["label"] for row in rows.values()} == set(LABELS.values())
     for key, row in rows.items():
         assert ROW_KEY.fullmatch(key) and len(key) <= 40
@@ -407,13 +407,13 @@ def test_a_key_is_stable_for_a_checker_at_a_status() -> None:
     assert {label: key for label, key in busy.items() if label != "Spa"} == {
         label: key for label, key in calm.items() if label != "Spa"
     }
-    # Alone or among 26, a checker at a status has one key.
+    # Alone or among 27, a checker at a status has one key.
     assert _by_label(_rows({"spa": _entry("critical")}))["Spa"] == busy["Spa"]
 
 
 @pytest.mark.parametrize("state", ["ok", "warning", "degraded", "critical", "unknown"])
 def test_rows_follow_a_reporting_publisher(state: str) -> None:
-    assert len(_rows(_published(), state)) == 26
+    assert len(_rows(_published(), state)) == 27
 
 
 @pytest.mark.parametrize("state", ["unavailable", "", "OK", "error", "on", None, 1, True])
@@ -438,7 +438,7 @@ def test_row_keys_never_equal_a_policy_key() -> None:
     model = project_view(policy, "home", {PUBLISHER: "ok", TEMP: "20"}, {PUBLISHER: _attrs(_published())})
     assert model["hc0424"]["label"] == "Taken" and model["hc1425"]["label"] == "Taken too"
     rows = _health(model)
-    assert len(rows) == 26 and all(key.startswith("hcx") and key not in policy.features for key in rows)
+    assert len(rows) == 27 and all(key.startswith("hcx") and key not in policy.features for key in rows)
 
 
 # --- projection ------------------------------------------------------------------------
@@ -449,10 +449,10 @@ def test_home_gains_the_rows_and_keeps_the_aggregate() -> None:
     assert model["health"] == AGGREGATE
     assert model["health_weather"]["state"] == "ok" and model["other_health"]["state"] == "ok"
     rows = _health(model)
-    assert len(rows) == 26 and next(iter(rows.values())) == {
+    assert len(rows) == 27 and next(iter(rows.values())) == {
         "label": "Zigbee", "group": "health", "kind": "dependency", "state": "critical", "attributes": {},
     }
-    assert len(model) == len(_policy().views["home"].features) + 26
+    assert len(model) == len(_policy().views["home"].features) + 27
     text = json.dumps(rows)
     for private in PRIVATE:
         assert private not in text
@@ -523,7 +523,7 @@ async def test_rows_reach_the_panel_within_the_snapshot_and_patch_sizes() -> Non
         model = snap["model"]
         assert model["health"] == AGGREGATE
         rows = _health(model)
-        assert len(rows) == 26 and len(model) == len(policy.views["home"].features) + 26
+        assert len(rows) == 27 and len(model) == len(policy.views["home"].features) + 27
         assert not set(rows) & set(policy.features)
         assert len(json.dumps(rows, separators=(",", ":"))) <= SNAPSHOT_ROWS_BYTES
         text = json.dumps(snap)
@@ -564,17 +564,17 @@ async def test_rows_reach_the_panel_within_the_snapshot_and_patch_sizes() -> Non
         assert "synthetic" not in json.dumps(diff)
         # Invalid data removes every row and leaves the aggregate.
         (diff,) = await push(change("synthetic"))
-        assert diff["changes"] == {} and len(diff["removed"]) == 26
+        assert diff["changes"] == {} and len(diff["removed"]) == 27
         (diff,) = await push(change(_published()))
         assert set(diff["changes"]) == set(calm.values()) and diff["removed"] == []
         # A removed attribute removes the rows.
         (diff,) = await push({"c": {PUBLISHER: {"-": {"a": [ATTRIBUTE]}}}})
         assert diff["changes"] == {} and sorted(diff["removed"]) == sorted(calm.values())
         (diff,) = await push(change(_published()))
-        assert len(diff["changes"]) == 26
+        assert len(diff["changes"]) == 27
         # An unavailable publisher has no rows; the aggregate reads as no state.
         (diff,) = await push({"c": {PUBLISHER: {"+": {"s": "unavailable"}}}})
-        assert diff["changes"]["health"]["state"] is None and len(diff["removed"]) == 26
+        assert diff["changes"]["health"]["state"] is None and len(diff["removed"]) == 27
         # The warm-up state after a restart still lists what has reported.
         (diff,) = await push({"c": {PUBLISHER: {"+": {"s": "unknown", "a": _attrs({"zigbee": _entry("ok")})}}}})
         assert [row["label"] for key, row in diff["changes"].items() if key != "health"] == ["Zigbee"]

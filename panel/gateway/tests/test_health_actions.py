@@ -292,7 +292,7 @@ def test_repairs_exist_only_behind_their_switch() -> None:
     offered = ask(opened, plant(), op="read")["repairs"]
     assert offered["Printer"] == "power-cycle the printer"
     assert set(offered) == {label for label, checker_id in ha._IDS.items() if checker_id in ha.REPAIRS}
-    assert len(offered) == len(ha.REPAIRS) == 7
+    assert len(offered) == len(ha.REPAIRS) == 8
     assert opened.SERVICES == ha.SERVICES and opened.TARGETS == frozenset() and opened.FIELDS == ha.FIELDS
 
 
