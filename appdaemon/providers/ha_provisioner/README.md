@@ -13,6 +13,10 @@ Idempotent provisioning library for Home Assistant scripts and helpers. Apps cal
 
 Creates a script via the HA REST API (`POST /api/config/script/config/{id}`). Returns `True` if created, `False` if it already exists.
 
+### `await ensure_automation(automation_id, config) -> bool`
+
+Creates an automation via the automation editor's REST API (`POST /api/config/automation/config/{id}`). It looks for the automation by that id first (`GET` on the same path, 404 when missing), because Home Assistant names the entity after the `alias`, not the id: give it an alias whose slug is the entity id you read. Returns `True` if created, `False` if one with that id exists. Like `ensure_script` it never changes an existing one, so a changed config needs the old automation deleted. Needs an admin token. Used by `proxmox_host_checker` for its safety automation.
+
 ### `await ensure_helper(helper_type, name, **kwargs) -> bool`
 
 Creates a helper via the HA WebSocket API (`{helper_type}/create` command). Returns `True` if created, `False` if it already exists.

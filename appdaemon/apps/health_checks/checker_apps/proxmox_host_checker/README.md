@@ -25,36 +25,43 @@ All of this must be true, and it is read again right before the cut, from Promet
 1. Proxmox has said "offline" without a break for the whole waiting time (15 minutes, adjustable from 10 to 120). A hole of more than 150 seconds in the data starts it again.
 2. Every other server of the cluster is online. One without fresh data counts as not online.
 3. Ceph does not report an error, and no disk is down on another server, except disks that Ceph has already taken out.
-4. The outlet is on. If it is off, a person did that: it stays off.
+4. The outlet is on. If it is off, it stays off: a person may have done that. It may also be left off by a power cycle whose record Home Assistant lost (see "What is left"), so the check says `the outlet is off, switched off by hand or left off by an interrupted power cycle: check it`.
 5. Auto-repair is on.
 6. This outage has had no attempt yet, the last one was at least 6 hours ago, and there were fewer than 2 in the last 24 hours.
 7. The record of earlier attempts can be read and written.
+8. The safety automation in Home Assistant is there and on (see "How the power comes back"). A deleted one is made again.
 
 If one is not true, the check says so (`No power cycle: twin-top is offline too`), and the page goes out without waiting for a repair.
 
-The waiting time counts from the last thing that happened: the outage, somebody switching the outlet or auto-repair on, or Cancel. In the other checkers it counts from the outage alone.
+The waiting time counts from the last thing that happened: the outage, somebody switching the outlet or auto-repair on, or Cancel. In the other checkers it counts from the outage alone. A restart of Home Assistant begins it again too, because Home Assistant forgets when things last changed.
 
-**The Repair button** skips the waiting time and rules 5 and 6. It does not skip the others, and it does nothing while Proxmox says online. A refused press shows as `failed` with the reason until the next check.
+**The Repair button.** A person's press skips the waiting time, the limits of rule 6 (one attempt per outage, 6 hours between two, 2 in 24 hours) and the auto-repair switch (rule 5), but none of the safety conditions: Proxmox must say offline for at least two readings, and rules 2, 3, 4, 7 and 8 bind the press as they bind the automatic repair. That is decided (28 December 2026). It does nothing while Proxmox says online. A refused press shows as `failed` with the reason until the next check.
 
 ## How the power comes back
 
 The outlet must never stay off. In this order:
 
-1. Write "a cycle is running" into the record and read it back. If that fails, nothing is switched.
-2. Start the safety script in Home Assistant and see that it runs. If AppDaemon dies, the script switches the outlet on after 5 minutes, at least 5 times and until it reports on. An error of UniFi or a missing outlet does not end it. This matters because a new AppDaemon pod needs the shared storage to start, and that may be exactly what hangs.
+1. Write the attempt into the record (`armed`) and read it back. If that fails, nothing is switched.
+2. Start the safety script in Home Assistant and see that it runs. If AppDaemon dies, the script switches the outlet on after 5 minutes, at least 5 times and until it reports on. An error of UniFi or a missing outlet does not end it. This matters because a new AppDaemon pod needs the shared storage to start, and that may be exactly what hangs, or AppDaemon may freeze while it waits for that storage.
+   A restart of Home Assistant ends a running script. So when Home Assistant has started, the safety automation starts the script again, if the record says `armed`, `cut` or `unseen` and has said so for less than 30 minutes. It waits until Home Assistant has brought the record back. Later than 30 minutes an outlet that is off may be a person's, and it stays off.
 3. Look at all the rules once more.
-4. Off, 30 seconds, on, and confirm it with `shared/switch_power_cycle.py`.
-5. If the outlet does not report on: the repair is `failed` at once, so the page goes out, and the checker keeps trying. Each try goes to Home Assistant directly and, if that fails, over AppDaemon's own connection. When Home Assistant has lost the outlet, the checker reloads its integration, at most 3 times and 10 minutes apart. It also starts the safety script again if a restart of Home Assistant has ended it.
-6. An "on" only counts if the outlet has changed since the cut. If Home Assistant still shows the "on" from before, it may have missed everything. Then the checker switches on again every minute while the server has time to start, and the safety script stays. If the outlet turns out to be off, that is still our own "off".
-7. For 3 more minutes an outlet that goes off is switched on again: that was our own "off", done late. After that an "off" is a person.
+4. Write "the off goes out now" into the record (`cut`) and read it back. Only then comes the off, so a run that is stopped before this point has switched nothing, and the next run knows it.
+5. Off, 30 seconds, on, and confirm it with `shared/switch_power_cycle.py`.
+6. If the outlet does not report on: the repair is `failed` at once, so the page goes out, and the checker keeps trying. Each try goes to Home Assistant directly and, if that fails, over AppDaemon's own connection. When Home Assistant has lost the outlet, the checker reloads its integration, at most 3 times and 10 minutes apart. It also starts the safety script again if a restart of Home Assistant has ended it.
+7. An "on" only counts if the outlet has changed since the cut. If Home Assistant still shows the "on" from before, it may have missed everything. Then the checker switches on again every minute while the server has time to start, and the safety script stays. If the outlet turns out to be off, that is still our own "off".
+8. For 3 more minutes an outlet that goes off is switched on again: that was our own "off", done late. After that an "off" is a person.
 
 The safety script is stopped only when the record has been read and the outlet was seen on.
 
-When AppDaemon starts and the record says that a cycle is running, it switches the outlet on before anything else. When AppDaemon is stopped in the middle of a cycle, it switches the outlet on before it goes. An app that is being stopped does not begin to cut.
+When AppDaemon starts and the record says `cut` (a cycle is running), it switches the outlet on before anything else. When AppDaemon is stopped in the middle of a cycle, it switches the outlet on before it goes. An app that is being stopped does not begin to cut.
+
+When AppDaemon starts and the record says `armed`, the last run was stopped (AppDaemon cancels an app's tasks after `terminate()`) or died after it wrote its attempt down and before its off. If the outlet reads on, that attempt does not count, and the outage starts over by the normal rules. If the outlet reads anything else, it is not sure what happened: it switches the outlet on, and the attempt counts.
 
 What is left:
 
-- If AppDaemon **and** Home Assistant both die within the one or two minutes of a cycle, and Home Assistant comes back without the record (it saves such values every 15 minutes and when it stops properly), the outlet stays off. The check is then critical and says `the outlet was switched off by hand`.
+- If AppDaemon **and** Home Assistant both go within the one or two minutes of a cycle, and Home Assistant crashes, it comes back with the record as it last saved it (every 15 minutes and when it stops properly), which can be from before the cut. Then the outlet stays off, because nothing tells this off from a person's. The check is critical, the page goes out at once and says `the outlet is off, switched off by hand or left off by an interrupted power cycle: check it`. A second sign that we cut it was looked for and not found at no cost: AppDaemon has no storage of its own that survives a new pod (`/conf` is an `emptyDir`), and a file on the node would end "no file at all", which is what keeps this working while the storage hangs. `/media` is that storage.
+- If AppDaemon is stopped in the moment between writing `cut` and sending the off (one answer of Home Assistant), the next run cannot tell whether the off went out. It switches the outlet on, and the attempt counts.
+- If Home Assistant restarts within 30 minutes of a cycle while AppDaemon is away, it switches on an outlet that the record says may be off because of us, also when a person switched it off in that time. Without AppDaemon nothing can tell the two apart.
 - If Home Assistant shows "on" for the whole 15 minutes without ever seeing a change, nobody can tell whether the outlet is on. The repair is then `failed`, and the page says `it may be off: check it`.
 - If Home Assistant shows "on" for an outlet that a person has switched off, the checker cannot know that. Switch auto-repair off before you work on the server.
 
@@ -66,7 +73,7 @@ After that the server has 15 minutes to be online in Proxmox. If it is not, the 
 
 It lives in Home Assistant because that survives a restart of the AppDaemon pod, and because Home Assistant keeps its own data on the storage inside the Kubernetes cluster, not on the storage that `pve04` is part of. Nothing is written to `/media` or to any other file. While AppDaemon runs, its own copy counts, and it writes the record again if Home Assistant has lost it. So changing the helper by hand has no effect; use the Repair button.
 
-A record that cannot be read blocks the automatic repair. When the server is online again, a new record begins as if two attempts had just been made, so the automatic repair pauses for 24 hours.
+Where the outage stands: `armed` (the attempt is written down, nothing switched yet), `cut` (the outlet may be off), `unseen`, `wait`, `failed`, or nothing. A record that cannot be read blocks the automatic repair. When the server is online again, a new record begins as if two attempts had just been made, so the automatic repair pauses for 24 hours.
 
 ## Alerts
 
@@ -82,8 +89,9 @@ A full repair with the default times takes about 32 minutes from the outage to "
 | `input_number.<checker_id>_health_auto_repair_delay` | Waiting time in minutes, 10 to 120 in steps of 5, default 15 |
 | `input_text.<checker_id>_health_repair_record` | The record |
 | `script.<checker_id>_health_power_back_on` | The safety script. Never start it by hand |
+| `automation.<checker_id>_health_power_back_on_after_restart` | The safety automation: starts the script again when Home Assistant has started during a power cycle. Never change or disable it; switched off, it holds every repair |
 
-The script is only created, never changed. If `repair_switch` changes, delete the script; the checker makes it again.
+The script and the automation are only created, never changed. If `repair_switch` changes, delete both; the checker makes them again.
 
 ## Configuration
 
@@ -132,8 +140,8 @@ If a required key is missing there is no repair at all, not even by hand. **When
 
 - `providers/prometheus`: the samples
 - `providers/secrets`: `error_text()`, so that no error puts the token or an address into the log or the check
-- `providers/ha_provisioner`: `HaDirectClient` for fresh states and calls, `HAProvisioner` for the helpers and the script, `HaAdminClient` for the reload
+- `providers/ha_provisioner`: `HaDirectClient` for fresh states and calls, `HAProvisioner` for the helpers, the script and the automation, `HaAdminClient` for the reload
 - `shared/auto_repair_config`, `shared/switch_power_cycle`
 - The `health_check_controller`, over events only. No other app depends on this one.
 
-Tests: `tests/test_proxmox_host_checker.py` plays outages in a simulated house and lets AppDaemon or Home Assistant fail at every single step of a power cycle. **Never test this repair on the real outlet.**
+Tests: `tests/test_proxmox_host_checker.py` plays outages in a simulated house and lets AppDaemon or Home Assistant fail at every single step of a power cycle. At every step it also stops AppDaemon properly (`terminate()`, then the app's tasks are cancelled, as AppDaemon 4.5 does it) and restarts or crashes Home Assistant (helpers as it last saved them, every `last_changed` new, entities unavailable for a while, its start automations run). **Never test this repair on the real outlet.**

@@ -307,7 +307,7 @@ Keep custom names unit-suffixed and labels low, stable cardinality (never timest
 
 ## Dependencies
 
-- `providers/ha_provisioner` — creates HA helpers and scripts on startup; `HaAdminClient` gives ProtectHealthChecker entity discovery and config-entry reload; `HaDirectClient` gives ProxmoxHostChecker states that are not AppDaemon's copy
+- `providers/ha_provisioner` — creates HA helpers and scripts (and ProxmoxHostChecker's one automation) on startup; `HaAdminClient` gives ProtectHealthChecker entity discovery and config-entry reload; `HaDirectClient` gives ProxmoxHostChecker states that are not AppDaemon's copy
 - `providers/prometheus` — `PrometheusQueryClient` (ProxmoxHostChecker)
 - `providers/health_probes` — HTTP status/reachability probes, reexported by `shared/check_utils.py` for existing checker imports
 - `providers/alertmanager` — posts/resolves alerts in the cluster Alertmanager (controller, when `alertmanager_url_env` is set)
@@ -346,6 +346,7 @@ Keep custom names unit-suffixed and labels low, stable cardinality (never timest
 | `input_number.pve04_health_auto_repair_delay` | Helper | Waiting time in minutes (provisioned by ProxmoxHostChecker per `checker_id`, 10-120, default 15) |
 | `input_text.pve04_health_repair_record` | Helper | Attempts and the state of a running power cycle as compact JSON (provisioned by ProxmoxHostChecker per `checker_id`) |
 | `script.pve04_health_power_back_on` | Script | Switches the outlet back on if AppDaemon dies during a power cycle (provisioned by ProxmoxHostChecker per `checker_id`) |
+| `automation.pve04_health_power_back_on_after_restart` | Automation | Starts that script again when Home Assistant starts while the record says the power may be off (provisioned by ProxmoxHostChecker per `checker_id`) |
 
 ## Associated Cards
 
