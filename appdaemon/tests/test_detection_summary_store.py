@@ -201,3 +201,36 @@ def test_publish_wakes_waiters_even_if_the_disk_write_fails():
             store.publish_bundle("garage", _bundle("a6828bfe", 1000.0, 8))
         assert woken == [True]
         assert store.get_bundle_by_run_id("garage", "a6828bfe") is not None
+
+
+def test_consume_on_publish_consumes_a_run_when_it_publishes():
+    """OP1542: a run a notification passed over is consumed as if it had been sent."""
+    with TemporaryDirectory() as td:
+        store = _store(td)
+        store.consume_on_publish("garage", "527441c0")
+        store.publish_bundle("garage", _bundle("527441c0", 1000.0, 5))
+        store.publish_bundle("garage", _bundle("other", 1001.0, 1))
+
+        assert store.get_bundle_by_run_id("garage", "527441c0") is None
+        got = store.get_bundle_by_run_id("garage", "527441c0", include_consumed=True)
+        assert got is not None and got["consumed"] is True and got.get("consumed_at_utc")
+        assert store.get_best_bundle("garage", 0, 2000)["run_id"] == "other"
+        # Persisted like any consumed bundle.
+        reloaded = _store(td)
+        assert reloaded.get_bundle_by_run_id("garage", "527441c0") is None
+
+
+def test_consume_on_publish_of_a_published_run_consumes_it_now_and_is_bounded():
+    with TemporaryDirectory() as td:
+        store = _store(td, max_bundles_per_key=2)
+        store.publish_bundle("garage", _bundle("a6828bfe", 1000.0, 8))
+        store.consume_on_publish("garage", "a6828bfe")
+        assert store.get_bundle_by_run_id("garage", "a6828bfe") is None
+
+        for i in range(3):
+            store.consume_on_publish("garage", f"r{i}")
+        store.publish_bundle("garage", _bundle("r0", 1001.0, 1))  # evicted from the pending record
+        assert store.get_bundle_by_run_id("garage", "r0") is not None
+        store.consume_on_publish("front_door", "r9")
+        store.publish_bundle("garage", _bundle("r9", 1002.0, 1))  # pending is per bundle_key
+        assert store.get_bundle_by_run_id("garage", "r9") is not None

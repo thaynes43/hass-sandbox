@@ -520,17 +520,20 @@ class DoorNotify(hass.Hass):
         DoorNotify instance and the "garage" bundle), so the other door's
         notification may already have consumed this event's run (OP1249).
 
+        - unconsumed: usable.
         - this same door already sent it, or passed it over while it was still
           processing (OP1542): not usable. A run that this door's previous
           notification sent must not be sent again, even when it published after
           the next event began.
-        - otherwise unconsumed: usable.
         - attached to this notification (run_started during its window), or its
           capture was still running when this event began: it saw this event; usable.
           Capture time, not publish time: a slow run can publish after the next
           event begins although it only saw the previous one.
         - otherwise it belongs to an earlier event: not usable.
         """
+
+        if not bundle.get("consumed"):
+            return True
 
         def _log(msg: str) -> None:
             if not quiet:
@@ -539,8 +542,6 @@ class DoorNotify(hass.Hass):
         if self._door_already_sent_run(run_id, door_entity_id):
             _log(f"AI summary: run_id={run_id} already sent or passed over for {door_entity_id}; not reusing it")
             return False
-        if not bundle.get("consumed"):
-            return True
         if attached or self._seen_until(bundle) >= float(window_start_epoch):
             self.log(
                 f"AI summary: run_id={run_id} already consumed by another notification for this event; reusing it",
@@ -621,6 +622,13 @@ class DoorNotify(hass.Hass):
         """
         check = getattr(DETECTION_SUMMARY_STORE, "run_skipped", None)
         return bool(run_id and check is not None and check(bundle_key, run_id))
+
+    @staticmethod
+    def _consume_on_publish(bundle_key: str, run_id: str) -> None:
+        """Have the store consume run_id when it publishes (OP1542; no-op for a test double)."""
+        consume = getattr(DETECTION_SUMMARY_STORE, "consume_on_publish", None)
+        if consume is not None:
+            consume(bundle_key, run_id)
 
     def _find_event_run_bundle(
         self,
@@ -722,10 +730,12 @@ class DoorNotify(hass.Hass):
                             f"already published in this window",
                             level="INFO",
                         )
-                        # The passed-over run stays unconsumed when it publishes; this
-                        # door must not send it later as its latest run, for an event
-                        # it never saw (review of PR #581).
+                        # Treat the passed-over run as if this notification had sent it:
+                        # consumed when it publishes and recorded for this door, so no
+                        # later event of this door gets its picture, and the other door
+                        # reuses it only if it saw that door's event (review of PR #581).
                         self._record_run_sent(run_id, door_entity_id)
+                        self._consume_on_publish(bundle_key, run_id)
                         bundle, run_id, should_wait = published, published_run_id, False
                 if not bundle and should_wait:
                     timeout_s = self._ai_wait_timeout_s()

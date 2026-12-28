@@ -1460,7 +1460,45 @@ class TestSkippedRunDoesNotDelayTheAlert:
         with pytest.raises(_StopAtWindowWait):
             app._get_detection_summary(_et("10:14:55.00"), clock.t, door_entity_id=_WAGONEER)
         assert _logged(app, f"run_id={_RUN_SKIPPED} already sent or passed over for {_WAGONEER}")
-        assert store.get_bundle_by_run_id("garage", _RUN_SKIPPED) is not None  # still unconsumed
+        # Consumed on publish, exactly as if it had been waited for and sent.
+        assert store.get_bundle_by_run_id("garage", _RUN_SKIPPED) is None
+        assert store.get_bundle_by_run_id("garage", _RUN_SKIPPED, include_consumed=True) is not None
+
+    def test_passed_over_run_publishing_inside_the_next_window_is_not_sent(self, tmp_path, monkeypatch):
+        """Second advisory review of PR #581: the window search must not send it either.
+
+        The Wagoneer opens again at 10:10:05; 527441c0 (captured 10:09:05-10:09:27) publishes at
+        10:10:30, inside that window, but it never saw that event.
+        """
+
+        class _StopAtWindowWait(Exception):
+            pass
+
+        clock = _Clock(_et("10:03:08.03"))
+        store = _real_store(tmp_path, monkeypatch)
+        app = self._app(monkeypatch, clock)
+        at = self._at(clock)
+        self._replay_until_second_run(app, store, clock)
+        at("10:09:34.26", app._on_delay_expired, {"entity_id": _WAGONEER})
+        at("10:09:56.37", app._on_delay_expired, {"entity_id": _TESLA})
+        at(
+            "10:10:30.00",
+            store.publish_bundle,
+            "garage",
+            _garage_bundle(_RUN_SKIPPED, _et("10:10:30.00"), capture_ended=_et("10:09:27.05")),
+        )
+
+        def _stop(*a, **kw):
+            raise _StopAtWindowWait
+
+        monkeypatch.setattr(store, "wait_for_bundle", _stop)
+        clock.t = _et("10:15:35.00")
+        with pytest.raises(_StopAtWindowWait):
+            app._get_detection_summary(_et("10:10:00.00"), clock.t, door_entity_id=_WAGONEER)
+        # The Tesla's next event, too: the run was captured before that event began.
+        with pytest.raises(_StopAtWindowWait):
+            app._get_detection_summary(_et("10:10:00.00"), clock.t, door_entity_id=_TESLA)
+        assert len(app.sent_at) == 2 * len(_PHONES)  # only the two original pushes
 
     def test_published_run_captured_before_this_event_does_not_replace_the_latest_run(
         self, tmp_path, monkeypatch

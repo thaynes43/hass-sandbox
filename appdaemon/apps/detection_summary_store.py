@@ -60,6 +60,8 @@ class DetectionSummaryStore:
         # first. In memory only: waiters live in this process, and so do the run_ids
         # they wait for (OP1542).
         self._skipped_runs: dict[str, "OrderedDict[str, float]"] = {}
+        # bundle_key -> run_ids to mark consumed as soon as they publish (OP1542).
+        self._consume_on_publish: dict[str, "OrderedDict[str, float]"] = {}
         self._load()
 
     # --- persistence -----------------------------------------------------
@@ -99,6 +101,10 @@ class DetectionSummaryStore:
         bundle.setdefault("consumed", False)
 
         with self._cv:
+            pending = self._consume_on_publish.get(bundle_key)
+            if pending and pending.pop(str(bundle.get("run_id") or ""), None) is not None:
+                bundle["consumed"] = True
+                bundle["consumed_at_utc"] = _utc_iso(time.time())
             bundles = self._data.setdefault("bundles", {}).setdefault(bundle_key, [])
             bundles.append(bundle)
             # Keep newest first and cap length
@@ -267,6 +273,27 @@ class DetectionSummaryStore:
                         self._cv.notify_all()
                     return True
             return False
+
+    def consume_on_publish(self, bundle_key: str, run_id: str) -> None:
+        """
+        Mark run_id consumed now if it is published, else as soon as it publishes.
+
+        A consumer that passes over a run still processing (it sent another run
+        for the event instead) uses this, so the run is treated exactly as if that
+        consumer had waited for it and sent it (OP1542). Bounded per bundle_key,
+        memory only.
+        """
+        run_id = str(run_id or "")
+        if not run_id:
+            return
+        with self._cv:
+            if self.mark_consumed(bundle_key, run_id):
+                return
+            pending = self._consume_on_publish.setdefault(bundle_key, OrderedDict())
+            pending.pop(run_id, None)
+            pending[run_id] = time.time()
+            while len(pending) > self._config.max_bundles_per_key:
+                pending.popitem(last=False)
 
     def cleanup(self, retention_hours: float) -> None:
         """
