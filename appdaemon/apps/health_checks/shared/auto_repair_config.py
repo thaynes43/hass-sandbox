@@ -89,7 +89,13 @@ shipped inert.  Two things close it:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
 from typing import Any, Optional
+
+sys.path.append(str(Path(__file__).resolve().parents[3]))
+
+from providers.secrets import error_text  # noqa: E402
 
 #: States that mean "no usable reading", not a real value.
 UNAVAILABLE_STATES = ("unavailable", "unknown", "none", "")
@@ -285,7 +291,7 @@ class AutoRepairConfigMixin:
                     await self._add_local_entity(toggle_entity, "off")
         except Exception as exc:
             self.log(
-                f"Failed to provision auto-repair toggle: {exc!r}", level="ERROR"
+                f"Failed to provision auto-repair toggle: {error_text(exc)}", level="ERROR"
             )
 
         delay_entity = self._auto_repair_delay_entity()
@@ -319,7 +325,7 @@ class AutoRepairConfigMixin:
                     )
         except Exception as exc:
             self.log(
-                f"Failed to provision auto-repair delay: {exc!r}", level="ERROR"
+                f"Failed to provision auto-repair delay: {error_text(exc)}", level="ERROR"
             )
 
     async def _add_local_entity(self, entity_id: str, state: Any) -> None:

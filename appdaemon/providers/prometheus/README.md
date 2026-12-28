@@ -26,4 +26,4 @@ The app passes the address from an environment variable (`prometheus_url_env: PR
 
 ## Dependencies
 
-- `aiohttp`, `providers.secrets` (`redact_url`)
+- `aiohttp`, `providers.secrets` (`error_text`)

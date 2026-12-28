@@ -11,6 +11,8 @@ import re
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
+import aiohttp
+
 
 def resolve_secret(env_var_name: str) -> str:
     """Resolve a secret from an environment variable.
@@ -67,6 +69,21 @@ def optional_health_url(args: dict[str, Any], key: str, log: Callable[..., Any])
         # Never fall back to an inline target when an explicit pointer failed.
         log(f"{key}_env is unset or empty. Disabling this endpoint.", level="WARNING")
         return ""
+
+
+def error_text(exc: BaseException) -> str:
+    """What may be logged or shown about an error that a request may have caused.
+
+    Of a network error only the kind and the HTTP status: its text names the address, also the
+    resolved one, and ``repr()`` of an aiohttp error shows the headers of the request with the token
+    in them. Any other error keeps its text.
+    """
+    name = type(exc).__name__
+    if status := getattr(exc, "status", None):
+        return f"{name}, HTTP {status}"
+    if isinstance(exc, (aiohttp.ClientError, OSError, UnicodeError)) or not str(exc):
+        return name
+    return f"{name}: {exc}"
 
 
 def redact_url(message: Any, url: str) -> str:

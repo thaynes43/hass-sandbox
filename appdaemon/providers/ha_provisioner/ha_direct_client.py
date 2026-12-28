@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 import aiohttp
 
-from providers.secrets import redact_url
+from providers.secrets import error_text
 
 from .ha_rest_client import HaRestClient
 
@@ -38,9 +38,9 @@ class HaDirectClient:
             # A 404 that is not JSON comes from something in between, not from Home Assistant.
             if exc.status == 404 and not isinstance(exc, aiohttp.ContentTypeError):
                 return None
-            raise self._error(exc) from exc
+            raise HaDirectError(error_text(exc)) from None
         except Exception as exc:
-            raise self._error(exc) from exc
+            raise HaDirectError(error_text(exc)) from None
         if not isinstance(state, dict) or "state" not in state:
             raise HaDirectError("unexpected answer")
         return state
@@ -54,14 +54,9 @@ class HaDirectClient:
         try:
             await self._ask("post", f"/api/services/{service}", json=data)
         except Exception as exc:
-            raise self._error(exc) from exc
+            raise HaDirectError(error_text(exc)) from None
 
     async def _ask(self, method: str, path: str, **kwargs: Any) -> Any:
         timeout = aiohttp.ClientTimeout(total=self._timeout_s)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             return await getattr(HaRestClient(self._url, self._token, session=session), method)(path, **kwargs)
-
-    def _error(self, exc: Exception) -> HaDirectError:
-        if isinstance(exc, aiohttp.ClientResponseError):
-            return HaDirectError(f"HTTP {exc.status}")
-        return HaDirectError(f"{type(exc).__name__}: {redact_url(exc, self._url)}")

@@ -60,7 +60,7 @@ from health_checks.checker_apps.proxmox_host_checker.rules import (
 )
 from providers.ha_provisioner import HaAdminClient, HaDirectClient, HaDirectError, HAProvisioner
 from providers.prometheus import PrometheusQueryClient, PrometheusQueryError, Series
-from providers.secrets import optional_health_url
+from providers.secrets import error_text, optional_health_url
 from shared.auto_repair_config import REPAIR_IDLE, REPAIR_PENDING, REPAIR_SUCCESS, AutoRepairConfigMixin
 from shared.switch_power_cycle import (
     MISSING_ENTITY_NOTE,
@@ -140,7 +140,7 @@ class _Outlet:
         try:
             await self._app.call_service("switch/turn_on", entity_id=self._entity_id)
         except Exception as exc:
-            self.log(f"Nor over AppDaemon's connection: {exc!r}", level="WARNING")
+            self.log(f"Nor over AppDaemon's connection: {error_text(exc)}", level="WARNING")
 
     async def turn_off(self) -> None:
         await self._ha.call_service("switch/turn_off", entity_id=self._entity_id)
@@ -277,7 +277,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
         try:
             await asyncio.wait_for(self._provision_auto_repair_helpers(self._provisioner), HA_LIMIT_S)
         except Exception as exc:
-            self.log(f"Could not look for the auto-repair helpers: {exc!r}", level="WARNING")
+            self.log(f"Could not look for the auto-repair helpers: {error_text(exc)}", level="WARNING")
 
     async def _provision(self) -> None:
         """The record and the safety script. Tried again in every round until both are there."""
@@ -298,7 +298,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
                 )
             self._provisioned = True
         except Exception as exc:
-            self.log(f"Could not prepare the repair in Home Assistant: {exc!r}", level="WARNING")
+            self.log(f"Could not prepare the repair in Home Assistant: {error_text(exc)}", level="WARNING")
 
     def _safety_script(self) -> Dict[str, Any]:
         return {
@@ -745,7 +745,7 @@ class ProxmoxHostChecker(AutoRepairConfigMixin, hass.Hass):
             self.log(f"Reloading the integration of {self._switch}", level="WARNING")
             await asyncio.wait_for(self._admin.reload_config_entry(entry), 2 * HA_LIMIT_S)
         except Exception as exc:
-            self.log(f"Could not reload the integration of {self._switch}: {exc!r}", level="ERROR")
+            self.log(f"Could not reload the integration of {self._switch}: {error_text(exc)}", level="ERROR")
 
     # ------------------------------------------------------------------
     # What the controller gets

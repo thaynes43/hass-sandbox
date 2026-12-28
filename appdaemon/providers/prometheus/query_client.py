@@ -17,7 +17,7 @@ from typing import Any, List, Mapping, Tuple
 
 import aiohttp
 
-from providers.secrets import redact_url
+from providers.secrets import error_text
 
 logger = logging.getLogger(__name__)
 
@@ -49,9 +49,7 @@ class PrometheusQueryClient:
         except PrometheusQueryError:
             raise
         except Exception as exc:
-            raise PrometheusQueryError(
-                f"no answer ({type(exc).__name__}: {redact_url(exc, self._base_url)})"
-            ) from exc
+            raise PrometheusQueryError(f"no answer ({error_text(exc)})") from None
         found = self._series(answer)
         logger.debug("Prometheus: %d series for %s", len(found), selector)
         return found

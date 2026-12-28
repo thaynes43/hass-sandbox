@@ -4,11 +4,12 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import aiohttp
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from providers.secrets import redact_url, resolve_arg_secret
+from providers.secrets import error_text, redact_url, resolve_arg_secret
 
 
 def test_resolve_arg_secret_prefers_env_pointer():
@@ -76,3 +77,18 @@ def test_redact_url_handles_malformed_endpoint_without_losing_diagnostic():
     assert "Invalid IPv6 URL" in result
     assert "malformed.example.test" not in result
     assert "/private" not in result
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (ConnectionRefusedError("cannot connect to 192.0.2.7:8123"), "ConnectionRefusedError"),
+        (aiohttp.ClientConnectionError("cannot connect to ha.test"), "ClientConnectionError"),
+        (TimeoutError(), "TimeoutError"),
+        (UnicodeEncodeError("ascii", "Bearer tok-123", 7, 8, "no"), "UnicodeEncodeError"),
+        (aiohttp.ClientResponseError(None, (), status=401, message="no"), "ClientResponseError, HTTP 401"),
+        (RuntimeError("the helper has no name"), "RuntimeError: the helper has no name"),
+    ],
+)
+def test_error_text_keeps_what_is_safe_to_log(error, text):
+    assert error_text(error) == text
