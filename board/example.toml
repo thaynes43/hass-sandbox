@@ -4,6 +4,7 @@
 zone = "America/New_York"
 quiet = [22:00:00, 06:00:00]        # the board sleeps
 fun = ["riddle", "drawings", "messages"]   # what a surprise may come from
+weather_times = [[07:00:00, 08:30:00], [15:00:00, 16:30:00]]   # when somebody looks for the weather. It hangs there for 20 minutes
 
 [home_assistant]
 address = "http://home-assistant:8123"
@@ -18,11 +19,19 @@ old_library = "sensor.old_board_settings"
 entity = "calendar.family"
 name = "Family"
 gives = ["agenda", "today", "reminder", "birthday", "sleeps"]
+# count_to = ["birthday", "party", "vacation"]   # "3 sleeps until ..." for these, and for each title with an exclamation mark at its end
 
 [calendars.chores]
 entity = "calendar.chores"
 name = "Chores"
 gives = ["agenda", "reminder"]
+days = 2                            # so far ahead the agenda looks. Without it a week
+
+[calendars.holidays]
+entity = "calendar.holidays"
+name = "Holidays"
+gives = ["today", "sleeps"]
+count_to = ["Halloween", "Thanksgiving", "New Year's Day"]
 
 [school]
 calendar = "family"

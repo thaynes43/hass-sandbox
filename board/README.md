@@ -32,12 +32,16 @@ a reminder gets past it.
 
 - What was interrupted comes back with the rest of its time if that is two minutes or more. What came by itself and was there
   for three quarters of its time was seen, and does not come back. The most important comes first, then the latest.
+- What takes turns comes back once, not after each interruption, and a saved message not at all. The clock has the board instead. Only a
+  riddle comes back until its answer was there.
 - It comes back as it is then and not as it was.
 - Time counts only while a card really hangs on an awake board. Drawing it again gives no more time, and a program that stood
   still uses nothing up.
 - Each card has an end. After it, it is not shown, wherever it waits.
-- Nothing from a list comes twice in a day, and nothing comes again before all of the list has been there.
+- Nothing from a list comes twice in a day, and nothing comes again before all of the list has been there. What a person sent counts too.
 - By itself nothing interrupts a card in its first minute. A person may.
+- The clock and a reminder do not turn to the next minute, and the clock does not come, if something else follows within half a minute. A
+  board may lose what comes so soon after.
 - While the board sleeps nothing is asked, made or used up. What people sent is there in the morning. What was to
   stay for the day is not.
 - A source rests from the end of its last card. The one that has waited longest comes first. If somebody only looks at a card, that is
@@ -66,16 +70,16 @@ that in. It only asks. Of what gives no answer the house keeps what it knew, but
 | Source | What it shows | When |
 |---|---|---|
 | Clock | the month with today in it, the date and the time | when nobody else wants the board |
-| Weather | the sky, now, high and low, wind, humidity, and when rain or snow comes | at breakfast and after school |
-| Agenda | the next events of a calendar, as many as fit, and how many more | takes turns |
+| Weather | the sky, now, high and low, wind, humidity, and when rain or snow comes | at breakfast and after school, or at the times of the house (`weather_times`) |
+| Agenda | the next events of a calendar, as many as fit, and how many more that day or later. It looks a week ahead, or as many `days` as the calendar says | takes turns |
 | Birthday | a cake with a candle for each year, confetti, a short name as high as the board, balloons | four times on the day, from breakfast on |
-| Sleeps | how many nights until a birthday, a party, a vacation, or any event with an exclamation mark at its end | each once a day, up to three weeks before |
+| Sleeps | how many nights until a birthday, a party, a vacation, or what else its calendar counts to (`count_to`), and until any event with an exclamation mark at its end | each once a day, up to three weeks before |
 | Today | what else belongs to the whole day | once, on the day |
-| Reminder | what starts within half an hour. What starts together is one card | once, over all others |
+| Reminder | what starts within half an hour. What starts together is one card, also from two calendars | half an hour before and ten minutes before, over all others |
 | Riddle | a riddle of our own list. The answer comes after two thirds of its time, and the card says when | takes turns |
 | Quote | a sentence from an old book, with who wrote it. The same one in the morning and in the afternoon | takes turns |
 | School day | when to leave, the main dish at lunch, what to wear, what the day brings. A day off with its reason and the day when school begins again. An early release | until it is time to leave, and in the evening for tomorrow |
-| Shelf | saved messages or pictures, the one not seen for the longest time first | takes turns |
+| Shelf | saved messages or pictures that may come by themselves, the one not seen for the longest time first | takes turns |
 | AI messages, AI pictures | something new about a topic of the house or an idea that somebody saved | takes turns, when one is ready |
 | Drawings | 51 drawings of our own, those that fit the month | takes turns |
 
@@ -159,7 +163,8 @@ still true, so such a card is taken down, waits, and comes back with the rest of
 again every ten seconds.
 
 **In the shadow** it also writes down what the old program shows (`old` in the plan), so that a day of both can be laid side by side. The
-saved messages of the old one are taken over again and again (`old_library`), and the old one is not changed.
+saved messages of the old one are taken over again and again (`old_library`), and the old one is not changed. Of these only messages with
+three stars or more come by themselves, as there. The others and all pictures wait on the shelf for somebody who wants to see them.
 
 ### How the panel asks
 
@@ -183,7 +188,7 @@ JSON over HTTP, each request with `Authorization: Bearer …`. Only `/healthz` n
 | `GET /v1/ai/made?number=1` | `working`, or the `piece`, or in `why_not` why there is none. It hangs nowhere until somebody sends it |
 | `POST /v1/ai/stop` | `number`: nobody waits for it any more |
 | `POST /v1/ai/keep`, `/v1/ai/forget` | `kind` and `idea`. `by_itself` is whether the idea also has its turn when nobody asks |
-| `POST /v1/shelf/put`, `/v1/shelf/take` | saves something under a `key`, or takes it away. `was` is the thing that the person saw there, or null for a new one |
+| `POST /v1/shelf/put`, `/v1/shelf/take` | saves something under a `key`, or takes it away. `was` is the thing that the person saw there, or null for a new one. `by_itself` is whether it has its turns, and without it it has |
 
 After each `POST` the answer is the board as it is then, with the number or the ideas if it was about these. What cannot be done has a reason in `why_not` that one can show to a person.
 409 also means that somebody else was faster, so two displays never undo each other.

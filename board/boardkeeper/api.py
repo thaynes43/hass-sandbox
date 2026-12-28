@@ -107,7 +107,8 @@ class Api:
         return {"hung": [_hung(one, day) for one in self.keeper.store.hung(who, day, day + timedelta(days=1))]}
 
     def shelf(self) -> _Told:
-        return {"things": [{"key": thing.key, "title": thing.title, "cells": thing.cells} for thing in self.keeper.store.shelf()]}
+        return {"things": [
+            {"key": thing.key, "title": thing.title, "cells": thing.cells, "by_itself": thing.by_itself} for thing in self.keeper.store.shelf()]}  # fmt: skip
 
     def ai(self) -> _Told:
         """What people can ask the AI for, how many requests they have left today, and their ideas, the newest first."""
@@ -137,7 +138,8 @@ class Api:
     def put(self, told: _Told) -> None:
         made, title = _made(told)
         key, was = _ours(told), told["was"]
-        self.keeper.put(Thing(key, title, made), None if was is None else Thing(key, _word(was, "title"), cells(was["cells"])))
+        there = None if was is None else Thing(key, _word(was, "title"), cells(was["cells"]), _by_itself(was))
+        self.keeper.put(Thing(key, title, made, _by_itself(told)), there)
 
     def keep(self, told: _Told) -> _Told:
         by_itself = told.get("by_itself")
@@ -258,6 +260,11 @@ def _word(told: Mapping[str, Any], name: str) -> str:
     if not isinstance(word, str) or not word.strip() or len(word) > 1000:
         raise _Wrong(name)
     return word
+
+
+def _by_itself(told: _Told) -> bool:
+    """Who does not say it wants the thing to have its turns."""
+    return "by_itself" not in told or _yes_or_no(told, "by_itself")
 
 
 def _yes_or_no(told: _Told, name: str) -> bool:

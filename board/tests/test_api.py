@@ -182,7 +182,7 @@ def test_the_quiet_hours(panel: Panel) -> None:
 
 def test_the_shelf(panel: Panel) -> None:
     assert panel.tell("/v1/shelf/put", key="a", words="Be kind", was=None)[0] == 200
-    assert panel.ask("/v1/shelf") == {"things": [{"key": "a", "title": "Be kind", "cells": [list(row) for row in words("Be kind")]}]}
+    assert panel.ask("/v1/shelf") == {"things": [{"key": "a", "title": "Be kind", "cells": [list(row) for row in words("Be kind")], "by_itself": True}]}
     theirs = 409, {"why_not": "This one is kept by the other program. Change it there."}
     assert panel.tell("/v1/shelf/take", key="old 1") == theirs == panel.tell("/v1/shelf/put", key="old 1", words="Be kind", was=None)
     seen = panel.ask("/v1/shelf")["things"][0]
@@ -191,6 +191,12 @@ def test_the_shelf(panel: Panel) -> None:
     faster = panel.tell("/v1/shelf/put", key="a", words="Be quick", was=seen)
     assert faster[0] == 409 and "Somebody else" in faster[1]["why_not"] and panel.ask("/v1/shelf")["things"][0]["title"] == "Be brave"
     assert panel.tell("/v1/shelf/put", key="a", words="Be quick", was=None)[0] == 409
+    seen = panel.ask("/v1/shelf")["things"][0]
+    assert panel.tell("/v1/shelf/put", key="a", words="Be brave", was=seen, by_itself=False)[0] == 200
+    assert not panel.ask("/v1/shelf")["things"][0]["by_itself"]
+    assert panel.tell("/v1/shelf/put", key="a", words="Be quick", was=seen)[0] == 409  # somebody has changed only that
+    assert panel.tell("/v1/shelf/put", key="a", words="Be quick", was=panel.ask("/v1/shelf")["things"][0], by_itself=False)[0] == 200
+    assert panel.tell("/v1/shelf/put", key="b", words="Hi", was=None, by_itself="no")[0] == 400
     panel.tell("/v1/shelf/take", key="a")
     assert panel.ask("/v1/shelf") == {"things": []}
     assert panel.tell("/v1/shelf/put", key="a", words="Be quick", was={"title": "Be brave", "cells": words("Be brave")})[0] == 409  # it is gone

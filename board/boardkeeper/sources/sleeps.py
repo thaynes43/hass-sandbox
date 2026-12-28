@@ -12,7 +12,8 @@ from boardkeeper.house import House
 from boardkeeper.sources.birthday import TO_DO, birthday
 from boardkeeper.sources.calendar import two_lines
 
-#: An event with one of these words is worth counting for, and so is each one with an exclamation mark at its end.
+#: An event with one of these words is worth counting for, if its calendar has none of its own, and so is each one with an exclamation mark at
+#: its end.
 WORDS = ("BIRTHDAY", "PARTY", "VACATION")
 #: What does not take place, nobody waits for.
 _OFF = re.compile(r"\b(?:NO|NOT|CANCEL\w*|POSTPONED|MOVED|(?:IS|CALLED) OFF)\b")
@@ -22,7 +23,7 @@ MOST = 21
 
 class Sleeps:
     def __init__(self, house: House, calendar: str, words: Sequence[str] = WORDS) -> None:
-        self.house, self.calendar, self.words = house, calendar, words
+        self.house, self.calendar, self.words = house, calendar, [f" {' '.join(plain(word).split())} " for word in words]
         self.key, self.name = f"sleeps {calendar}", "Sleeps"
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
@@ -52,7 +53,8 @@ class Sleeps:
         said = [word.strip("!?.,:;()") for word in plain(title).split()]
         if not any(said) or _OFF.search(plain(title)):
             return False
-        return title.rstrip().endswith("!") or (not set(self.words).isdisjoint(said) and said[0].lower() not in TO_DO)
+        there = f" {' '.join(said)} "
+        return title.rstrip().endswith("!") or (any(word in there for word in self.words) and said[0].lower() not in TO_DO)
 
 
 def _sleeps(number: int) -> str:

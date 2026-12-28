@@ -130,7 +130,7 @@ def _agenda(rows: list[str], today: date) -> Iterator[Said]:
             if title:
                 yield Said(title, day, at)
             title, at = line["title"], _time(line) if line["hour"] else None
-            if re.fullmatch(r"\+\d+ MORE", title):
+            if re.fullmatch(r"\+\d+ (?:MORE(?:, \+\d+ LATER)?|ON LATER DAYS)", title):
                 return
     if title:
         yield Said(title, day, at)

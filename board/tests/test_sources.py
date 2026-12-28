@@ -23,7 +23,7 @@ from boardkeeper.sources.school import School
 from boardkeeper.sources.shelf import Shelf, Thing, longest_ago
 from boardkeeper.sources.sleeps import Sleeps
 from boardkeeper.sources.weather import Weather as WeatherSource
-from tests.day import MORNING, Day, message
+from tests.day import MORNING, Day, Told, message
 from tests.test_flaps import rows
 
 HOUR = timedelta(hours=1)
@@ -35,7 +35,7 @@ MAKERS: list[Callable[[House], Source]] = [
     WeatherSource,
     lambda house: Agenda(house, "family", "Family"),
     lambda house: Today(house, "family", "Family"),
-    lambda house: Reminder(house, "family", "Family"),
+    lambda house: Reminder(house, "family"),
     lambda house: Shelf("messages", "Messages", lambda: THINGS),
     lambda house: Drawings(),
     lambda house: Riddle(),
@@ -136,6 +136,22 @@ def test_what_does_not_fit_is_counted() -> None:
     assert said(Agenda(house, "family", "Family"), MORNING)[-1] == "12PM.EVENT.5"
 
 
+def test_what_is_on_a_later_day_is_not_counted_for_today() -> None:
+    """"+8 more" under TODAY would say that there are eight more today."""
+    later = [event(f"Zoo {number}", MORNING + (24 + number) * HOUR) for number in range(3)]
+    house = family(*(event(f"Event {number}", MORNING + number * HOUR) for number in range(1, 5)), *later)
+    assert said(Agenda(house, "family", "Family"), MORNING)[-2:] == ["11AM.EVENT.4", "+3.ON.LATER.DAYS"]
+    house = family(*(event(f"Event {number}", MORNING + number * HOUR) for number in range(1, 7)), *later)
+    assert said(Agenda(house, "family", "Family"), MORNING)[-2:] == ["11AM.EVENT.4", "+2.MORE,.+3.LATER"]
+
+
+def test_rather_a_title_made_shorter_than_an_empty_line() -> None:
+    tour, fair = event("Tour of the chocolate factory", MORNING + 9 * HOUR), event("Neighborhood pancake breakfast", MORNING + 25 * HOUR)
+    house = family(tour, fair, event("Chess", MORNING + 50 * HOUR))
+    assert said(Agenda(house, "family", "Family"), MORNING) == ["TODAY", "4PM.TOUR.OF.THE", "CHOCOLATE.FACTORY", "TOMORROW", "8AM.NEIGHBORHOOD,,", "+1.ON.LATER.DAYS"]
+    assert said(Agenda(family(tour, fair), "family", "Family"), MORNING)[3:] == ["TOMORROW", "8AM.NEIGHBORHOOD", "PANCAKE.BREAKFAST"]
+
+
 def test_only_the_next_days() -> None:
     house = family(event("Far away", MORNING + timedelta(days=8)))
     assert said(Agenda(house, "family", "Family"), MORNING) == []
@@ -154,14 +170,14 @@ def test_a_title_of_more_than_one_line_is_one_title() -> None:
     house = family(event("Dinner\nat the lake", MORNING + HOUR / 2), event("Chess", MORNING + 2 * HOUR), event("Book\r\nfair", MIDNIGHT, 24 * HOUR, all_day=True))
     assert said(Agenda(house, "family", "Family"), MORNING) == ["TODAY", "BOOK.FAIR", "7:30AM.DINNER.AT.THE", "LAKE", "9AM.CHESS"]
     assert said(Today(house, "family", "Family"), MORNING) == ["TODAY", "BOOK.FAIR"]
-    assert said(Reminder(house, "family", "Family"), MORNING)[1] == "o.DINNER.AT.THE.LAKE.o"
+    assert said(Reminder(house, "family"), MORNING)[1] == "o.DINNER.AT.THE.LAKE.o"
 
 
 def test_an_event_that_is_there_twice_is_told_once() -> None:
     swimming, chess = event("Swimming", MORNING + HOUR), event("Chess", MORNING + 2 * HOUR)
     assert said(Agenda(family(swimming, swimming, chess), "family", "Family"), MORNING) == ["TODAY", "8AM.SWIMMING", "9AM.CHESS"]
     assert said(Agenda(family(swimming, swimming), "family", "Family"), MORNING)[0] == "SWIMMING"
-    assert said(Reminder(family(swimming, swimming), "family", "Family"), MORNING + HOUR / 2)[1] == "o......SWIMMING......o"
+    assert said(Reminder(family(swimming, swimming), "family"), MORNING + HOUR / 2)[1] == "o......SWIMMING......o"
     fair = event("Book fair", MIDNIGHT, 24 * HOUR, all_day=True)
     assert said(Today(family(fair, fair), "family", "Family"), MORNING) == ["TODAY", "BOOK.FAIR"]
 
@@ -182,36 +198,64 @@ def test_signs_that_the_board_does_not_have() -> None:
 @pytest.mark.parametrize("later", [0, 1, 20])
 def test_a_look_at_a_reminder_before_its_time_does_not_use_it_up(later: float) -> None:
     house = family(event("Chess", MORNING + 3 * HOUR))
-    day = Day([Clock(), Reminder(house, "family", "Family")])
+    day = Day([Clock(), Reminder(house, "family")])
     day.run(5)
     coming = [state.shown.card for state in ahead(day.state, MORNING + 4 * HOUR, day.awake, day.sources, {}) if state.shown]
     day.state = show(day.state, next(card for card in coming if card.level is Level.REMINDER))
     day.look(day.now + timedelta(seconds=later))
     day.run(3 * 60)
-    assert [round(minute) for minute, key, _ in day.went_up if key and key.startswith("reminder")] == [150]
+    assert [round(minute) for minute, key, _ in day.went_up if key and key.startswith("reminder")] == [150, 170]
 
 
-def test_a_reminder_counts_the_minutes_and_comes_once() -> None:
+def test_a_reminder_counts_the_minutes_and_comes_twice() -> None:
     house = family(event("Chess club", MORNING + HOUR), event("Zoo", MIDNIGHT + 24 * HOUR, all_day=True))
-    day = Day([Clock(), Reminder(house, "family", "Family")])
+    day = Day([Clock(), Reminder(house, "family")])
     assert day.run(29.75) == "clock"
     day.run(0.25)
     assert day.state.shown and day.state.shown.card.title == "Chess club" and day.state.shown.card.about == "At 8:00 AM"
     assert rows(day.state.cells)[4] == "o.....IN.30.MIN......o"
     day.run(2)
     assert rows(day.state.cells)[4] == "o.....IN.28.MIN......o"
-    assert day.run(4) == "clock" and day.run(60) == "clock"
+    assert day.run(4) == "clock" and day.run(13.75) == "clock"
+    day.run(0.25)
+    assert day.minute == 50 and rows(day.state.cells)[1:5] == ["o.....CHESS.CLUB.....o", "o....................o", "o.....AT.8:00.AM.....o", "o.....IN.10.MIN......o"]
+    assert day.run(4.75) != "clock" and day.run(0.25) == "clock" and day.run(60) == "clock"
+
+
+@pytest.mark.parametrize("known, ups", [(31, [31, 50]), (46, [46, 50]), (51, [51]), (58, [58])])
+def test_an_event_that_somebody_enters_late_has_what_is_left_of_its_reminders(known: float, ups: list[int]) -> None:
+    house = family()
+    day = Day([Clock(), Reminder(house, "family")])
+    day.run(known)
+    house.calendars = {"family": (event("Chess club", MORNING + HOUR),)}
+    day.run(90 - known)
+    assert [round(minute) for minute, key, _ in day.went_up if key and key.startswith("reminder")] == ups
+
+
+def test_what_starts_together_in_two_calendars_is_one_reminder_also_if_one_was_not_read_yet() -> None:
+    house = House(calendars={"family": (event("Chess club", MORNING + HOUR / 4),)}, unread=frozenset({"chores"}))
+    reminder = Reminder(house, "family", "chores")
+    card = reminder.offer(MORNING, {})
+    assert card and card.title == "Chess club" and reminder.draw(card, MORNING, timedelta(0))
+    with pytest.raises(Unread):  # perhaps it is in the other one
+        reminder.draw(replace(card, key="reminder of something else"), MORNING, timedelta(0))
+    house.calendars, house.unread = {**house.calendars, "chores": (event("Water the plants", MORNING + HOUR / 4),)}, frozenset()
+    card = reminder.offer(MORNING, {})
+    assert card and card.title == "Chess club · Water the plants"
+    house.calendars = {**house.calendars, "chores": (event("Chess club", MORNING + HOUR / 4, 3 * HOUR),)}  # somebody entered it in both
+    assert said(reminder, MORNING)[1] == "o.....CHESS.CLUB.....o"
+    assert reminder.draw(replace(card, key="reminder of something else"), MORNING, timedelta(0)) is None
 
 
 def test_no_word_in_a_title_is_taken_for_a_mark_of_the_program() -> None:
-    day = Day([Clock(), Reminder(family(event("Film shown outside", MORNING + HOUR)), "family", "Family")])
+    day = Day([Clock(), Reminder(family(event("Film shown outside", MORNING + HOUR)), "family")])
     assert "Film shown outside" in str(day.run(30))
     assert day.run(4.75) != "clock" and day.run(60) == "clock"
 
 
 def test_a_reminder_of_an_event_that_was_moved_goes_and_comes_again_at_its_time() -> None:
     house = family(event("Chess club", MORNING + HOUR))
-    day = Day([Clock(), Reminder(house, "family", "Family")])
+    day = Day([Clock(), Reminder(house, "family")])
     day.run(31)
     house.calendars = {"family": (event("Chess club", MORNING + 3 * HOUR),)}
     assert day.run(0.25) == "clock"
@@ -221,11 +265,11 @@ def test_a_reminder_of_an_event_that_was_moved_goes_and_comes_again_at_its_time(
 
 def test_what_starts_together_is_one_reminder_and_the_next_one_is_not_forgotten() -> None:
     house = family(event("Chess club", MORNING + HOUR), event("Piano", MORNING + HOUR), event("Bus", MORNING + HOUR + timedelta(minutes=10)))
-    day = Day([Clock(), Reminder(house, "family", "Family")])
+    day = Day([Clock(), Reminder(house, "family")])
     day.run(31)
     assert day.state.shown and day.state.shown.card.title == "Chess club · Piano"
     day.run(35)
-    assert [round(minute) for minute, _, _ in day.went_up] == [0, 30, 35, 40, 45]
+    assert [round(minute) for minute, _, _ in day.went_up] == [0, 30, 35, 40, 45, 50, 55, 60, 65]
 
 
 def test_what_belongs_to_the_whole_day_is_shown_on_its_day_and_not_only_before() -> None:
@@ -257,7 +301,7 @@ def test_a_long_title_gets_the_room_of_the_columns_then_a_second_line_and_only_t
 
 def test_a_reminder_rather_loses_its_empty_line_than_a_word() -> None:
     house = family(event("Library books and gym shoes", MORNING + HOUR / 2))
-    assert said(Reminder(house, "family", "Family"), MORNING) == [
+    assert said(Reminder(house, "family"), MORNING) == [
         "o" * 22, "o...LIBRARY.BOOKS....o", "o...AND.GYM.SHOES....o", "o.....AT.7:30.AM.....o", "o.....IN.30.MIN......o", "o" * 22]
 
 
@@ -265,7 +309,7 @@ def test_an_hour_in_the_day_is_no_birthday_and_a_birthday_does_not_start_soon() 
     house = family(event("Chess club", MORNING - HOUR, 3 * HOUR), event("Grandpa’s birthday", MIDNIGHT + 24 * HOUR, 24 * HOUR, all_day=True))
     assert said(Today(house, "family", "Family"), MORNING) == []
     assert said(Today(family(event("Chess club", MORNING)), "family", "Family"), MORNING + HOUR / 10) == []  # it has only just begun
-    assert said(Reminder(house, "family", "Family"), MIDNIGHT + 24 * HOUR - HOUR / 4) == []
+    assert said(Reminder(house, "family"), MIDNIGHT + 24 * HOUR - HOUR / 4) == []
 
 
 def test_a_calendar_comes_again_only_after_its_rest() -> None:
@@ -412,6 +456,48 @@ def test_what_somebody_looked_at_counts_as_seen_and_is_drawn_as_it_is_on_the_she
     assert day.state.shown and day.state.shown.card.source == "pictures" and day.state.shown.card.key != card.key
 
 
+def test_a_riddle_comes_back_until_its_answer_was_there() -> None:
+    buses = [Told(f"bus {minute}", Level.REMINDER, 5, between=(minute, 90)) for minute in (13, 21, 29)]
+    day = Day([Clock(), Riddle((("What has keys and no door?", "A piano"),)), *buses])
+    day.run(37.5)
+    assert [round(minute) for minute, key, _ in day.went_up if key and key.startswith("riddle")] == [10, 18, 26, 34]
+    assert "PIANO" in "".join(rows(day.state.cells))
+
+
+def test_what_only_takes_turns_comes_back_once() -> None:
+    for source in (Drawings(), Quote(), Agenda(family(event("Chess club", MORNING + HOUR)), "family", "Family"), Sleeps(family(event("Lake party!", MORNING + 48 * HOUR)), "family")):
+        card = source.offer(MORNING, {})
+        assert card and card.returns == 1
+
+
+def test_a_saved_message_that_was_interrupted_does_not_come_back_the_same_day() -> None:
+    """It would look as if the board had nothing else to say. The clock has the time that is left."""
+    things = [Thing("one", "Be kind", words("Be kind")), Thing("two", "Be brave", words("Be brave"))]
+    weather = Told("weather", Level.ITS_TIME, 20, between=(25, 60))
+    day = Day([Clock(), weather, Shelf("messages", "Messages", lambda: things, returns=0)], {"messages": Setting(rest=2 * HOUR)})
+    day.run(12 * 60)
+    ups = [(round(minute), str(key).split()[0]) for minute, key, _ in day.went_up]
+    assert ups == [(0, "clock"), (10, "messages"), (25, "weather"), (45, "clock"), (145, "messages"), (175, "clock")]
+    assert len({key for _, key, _ in day.went_up}) == 4
+
+
+def test_what_shall_not_come_by_itself_waits_for_somebody() -> None:
+    things = [replace(thing, by_itself=thing.key == "two") for thing in THINGS]
+    day = Day([Clock(), Shelf("pictures", "Pictures", lambda: things)], {"pictures": Setting(minutes=10)})
+    assert day.run(15) == "pictures two"
+    day.run(20 * 60)
+    assert {key for _, key, _ in day.went_up} == {"clock", "pictures two"}
+    assert Shelf("pictures", "Pictures", lambda: [replace(THINGS[0], by_itself=False)]).offer(MORNING, {}) is None  # for a surprise neither
+
+
+def test_what_shall_not_come_by_itself_any_more_leaves_the_board() -> None:
+    things = [THINGS[0]]
+    day = Day([Clock(), Shelf("pictures", "Pictures", lambda: things)])
+    assert day.run(15) == "pictures one"
+    things[:] = [replace(THINGS[0], by_itself=False)]
+    assert day.run(0.25) == "clock"
+
+
 def test_what_is_taken_off_the_shelf_leaves_the_board() -> None:
     things = [THINGS[0]]
     day = Day([Clock(), Shelf("pictures", "Pictures", lambda: things)])
@@ -421,7 +507,7 @@ def test_what_is_taken_off_the_shelf_leaves_the_board() -> None:
 
 
 @pytest.mark.parametrize("source, about", [
-    (lambda house: Agenda(house, "family", "Family"), "family"), (lambda house: Today(house, "family", "Family"), "family"), (lambda house: Reminder(house, "family", "Family"), "family"),
+    (lambda house: Agenda(house, "family", "Family"), "family"), (lambda house: Today(house, "family", "Family"), "family"), (lambda house: Reminder(house, "family"), "family"),
     (lambda house: Birthday(house, "family", "Family"), "family"), (lambda house: Sleeps(house, "family"), "family"), (WeatherSource, "weather")])
 def test_what_nobody_has_read_yet_is_unknown_and_not_over(source: Callable[[House], Source], about: str) -> None:
     """After a new start. A source that says "nothing" ends its card for good, and an error does not."""
