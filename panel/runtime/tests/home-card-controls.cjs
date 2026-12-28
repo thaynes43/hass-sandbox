@@ -1804,7 +1804,8 @@ async function lunch(wall, send) {
     await page.locator('[data-testid^="lunch-load-next-"]:enabled').waitFor()
     assert.equal(await heading.getAttribute('data-month'), reading)
     assert.equal(await line.count(), 0)
-    await on.tap()
+    // A week that reaches into the next month gives that month a page as well, before the one that came.
+    while (await heading.getAttribute('data-month') < at()) await on.tap()
     await shows()
     // Never: the month that was there stays, and the buttons come back.
     sent.push(more(), wait)
