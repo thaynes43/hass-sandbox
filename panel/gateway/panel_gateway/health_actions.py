@@ -84,6 +84,7 @@ REPAIRS = {
     "zwave": "restart the Z-Wave radio",
     "printer": "power-cycle the printer",
     "movie_room_sonos": "power-cycle the Movie Room Sonos",
+    "pve04": "power-cycle the pve04 server",
     "fans": "power-cycle the fans that are down",
     "shade_gateway": "power-cycle the shade gateway",
     "spa": "power-cycle the hot tub controller",

@@ -37,7 +37,7 @@ DEPENDENCIES = {"Zigbee", "Z-Wave", "Cloud", "UniFi Protect", "MQTT Broker"}
 AGGREGATE = {"label": "Health", "group": "health", "kind": "appdaemon", "state": "ok", "attributes": {}}
 ROW_KEY = re.compile(r"[a-z][a-z0-9]{0,39}")
 PRIVATE = ("ynthetic", "invalid", "repair", "checks", "links", "detail", "error", "_", "2026-01-01", ATTRIBUTE)
-# Measured on the row module: 26 rows add 2 496 to 2 652 bytes to a snapshot, and one
+# Measured on the row module: 27 rows add 2 496 to 2 652 bytes to a snapshot, and one
 # status change is a patch of about 170 bytes (one added row, one removed key).
 SNAPSHOT_ROWS_BYTES = 3072
 PATCH_BYTES = 320
