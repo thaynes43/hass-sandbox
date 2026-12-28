@@ -136,11 +136,16 @@ def _lessons(told: Mapping[str, Any]) -> dict[str, Any]:
     several = "departures" in told
     if unknown := told.keys() - {"calendar", "home", "before", *(["departures"] if several else ["leave", "lunch", "early"])}:
         raise ValueError(f"the school card has no {', '.join(sorted(unknown))}{' beside its departures' if several else ''}")
-    departures = [*map(_departure, told["departures"])] if several else [Departure(told["leave"], lunch=told.get("lunch", {}), early=told.get("early"))]
+    departures = [*map(_departure, told["departures"])] if several else [Departure(minute(told["leave"]), lunch=told.get("lunch", {}), early=_early(told))]
     if not departures or min(len({one.name for one in departures}), len({one.at for one in departures})) < len(departures):
         raise ValueError("each departure has a name and a time of its own. Those who leave together are one")
     before = {"before": timedelta(minutes=told["before"])} if "before" in told else {}
-    return {"calendar": told["calendar"], "departures": tuple(departures)} | ({"home": told["home"]} if "home" in told else {}) | before
+    return {"calendar": told["calendar"], "departures": tuple(departures)} | ({"home": minute(told["home"])} if "home" in told else {}) | before
+
+
+def _early(told: Mapping[str, Any]) -> time | None:
+    """Read now, because the first early release may be months away."""
+    return minute(told["early"]) if "early" in told else None
 
 
 def _departure(told: Mapping[str, Any]) -> Departure:
@@ -150,7 +155,7 @@ def _departure(told: Mapping[str, Any]) -> Departure:
     if len(words) != 1:
         raise ValueError(f"a departure has one time, which is {' or '.join(DEPARTURES)}")
     lunch = {"Lunch": told["lunch"]} if "lunch" in told else {}
-    one = Departure(minute(told[words[0]]), told["name"], words[0], lunch, (building,) if isinstance(building, str) else tuple(building), told.get("early"))
+    one = Departure(minute(told[words[0]]), told.get("name", ""), words[0], lunch, (building,) if isinstance(building, str) else tuple(building), _early(told))
     if not one.fits:
         raise ValueError("the name of a departure has some letters, and there is a place for its time beside it")
     return one

@@ -114,6 +114,12 @@ def test_all_schools_can_be_named_and_the_card_can_know_when_an_early_day_ends()
     assert "school" in keys(plan)
 
 
+def test_a_time_that_is_none_is_found_at_once_and_not_on_the_first_early_day() -> None:
+    for old, new in (("# early = 12:30:00", 'early = "12:30"'), ("\nleave =", '\nhome = "16:00"\nleave ='), ("\nleave = 07:30:00", '\nleave = "7:30"')):
+        with pytest.raises(AttributeError, match="tzinfo"):
+            read(EXAMPLE.replace(old, new, 1))
+
+
 @pytest.mark.parametrize("old, new, reason", [
     ("quiet =", "quite =", "quite"), ("weather =", "wether =", "weather"), ("menus =", "menu =", "menu"), ('gives = ["agenda", "reminder"]', 'gives = ["agendas"]', "agendas"),
     ('name = "Chores"', 'name = "Chores"\ncolor = "red"', "color"), ("\nleave =", "\nleaves =", "leaves"), ('calendar = "family"', 'calendar = "work"', "one of the calendars"),

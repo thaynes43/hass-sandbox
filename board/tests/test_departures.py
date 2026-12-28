@@ -297,7 +297,7 @@ def test_the_plan_has_one_time_or_a_list_of_departures() -> None:
 @pytest.mark.parametrize("old, new, reason", [
     ("before = 40", "leave = 07:30:00", "leave beside its departures"), ("bus = 08:10:00", "bus = 07:30:00", "of its own"), ('"Noodle"', '"Robo"', "of its own"),
     ("bus = 08:10:00", "", "leave or bus"), ("bus = 08:10:00", "bus = 08:10:00\nleave = 08:00:00", "leave or bus"), ("bus =", "train =", "train"), ('"Noodle"', '"-"', "letters"),
-    ('"Noodle"', '"Professor Wobblebottom"', "place"), ('name = "Noodle"', "", "name"), ("bus = 08:10:00", "bus = 8", "tzinfo|int")])
+    ('"Noodle"', '"Professor Wobblebottom"', "place"), ('name = "Noodle"', "", "name of a departure"), ("early = 11:45:00", 'early = "11:45"', "tzinfo"), ("bus = 08:10:00", "bus = 8", "tzinfo|int")])
 def test_a_slip_in_a_departure_is_an_error_that_names_it(old: str, new: str, reason: str) -> None:
     assert PLAN.count(old) == 1
     with pytest.raises((AttributeError, LookupError, ValueError), match=reason):
