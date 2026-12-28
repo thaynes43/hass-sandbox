@@ -1,5 +1,7 @@
 """A school day at a glance: in the morning until it is time to leave, and in the evening for tomorrow.
 
+If the children leave one after the other, each has a card with the own name, time and lunch, and it is there until this one leaves.
+
 Whether there is school is what the calendar of the school says. If a menu or the calendar of the family has doubts, the card says
 neither when to leave nor that there is no school, but only what is sure. If somebody says that there is no school today, that is so.
 """
@@ -7,15 +9,15 @@ neither when to leave nor that there is no school, but only what is sure. If som
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from dataclasses import replace
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 
 from boardkeeper.card import Card, Level, Seen
 from boardkeeper.flaps import COLUMNS, ROWS, Cells, plain, sheet
 from boardkeeper.house import House, Menu, NoSchool, SchoolDay, Unread
 from boardkeeper.sources.calendar import clock_time, day_name, in_two, two_lines
-from boardkeeper.sources.dish import dish
+from boardkeeper.sources.dish import dish, of_building
 
 EVENING = (time(18, 30), time(20))
 #: So long before it is time to leave nothing covers the card that says so, unless a person sends something.
@@ -33,26 +35,55 @@ _DOUBT = rf"{_NO_DISH}|{_LATE}" + (
     r"|SCHOOL(?:'?S| IS)? OUT\b|CANCEL|HOLIDAY|VACATION|SNOW DAY|DAY OFF|WORK ?DAY|IN-?SERVICE|(?:REMOTE|VIRTUAL) (?:LEARNING|SCHOOL|DAY)")
 #: A kitchen that has nothing else than this is closed for certain. A "closed star sandwich" is a dish.
 _CLOSED = r"\bNO[ -]SCHOOL|\bCLOSED\W*$"
+#: The same when it is about one child or one school only. Then the card of this child goes, so it must not be "no school bus" or "kitchen closed".
+_ALONE = r"\bNO[ -]SCHOOL(?: DAY| TODAY)?(?: (?:FOR|AT)\b| ?[^\w\s]| ?$)|(?:^|\bSCHOOLS? (?:IS |ARE )?)CLOSED\W*$"
+_ANOTHER_DAY = r"\b(?:MON|TUES|WEDNES|THURS|FRI|SATUR|SUN)DAYS?\b|\bTOMORROW\b|\d"
 _NO_SCHOOL = re.compile(r"[\s(:-]*NO[ -]SCHOOLS?\b(?: DAY\b)?[\s):!.-]*")
 #: An early release and at most a reason for it. "Early release moved to Friday" is something else, and so is one with a late start.
 _EARLY = re.compile(rf"(?:EARLY (?:RELEASE|DISMISSAL)|HALF DAY)(?: DAY)?(?: ?[-:(](?!.*(?:{_LATE}|CANCEL|POSTPONED|MOVED|\b(?:NO|NOT)\b)).*)?[ .!]*")
 
 
+#: What happens at this time, and why the card is there until then. The word must be true: a bus comes at its time, and one has to leave before.
+WORDS = {"leave": "Until it is time to leave", "bus": "Until the bus comes"}
+#: The first of them has the first colour. The other colours of the card mean something else, and red is for what is wrong.
+_COLOURS = "vw"
+
+
+@dataclass(frozen=True)
+class Departure:
+    """When somebody goes to school, and what the card then has to know."""
+
+    at: time
+    #: Whose it is, if they do not all go together. A child has to find it.
+    name: str = ""
+    word: str = "leave"
+    #: The word for each line of food, such as "Lunch", and the school whose menu it is.
+    lunch: Mapping[str, str] = field(default_factory=dict)
+    #: How the menu writes the building, if it has several: a name, or a letter as in "A/B/C".
+    building: tuple[str, ...] = ()
+    #: When school ends on a day with an early release, if somebody has said so.
+    early: time | None = None
+
+    @property
+    def fits(self) -> bool:
+        """Whether a line has room for the name and the time."""
+        return any(map(str.isalnum, _words(self.name))) and len(f"v {_words(self.name)} {_when(self, True)}") <= COLUMNS
+
+
 class School:
     key, name = "school", "School day"
 
-    def __init__(self, house: House, calendar: str, leave: time, lunch: Mapping[str, str] | None = None, early: time | None = None,
-                 home: time = time(16), before: timedelta = timedelta(minutes=30)) -> None:  # fmt: skip
-        #: *lunch* has the word for each line of food, such as "Lunch", and the school whose menu it is. *early* is when school ends on
-        #: a day with an early release, if somebody has said so. What falls after *home* needs no jacket.
-        self.house, self.calendar, self.leave, self.lunch, self.early = house, calendar, leave, lunch or {}, early
+    def __init__(self, house: House, calendar: str, departures: Sequence[Departure], home: time = time(16), before: timedelta = timedelta(minutes=30)) -> None:
+        #: The first card is there for the time *before* it is time to leave, and each other one from when the one before it has left.
+        #: What falls after *home* needs no jacket.
+        self.house, self.calendar, self.departures = house, calendar, sorted(departures, key=lambda one: one.at)
         self.home, self.before = home, before
 
     def offer(self, now: datetime, seen: Seen) -> Card | None:
         today = now.date()
         if EVENING[0] <= now.time() < EVENING[1]:
             day = today + timedelta(days=1)
-            if self._open(day) is False and self._open(today) is False:
+            if self._all_open(day) is False and self._all_open(today) is False:
                 return None  # everybody knows
             return self._card(day, "For tomorrow", datetime.combine(today, EVENING[1], now.tzinfo), now)
         return self._before_school(now)
@@ -64,8 +95,10 @@ class School:
 
     def draw(self, card: Card, now: datetime, hung: timedelta) -> Cells | None:
         day = self.day(card)
-        is_last = card.key.endswith(f"{card.about}{_mark(self.said(day))}")  # there is a new one since somebody said something
-        return self._face(day, now) if is_last else None
+        whose = [[one] for one in self.departures if card.key == self._key(day, card.about, one)]
+        if not whose and card.key != self._key(day, card.about):
+            return None  # there is a new one since somebody said something
+        return self._face(day, now, *whose)
 
     def said(self, day: date) -> NoSchool | None:
         """What somebody said about this day, and on this day."""
@@ -78,70 +111,136 @@ class School:
         return date.fromisoformat(card.key.split()[1])
 
     def _before_school(self, now: datetime) -> Card | None:
-        leave = datetime.combine(now.date(), self.leave, now.tzinfo)
-        card = self._card(now.date(), "Until it is time to leave", leave, now, None) if leave - self.before <= now < leave else None
-        return replace(card, firm=LAST) if card and self._leaves(now.date()) else card
+        day, start = now.date(), None
+        for one in self.departures:
+            leave = datetime.combine(day, one.at, now.tzinfo)
+            if (start or leave - self.before) <= now < leave:
+                said = self.said(day)
+                if (said and said.on) or self._all_open(day) is False:  # that is for all of them, and once is enough
+                    return None if start else self._card(day, WORDS["leave"], leave, now, None)
+                card = self._card(day, WORDS[one.word], leave, now, None, one)
+                return replace(card, firm=LAST) if card and self._leaves(day, one) else card
+            start = leave
+        return None
 
-    def _leaves(self, day: date) -> bool:
+    def _leaves(self, day: date, one: Departure) -> bool:
         """Whether the card says when to leave. What the school says in other words may be about the morning."""
         told, said = self.house.school.get(day), self.said(day)
-        return bool(told and not (said and said.on) and self._open(day) and (not _words(told.note) or _EARLY.fullmatch(_words(told.note))))
+        return bool(told and not (said and said.on) and self._open(day, one) and (not _words(told.note) or _EARLY.fullmatch(_words(told.note))))
 
-    def _card(self, day: date, about: str, until: datetime, now: datetime, minutes: float | None = 30) -> Card | None:
-        cells = self._face(day, now)
-        return Card(f"{self.key} {day} {about}{_mark(self.said(day))}", self.key, self.name, about, cells, Level.ITS_TIME, until, minutes) if cells else None
+    def _key(self, day: date, about: str, one: Departure | None = None) -> str:
+        said = self.said(day)  # after each word of a person it is a new card, for the one before it may have had its time
+        return " ".join([self.key, str(day), *([one.name] if one and one.name else []), about, *([said.at.isoformat()] if said else [])])
 
-    def _open(self, day: date) -> bool | None:
+    def _card(self, day: date, about: str, until: datetime, now: datetime, minutes: float | None = 30, one: Departure | None = None) -> Card | None:
+        cells = self._face(day, now, [one] if one else None)
+        title = f"{self.name}: {one.name}" if one and one.name else self.name
+        return Card(self._key(day, about, one), self.key, title, about, cells, Level.ITS_TIME, until, minutes) if cells else None
+
+    # Whether there is school.
+
+    def _all_open(self, day: date) -> bool | None:
+        """None if it is not the same for all, or nobody knows it for certain."""
+        found = {self._open(day, one) for one in self.departures}
+        return found.pop() if len(found) == 1 else None
+
+    def _open(self, day: date, one: Departure) -> bool | None:
         """None if nobody knows it for certain."""
         self.house.needs("school", self.calendar)  # without weather and menus the card says less, and that is still true
         told = self.house.school.get(day)
-        if told is None or self._doubt(day):
+        if one in self._alone(day):
+            return False
+        if told is None or self._doubt(day, one):
             return None
         if told.is_open:
             return True
         self.house.needs("menus")
         # A kitchen that cooks, or one that has not said anything yet, and it is not certain that there is no school.
-        cooks = any(not _says(_CLOSED, choice.split(",")[0]) for menu in self._menus(day) for choice in menu.choices)
-        return None if cooks or not self.house.menus.keys() >= {*self.lunch.values()} else False
+        cooks = any(map(_cooks, [*self._menus(day, one), *self._other_menus(day)]))
+        return None if cooks or not self.house.menus.keys() >= {*one.lunch.values()} else False
 
-    def _doubt(self, day: date) -> bool:
-        """The calendar of the school does not say that there is none, and somebody else does."""
-        told = self.house.school.get(day)
-        events = [event.title for event in self.house.calendars.get(self.calendar, ()) if event.all_day and event.start.date() <= day < event.end.date()]
-        notices, dishes = [menu.notice for menu in self._menus(day)], [choice for menu in self._menus(day) for choice in menu.choices]
-        return (told is None or told.is_open) and (_says(_DOUBT, *events, *notices) or _says(_NO_DISH, *dishes))
+    def _alone(self, day: date) -> list[Departure]:
+        """Those whose school is closed while the others go: the family names them, or only their kitchen says so. The calendar of the school
+        does not know it. If it is so for all, it is no matter of one school."""
+        cooks = [one for one in self.departures if any(map(_cooks, self._menus(day, one)))]
+        found = [one for one in self.departures if one.name and (
+            any(_named(title, [one]) and _alone(title, one) for title in self._titles(day, one))
+            or (cooks and one not in cooks and any(_alone(text) for menu in self._menus(day, one) for text in (menu.notice, *menu.choices))))]  # fmt: skip
+        return found if len(found) < len(self.departures) else []
 
-    def _menus(self, day: date) -> list[Menu]:
-        return [menu[day] for menu in self.house.menus.values() if day in menu]
+    def _doubt(self, day: date, one: Departure) -> bool:
+        """The calendar of the school does not say that there is none, and somebody else does. Also if it is the kitchen of another one."""
+        told, alone = self.house.school.get(day), self._alone(day)
+        menus = [*(menu for each in self.departures if each not in alone for menu in self._menus(day, each)), *self._other_menus(day)]
+        notices, dishes = [menu.notice for menu in menus], [choice for menu in menus for choice in menu.choices]
+        return (told is None or told.is_open) and (_says(_DOUBT, *self._titles(day, one), *notices) or _says(_NO_DISH, *dishes))
 
-    def _face(self, day: date, now: datetime) -> Cells | None:
+    def _titles(self, day: date, one: Departure) -> list[str]:
+        """What the family has for the whole day, without what names only others."""
+        titles = [event.title for event in self.house.calendars.get(self.calendar, ()) if event.all_day and event.start.date() <= day < event.end.date()]
+        return [title for title in titles if _named(title, [one]) or not _named(title, self.departures)]
+
+    def _menus(self, day: date, one: Departure) -> list[Menu]:
+        """What the kitchens of this one have, and of those with several buildings only what is ours."""
+        menus = [self.house.menus.get(school, {}).get(day) for school in one.lunch.values()]
+        return [replace(menu, choices=tuple(of_building(menu.choices, one.building))) for menu in menus if menu]
+
+    def _other_menus(self, day: date) -> list[Menu]:
+        ours = {school for one in self.departures for school in one.lunch.values()}
+        return [menu[day] for school, menu in self.house.menus.items() if day in menu and school not in ours]
+
+    # What the card says.
+
+    def _face(self, day: date, now: datetime, whose: Sequence[Departure] | None = None) -> Cells | None:
+        """About one of them, or about all."""
         if (said := self.said(day)) and said.on:
             return self._closed(SchoolDay(False), day, now)
-        told, is_open, today = self.house.school.get(day), self._open(day), day == now.date()
-        if told and is_open is False:
+        told, today = self.house.school.get(day), day == now.date()
+        if told and self._all_open(day) is False:
             return self._closed(told, day, now)
-        # Without the calendar of the school the kitchen is still right about its lunch, if nobody has doubts.
-        cooks = is_open or (told is None and not self._doubt(day))
-        lunch = [lines for word, school in self.lunch.items() if cooks and (lines := self._food(word, school, day))]
-        events = self._events(day, now)
-        if not is_open and not lunch and not (told and events):
-            return None
+        go = [one for one in whose or self.departures if self._open(day, one) is not False]
+        if not go or (today and len(go) > 1):
+            return None  # in the morning each has an own card
+        is_open = any(self._open(day, one) for one in go)
         note = _words(told.note) if told and is_open else ""
         early = _EARLY.fullmatch(note)
         if early and not any(map(str.isdigit, note)):  # with a number it may say when, and then it knows better
-            note = f"OUT EARLY AT {self._short(day, self.early)}" if self.early else "EARLY RELEASE"
-        leave = f"Leave {self._short(day, self.leave)}" if today and self._leaves(day) else ""
-        head = [(_ends(f"{day:%A}", leave) if today else f"Tomorrow is {day:%A}").upper(), *(_flag(note) if note else [])]
+            ends = {one.early for one in go}
+            end = ends.pop() if len(ends) == 1 else None
+            note = f"OUT EARLY AT {_short(end)}" if end else "EARLY RELEASE"
+        lunches = [lines for one in go for lines in self._lunches(day, one, by_name=not today)]
+        events = self._events(day, now)
+        if not is_open and not lunches and not (told and events):
+            return None
+        first = go[0]
+        leaves = all(self._leaves(day, one) for one in go)
+        head = [self._whose(first, leaves) if today and first.name else _ends(f"{day:%A}", _when(first, leaves)).upper() if today else f"Tomorrow is {day:%A}".upper()]
+        head += _flag(note) if note else []
         wear = [_lines("o", "Wear", self._wear(now))] if today and self._wear(now) else []
-        rows = _fitting(lunch, [*wear, *events], ROWS - len(head))
-        if not rows and not leave and not note:
+        ways = [lunches[:end] for end in range(len(lunches), -1, -1)]
+        if not today and leaves and all(one.name for one in go):  # both with their times, if there is room
+            whens = [[self._whose(one, True)] for one in go]
+            ways = [[line for one, when in zip(go, whens, strict=True) for line in (when, *self._lunches(day, one))], ways[0], whens, *ways[1:]]
+        rows = _fitting(ways, [*wear, *events], ROWS - len(head))
+        if not rows and not (today and leaves) and not note:
             return None
         rows = rows or ["", "HAVE A GOOD DAY!" if today else ""]
-        return sheet([*head, *[""] * (len(head) + len(rows) < ROWS), *rows, *[""] * ROWS][:ROWS])
+        spare = self._colour(first) * COLUMNS if today and first.name and not note else ""
+        return sheet([*head, *[spare] * (len(head) + len(rows) < ROWS), *rows, *[""] * ROWS][:ROWS])
 
-    @staticmethod
-    def _short(day: date, at: time) -> str:
-        return clock_time(datetime.combine(day, at)).split()[0]
+    def _colour(self, one: Departure) -> str:
+        return _COLOURS[self.departures.index(one) % len(_COLOURS)]
+
+    def _whose(self, one: Departure, leaves: bool) -> str:
+        """A line that a child finds by its colour and the own name."""
+        return _ends(f"{self._colour(one)} {_words(one.name)}", _when(one, leaves).upper())
+
+    def _lunches(self, day: date, one: Departure, by_name: bool = False) -> list[list[str]]:
+        # Without the calendar of the school the kitchen is still right about its lunch, if nobody has doubts.
+        if not (self._open(day, one) or (self.house.school.get(day) is None and not self._doubt(day, one))):
+            return []
+        found = [self._food(one.name if by_name and one.name else word, school, day, one.building) for word, school in one.lunch.items()]
+        return [lines for lines in found if lines]
 
     def _closed(self, told: SchoolDay, day: date, now: datetime) -> Cells:
         """Why there is no school, and when it begins again, if the calendar knows each day until then."""
@@ -157,15 +256,15 @@ class School:
         """When school begins again. None if nobody knows it."""
         back = day + timedelta(days=1)
         try:
-            while self._open(back) is False or (back.weekday() > 4 and back not in self.house.school):
+            while self._all_open(back) is False or (back.weekday() > 4 and back not in self.house.school):
                 back += timedelta(days=1)
-            return back if self._open(back) else None
+            return back if self._all_open(back) else None
         except Unread:  # what somebody said is true all the same
             return None
 
-    def _food(self, word: str, school: str, day: date) -> list[str]:
+    def _food(self, word: str, school: str, day: date, building: Collection[str]) -> list[str]:
         menu = self.house.menus.get(school, {}).get(day)
-        lines = dish(menu.choices, COLUMNS - len(word) - 3, COLUMNS - 2) if menu else []
+        lines = dish(menu.choices, COLUMNS - len(word) - 3, COLUMNS - 2, building) if menu else []
         return _rows("g", f" {word} ", lines) if lines else []
 
     def _wear(self, now: datetime) -> str:
@@ -187,9 +286,33 @@ class School:
         return [_lines("y" if when else "b", when, title) for when, title in told]
 
 
-def _mark(said: NoSchool | None) -> str:
-    """After each word of a person it is a new card, for the one before it may have had its time."""
-    return f" {said.at.isoformat()}" if said else ""
+def _short(at: time) -> str:
+    return clock_time(datetime.combine(date.min, at)).split()[0]
+
+
+def _when(one: Departure, leaves: bool) -> str:
+    return f"{one.word} {_short(one.at)}" if leaves else ""
+
+
+def _cooks(menu: Menu) -> bool:
+    return any(not _says(_CLOSED, choice.split(",")[0]) for choice in menu.choices)
+
+
+def _names(one: Departure) -> list[str]:
+    """What a calendar may call this one. A letter is no name."""
+    return [name for name in map(_words, (one.name, *one.lunch.values(), *one.building)) if len(name) > 1]
+
+
+def _named(title: str, some: Sequence[Departure]) -> bool:
+    return _says("|".join(rf"\b{re.escape(name)}\b" for one in some for name in _names(one)) or r"(?!)", title)
+
+
+def _alone(text: str, one: Departure | None = None) -> bool:
+    """Whether this says for certain that there is no school on its day. The names in it say nothing about that."""
+    text = _words(text)
+    for name in _names(one) if one else []:
+        text = " ".join(re.sub(rf"\b{re.escape(name)}\b", " ", text).split())
+    return _says(_ALONE, text) and not _says(_ANOTHER_DAY, text)
 
 
 def _words(text: str) -> str:
@@ -200,10 +323,10 @@ def _says(what: str, *texts: str) -> bool:
     return any(re.search(what, _words(text)) for text in texts)
 
 
-def _fitting(lunch: list[list[str]], more: list[list[str]], room: int) -> list[str]:
-    """All of it. If that is too much, then rather no lunch, or as many as fit and how many more there are."""
-    ways = [[*lunch[:end], *more] for end in range(len(lunch), -1, -1)]
-    for things in ways:
+def _fitting(ways: list[list[list[str]]], more: list[list[str]], room: int) -> list[str]:
+    """The first of the *ways* that fits with all of *more*. The last one is without a lunch. If that is too much too, then as many as fit
+    and how many more there are."""
+    for things in [[*way, *more] for way in ways]:
         if sum(map(len, things)) <= room:
             return [line for lines in things for line in lines]
     rows = list[str]()

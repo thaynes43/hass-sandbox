@@ -22,7 +22,8 @@ from boardkeeper.sources.clock import Clock
 from boardkeeper.sources.drawings import Drawings
 from boardkeeper.sources.quote import Quote
 from boardkeeper.sources.riddle import Riddle
-from boardkeeper.sources.school import School
+from boardkeeper.sources.school import WORDS as DEPARTURES
+from boardkeeper.sources.school import Departure, School
 from boardkeeper.sources.shelf import Shelf
 from boardkeeper.sources.sleeps import WORDS, Sleeps
 from boardkeeper.sources.weather import TIMES, Weather
@@ -75,7 +76,7 @@ class Plan:
     #: When somebody looks for the weather, from and to.
     weather_times: tuple[tuple[time, time], ...] = TIMES
     calendars: tuple[Calendar, ...] = ()
-    #: When a school day begins, and what else the school card needs.
+    #: When somebody leaves for school, and what else the school card needs.
     lessons: Mapping[str, Any] | None = None
     ai: Making | None = None
     fun: tuple[str, ...] = ()
@@ -106,11 +107,13 @@ class Plan:
 def read(text: str) -> Plan:
     """A name that nobody knows is an error, because it is most likely a slip."""
     told = tomllib.loads(text)
-    home, lessons, making = told.pop("home_assistant"), told.pop("school", None), told.pop("ai", None)
+    home, making = told.pop("home_assistant"), told.pop("ai", None)
+    lessons = _lessons(told.pop("school")) if "school" in told else None
+    ours = dict.fromkeys(school for one in (lessons or {}).get("departures", ()) for school in one.lunch.values())
     plan = Plan(
         ZoneInfo(told.pop("zone")), _hours(told.pop("quiet", None)), home.pop("address"), home.pop("weather"), home.pop("school", ""),
-        home.pop("menus", ""), tuple(home.pop("schools", (lessons or {}).get("lunch", {}).values())), home.pop("old", ""), home.pop("old_library", ""),
-        tuple(map(_from_to, told.pop("weather_times", TIMES))), tuple(_calendar(key, one) for key, one in told.pop("calendars", {}).items()), lessons and _lessons(lessons), making and _making(making),
+        home.pop("menus", ""), tuple(home.pop("schools", ours)), home.pop("old", ""), home.pop("old_library", ""),
+        tuple(map(_from_to, told.pop("weather_times", TIMES))), tuple(_calendar(key, one) for key, one in told.pop("calendars", {}).items()), lessons, making and _making(making),
         tuple(told.pop("fun", ())), {key: _setting(one) for key, one in told.pop("settings", {}).items()})  # fmt: skip
     if told or home:
         raise ValueError(f"nobody knows {', '.join(sorted({*told, *home}))}")
@@ -129,10 +132,28 @@ def _calendar(key: str, told: Mapping[str, Any]) -> Calendar:
 
 
 def _lessons(told: Mapping[str, Any]) -> dict[str, Any]:
-    if unknown := told.keys() - {"calendar", "leave", "lunch", "early", "home", "before"}:
-        raise ValueError(f"the school card has no {', '.join(sorted(unknown))}")
+    """All go together at one time, or there is a list of those who go one after the other. Then each has an own time and lunch."""
+    several = "departures" in told
+    if unknown := told.keys() - {"calendar", "home", "before", *(["departures"] if several else ["leave", "lunch", "early"])}:
+        raise ValueError(f"the school card has no {', '.join(sorted(unknown))}{' beside its departures' if several else ''}")
+    departures = [*map(_departure, told["departures"])] if several else [Departure(told["leave"], lunch=told.get("lunch", {}), early=told.get("early"))]
+    if not departures or min(len({one.name for one in departures}), len({one.at for one in departures})) < len(departures):
+        raise ValueError("each departure has a name and a time of its own. Those who leave together are one")
     before = {"before": timedelta(minutes=told["before"])} if "before" in told else {}
-    return {"calendar": told["calendar"], "leave": told["leave"], **told, **before}
+    return {"calendar": told["calendar"], "departures": tuple(departures)} | ({"home": told["home"]} if "home" in told else {}) | before
+
+
+def _departure(told: Mapping[str, Any]) -> Departure:
+    if unknown := told.keys() - {"name", *DEPARTURES, "lunch", "building", "early"}:
+        raise ValueError(f"a departure has no {', '.join(sorted(unknown))}")
+    words, building = [word for word in DEPARTURES if word in told], told.get("building", ())
+    if len(words) != 1:
+        raise ValueError(f"a departure has one time, which is {' or '.join(DEPARTURES)}")
+    lunch = {"Lunch": told["lunch"]} if "lunch" in told else {}
+    one = Departure(minute(told[words[0]]), told["name"], words[0], lunch, (building,) if isinstance(building, str) else tuple(building), told.get("early"))
+    if not one.fits:
+        raise ValueError("the name of a departure has some letters, and there is a place for its time beside it")
+    return one
 
 
 def _making(told: Mapping[str, Any]) -> Making:

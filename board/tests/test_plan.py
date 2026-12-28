@@ -14,6 +14,7 @@ from boardkeeper.card import Setting
 from boardkeeper.house import Event, House, Weather
 from boardkeeper.plan import Calendar, Making, Plan, read
 from boardkeeper.sources.drawings import Drawings
+from boardkeeper.sources.school import Departure
 from boardkeeper.sources.shelf import Shelf
 from boardkeeper.store import Store
 from tests.day import MORNING
@@ -106,16 +107,16 @@ def test_a_house_with_the_weather_only_has_a_board_too() -> None:
 
 
 def test_all_schools_can_be_named_and_the_card_can_know_when_an_early_day_ends() -> None:
-    text = EXAMPLE.replace("# schools", "schools").replace("# early", "early").replace('{ "Lunch" = "Hillside" }', '{ "Lunch" = "Hillside" }\nbefore = 40')
+    text = EXAMPLE.replace("# schools", "schools").replace("# early", "early", 1).replace('{ "Lunch" = "Hillside" }', '{ "Lunch" = "Hillside" }\nbefore = 40')
     plan = read(text)
     assert plan.schools == ("Hillside", "Lakeside") and plan.lessons == {
-        "calendar": "family", "leave": time(7, 30), "lunch": {"Lunch": "Hillside"}, "early": time(12, 30), "before": timedelta(minutes=40)}
+        "calendar": "family", "departures": (Departure(time(7, 30), lunch={"Lunch": "Hillside"}, early=time(12, 30)),), "before": timedelta(minutes=40)}
     assert "school" in keys(plan)
 
 
 @pytest.mark.parametrize("old, new, reason", [
     ("quiet =", "quite =", "quite"), ("weather =", "wether =", "weather"), ("menus =", "menu =", "menu"), ('gives = ["agenda", "reminder"]', 'gives = ["agendas"]', "agendas"),
-    ('name = "Chores"', 'name = "Chores"\ncolor = "red"', "color"), ("leave =", "leaves =", "leaves"), ('calendar = "family"', 'calendar = "work"', "one of the calendars"),
+    ('name = "Chores"', 'name = "Chores"\ncolor = "red"', "color"), ("\nleave =", "\nleaves =", "leaves"), ('calendar = "family"', 'calendar = "work"', "one of the calendars"),
     ("[settings.riddle]", "[settings.riddles]", "riddles"), ('fun = ["riddle"', 'fun = ["joke"', "joke"), ("rest = 360", "pause = 360", "pause"), ("rest = 360", "rest = -5", "rest"),
     ("rest = 360", "minutes = 0", "time"), ("days = 2", "day = 2", "day"), ("days = 2", "days = 0", "ahead"), ("count_to = [\"Halloween\"", "count_to = [\"-\"", "counts"),
     ("weather_times = [[07:00:00, 08:30:00]", "weather_times = [[07:00:00, 07:00:00]", "from and to"), ("weather_times =", "weather_time =", "weather_time"), ("quiet = [22:00:00, 06:00:00]", "quiet = [22:00:00, 6]", "replace|tzinfo|int"), ("quiet = [22:00:00, 06:00:00]", "quiet = [01:00:00]", "values to unpack"), ("America/New_York", "America/Nowhere", "Nowhere"),

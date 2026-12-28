@@ -368,11 +368,13 @@ def _offers(state: State, now: datetime, sources: Sequence[Source], settings: Ma
 
 
 def _offer(state: State, now: datetime, source: Source, setting: Setting, seen: Seen) -> Held | None:
-    if not setting.allows(now, state.last.get(source.key)):
+    if not setting.allows(now, None):
         return None
     card = source.offer(now, seen)
     if card is None or card.source != source.key or card.key in state.done or card.fresh_until <= state.at:
         return None
+    if not card.firm and not setting.allows(now, state.last.get(source.key)):
+        return None  # it rests. When to leave does not wait for that, for another child may have had the last card
     minutes = None if card.firm else setting.minutes if setting.minutes is not None else card.minutes
     if card.level is Level.REMINDER:
         minutes = min(minutes or REMINDER_MINUTES, REMINDER_MINUTES)

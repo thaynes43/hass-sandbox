@@ -14,7 +14,7 @@ from boardkeeper.sources.calendar import Reminder, Today
 from boardkeeper.sources.clock import Clock
 from boardkeeper.sources.quote import Quote
 from boardkeeper.sources.riddle import Riddle
-from boardkeeper.sources.school import School
+from boardkeeper.sources.school import Departure, School
 from boardkeeper.sources.weather import Weather as WeatherSource
 from tests.day import MORNING, Day
 from tests.test_flaps import rows
@@ -43,7 +43,8 @@ def school(*days: SchoolDay | None, events: tuple[Event, ...] = (), weather: Wea
            ours: dict[date, Menu] | None = None, other: dict[date, Menu] | None = None) -> School:  # fmt: skip
     """The days from today on, None for one that the calendar of the school does not know. *ours* is the menu of the school with the lunch."""
     known = {TODAY + away * DAYS: day for away, day in enumerate(days) if day}
-    return School(House(weather, {"family": events}, known, {"ours": ours or {}, "other": other or {}}), "family", time(7, 30), {"Lunch": "ours"}, early)
+    house = House(weather, {"family": events}, known, {"ours": ours or {}, "other": other or {}})
+    return School(house, "family", [Departure(time(7, 30), lunch={"Lunch": "ours"}, early=early)])
 
 
 def said(card: Card | None) -> list[str]:
@@ -176,7 +177,7 @@ def test_before_the_kitchen_has_said_anything_a_day_off_is_not_certain() -> None
     source = school(OFF, events=(SOCCER,))
     source.house.menus = {}
     assert said(source.offer(NOW, {})) == ["MONDAY................", "y.4PM...........SOCCER"]
-    source.lunch = {}  # nobody asks for a menu here
+    source.departures = [Departure(time(7, 30))]  # nobody asks for a menu here
     assert told(source.offer(NOW, {})) == ["NO SCHOOL", "TODAY!"]
 
 
@@ -295,7 +296,7 @@ def test_only_what_comes_before_school_is_over(today: str, sky: str, wet: tuple[
 
 def test_nothing_that_is_less_important_covers_the_school_card_before_it_is_time_to_leave() -> None:
     source = school(OPEN, events=(all_day("Robo’s 7th birthday"), all_day("Book fair")), weather=Weather("Clear", 50, 60, 40, 50, 3, NOW, "Rainy"))
-    source.leave, house = time(8, 10), source.house
+    source.departures, house = [Departure(time(8, 10))], source.house
     day = Day([Clock(), WeatherSource(house), Birthday(house, "family", "Family"), Today(house, "family", "Family"), Quote(), Riddle(), source])
     day.run(69.75)
     assert day.went_up[-1][0] == 40 and str(day.shown).startswith("school")

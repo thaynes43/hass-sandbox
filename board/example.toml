@@ -39,6 +39,20 @@ leave = 07:30:00
 lunch = { "Lunch" = "Hillside" }    # the word on the board, and the name of the school in the menus
 # early = 12:30:00                  # when school ends on a day with an early release
 
+# If the children leave one after the other, each has a card. Then these are here in place of the three above.
+# [[school.departures]]
+# name = "Robo"                       # it stands on the card
+# leave = 07:30:00
+# lunch = "Hillside"                  # the name of the school in the menus
+# building = "Acorn"                  # how the menu writes our building, if it has a line for each: "Acorn: Puffs"
+# early = 12:30:00
+# [[school.departures]]
+# name = "Noodle"
+# bus = 08:10:00                      # when the bus comes, and not when to leave for it
+# lunch = "Lakeside"
+# building = ["B", "Birch"]           # it writes this one in two ways, "A/B/C Puffs" and "Birch: Puffs"
+# early = 11:45:00
+
 # What an AI writes and draws by itself. Its key comes from the environment, and without one nothing is asked.
 [ai]
 address = "https://api.openai.com"

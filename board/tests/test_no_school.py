@@ -15,7 +15,7 @@ from boardkeeper.errors import Not
 from boardkeeper.flaps import Cells, words
 from boardkeeper.house import Event, House, Menu, SchoolDay
 from boardkeeper.keeper import Hours, Keeper
-from boardkeeper.sources.school import School
+from boardkeeper.sources.school import Departure, School
 from boardkeeper.store import Store
 from tests.day import MORNING, Told, clock
 from tests.test_studio import studio
@@ -36,14 +36,15 @@ class Snow:
 
     def start(self) -> None:
         self.house = House(calendars={"family": ()}, school=self.days)
-        self.school = School(self.house, "family", time(7, 30))
+        self.school = School(self.house, "family", [Departure(time(7, 30))])
         sources: list[Source] = [clock(), Told("quote", every=60), self.school, *self.more]
         self.keeper = Keeper(Store(self.path), self.house, sources, self.settings, self.quiet, lambda: self.now)
         self.keeper.tick()
 
     def cook(self) -> None:
         """There is a lunch on each day."""
-        self.house.menus, self.school.lunch = {"ours": dict.fromkeys(self.days, Menu(("Star Puffs",)))}, {"Lunch": "ours"}
+        self.house.menus = {"ours": dict.fromkeys(self.days, Menu(("Star Puffs",)))}
+        self.school.departures = [Departure(time(7, 30), lunch={"Lunch": "ours"})]
 
     def restart(self) -> None:
         self.keeper.save()

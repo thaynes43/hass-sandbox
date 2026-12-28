@@ -34,7 +34,8 @@ a reminder gets past it.
   for three quarters of its time was seen, and does not come back. The most important comes first, then the latest.
 - What takes turns comes back once, not after each interruption, and a saved message not at all. The clock has the board instead. Only a
   riddle comes back until its answer was there. What has its time comes back after each interruption: a school day, a birthday, a reminder.
-- In the ten minutes before it is time to leave nothing covers the card that says so, not even a reminder. That one comes right after it if there is
+- In the ten minutes before it is time to leave nothing covers the card that says so, not even a reminder. If the children leave one after the
+  other, that is so before each of them. That one comes right after it if there is
   still something to remember. Only what a person sends or wants to see goes over it, also what waited or was interrupted, and then the card comes
   back. It is there until that time, whatever the `minutes` of its settings say.
 - It comes back as it is then and not as it was.
@@ -48,7 +49,7 @@ a reminder gets past it.
   bedtime the board goes dark at once.
 - While the board sleeps nothing is asked, made or used up. What people sent is there in the morning. What was to
   stay for the day is not.
-- A source rests from the end of its last card. The one that has waited longest comes first. If somebody only looks at a card, that is
+- A source rests from the end of its last card, but a card that says when to leave does not wait for that. The one that has waited longest comes first. If somebody only looks at a card, that is
   not its turn.
 - A source that fails stops nobody. A card that cannot be drawn goes, because nobody knows whether it is still true, and
   comes back when it can.
@@ -82,7 +83,7 @@ that in. It only asks. Of what gives no answer the house keeps what it knew, but
 | Reminder | what starts within half an hour. What starts together is one card, also from two calendars | half an hour before and ten minutes before, over all others |
 | Riddle | a riddle of our own list. The answer comes after two thirds of its time, and the card says when | takes turns |
 | Quote | a sentence from an old book, with who wrote it. The same one in the morning and in the afternoon | takes turns |
-| School day | when to leave, the main dish at lunch, what to wear, what the day brings. A day off with its reason and the day when school begins again. An early release | until it is time to leave, and in the evening for tomorrow |
+| School day | when to leave, the main dish at lunch, what to wear, what the day brings. A day off with its reason and the day when school begins again. An early release. If the children leave one after the other, a card for each with its name, time and lunch | until it is time to leave, and in the evening for tomorrow |
 | Shelf | saved messages or pictures that may come by themselves, the one not seen for the longest time first | takes turns |
 | AI messages, AI pictures | something new about a topic of the house or an idea that somebody saved | takes turns, when one is ready |
 | Drawings | 51 drawings of our own, those that fit the month | takes turns |
@@ -93,6 +94,14 @@ Something on the board that is not true is a fault here. So the card rather says
 
 - **When to leave** stands there only if the calendar of the school has the day as a school day and nobody has doubts: no menu and
   no all-day event of the family says "no school", "holiday", "break", "closed", "canceled", "delay" or the like. Without lunch, weather and events it stands there too.
+- **Children who leave one after the other** (`[[school.departures]]`) have a card each. The first is there from half an hour before (`before`)
+  until this child leaves, the next from then until the next one leaves, with nothing in between. In the first line are the name of the child, its
+  colour and its time, so nobody takes the second time for the first. `leave` and `bus` are two different times: a bus comes at its time, and one
+  has to leave before. In the evening one card is about both: with times and lunches if there is room, or only the lunches with the names, or only the times, or the
+  first child alone.
+- **If only one of their schools is closed** only this card goes. The board knows it from the calendar of the family, if a whole day says so and names the child
+  or its school ("Noodle: no school"), or from a kitchen that says "No school" while the other one cooks. "No school bus" and "Kitchen closed" are
+  not enough: then the card stays and does not say when to leave.
 - **NO SCHOOL** needs a day off in the calendar of the school, and no school of the house with a lunch on that day. If one has a
   lunch, the card says neither that there is no school nor when to leave.
 - **EARLY RELEASE** comes without a time, because the calendar does not know it. Whoever knows it can set it (`early`). Any other note of the
@@ -106,7 +115,8 @@ Something on the board that is not true is a fault here. So the card rather says
 - **The calendar belongs to one school.** Where children of the house go to several, it is right for the others only as far as they keep the
   same days. Their menus are a second opinion, but only on days with a menu.
 - **Lunch** is the first of the choices up to its first comma. A menu for several buildings ("A/B Puffs", "Hillside: Puffs") does not say
-  which one is ours, and then there is no lunch line. Nothing else goes with it.
+  which one is ours, and then there is no lunch line. Nothing else goes with it. A departure can name its `building` in all the ways the menu writes it, a
+  letter of such a group or a name before a colon, and then its line is taken.
 - A day that is in no list is unknown, and has no card.
 - **A birthday** is an all-day event that is clearly one: "Robo's 7th birthday", "Birthday of Noodle". "Buy a gift for Robo's birthday" is not.
 

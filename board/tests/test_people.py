@@ -27,9 +27,9 @@ def words_of(text: str) -> set[str]:
 
 #: All other words of the made-up day. A new one comes in here only if nobody is called like that.
 WORDS = words_of("""
-    agenda america and are at be birthday books chess child chores cloudy club day dentist dinner drawings early family good
-    great have home is it its kind lets library loves lunch messages moon movie my new night on ours partly person piano
-    plants puffs rainbow rainy release riddle ring salad sends sleeps snack somebody star stay sunshine surprise swimming
+    agenda america and are at be birthday books bus chess child chores cloudy club day dentist dinner drawings early family good
+    great have hillside home is it its kind lakeside leaves lets library loves lunch messages moon movie my new night on partly person piano
+    plants puffs rainbow rainy release riddle ring rings rocket salad sends sleeps snack somebody star stay sunshine surprise swimming
     table taps teachers th the to trip turn wait water welcome york you zoo
 """)
 

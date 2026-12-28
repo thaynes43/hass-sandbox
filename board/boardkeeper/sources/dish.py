@@ -1,14 +1,15 @@
 """The main dish of a day, out of what a school kitchen writes into its menu.
 
 The first of the choices is the main dish, but it comes with all that lies beside it: "Star Puffs, Leaves, Ring". Some
-begin with the building that has it, "A/B/C Puffs" or "Hillside: Puffs". Nobody here knows which building is ours, so then there is
-no dish. Rather none than a wrong one.
+begin with the building that has it, "A/B/C Puffs" or "Hillside: Puffs". If nobody has said which building is ours, there is no dish
+then. Rather none than a wrong one.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from itertools import zip_longest
 
 from boardkeeper.flaps import plain
 
@@ -19,13 +20,15 @@ _BESIDE = ("WITH", "ON", "OVER", "IN", "-")
 #: Whole grain and whole wheat say nothing to a child.
 _KITCHEN = {"WG", "WW"}
 _BUILDINGS = re.compile(r"[A-Z](?:/[A-Z])+\b")
+#: Names that are written out, also one after the other: "MAY SURPRISE: HILLSIDE: Puffs, OAK AND ELM: Rings".
+_NAMED = re.compile(r"(?:^|(?<=[,:;]))\s*([^,:;()]+?)\s*:")
 #: "Manager's choice", a school, a date: no dish.
 _NO_DISH = re.compile(r"\b(?:CHOICE|SCHOOL|ELEMENTARY|MIDDLE|HIGH)\b|\d")
 
 
-def dish(choices: Sequence[str], first: int, second: int) -> list[str]:
-    """One line or two, of so many letters. None if nobody can tell what it is."""
-    words = _main(choices)
+def dish(choices: Sequence[str], first: int, second: int, building: Collection[str] = ()) -> list[str]:
+    """One line or two, of so many letters. None if nobody can tell what it is. *building* is how the menu writes ours."""
+    words = _main(of_building(choices, building))
     # "Ribbons with Stars or Comets": all of it, then without what is after "or", then without what is after "with".
     ends = {len(words), *(words.index(small) for small in _BESIDE if small in words)}
     if "OR" in words and words.index("OR") > 1:  # of "Star or Comet Puffs" nobody can cut anything off
@@ -34,6 +37,25 @@ def dish(choices: Sequence[str], first: int, second: int) -> list[str]:
     if not {"OR", "AND", "&"} & {*shortest}:
         ends |= {*range(2, len(shortest))}  # rather "Baked Moon Pie" than nothing
     return next((lines for end in sorted(ends, reverse=True) if (lines := _lines(_bare(words[:end]), first, second))), [])
+
+
+def of_building(choices: Sequence[str], building: Collection[str]) -> Sequence[str]:
+    """What our building has. If the menu does not name it, that is all of the menu, and it may be for another one."""
+    ours, texts = {_line(name) for name in building}, [_line(choice) for choice in choices]
+    if texts and _BUILDINGS.match(texts[0]):  # elsewhere "R/F" is no building
+        for text in texts:
+            if (group := _BUILDINGS.match(text)) and ours & {*group[0].split("/")}:
+                return [text[group.end() :].lstrip(" :")]
+    for text in texts:
+        names = [*_NAMED.finditer(text)]
+        for name, after in zip_longest(names, names[1:]):
+            if ours & {name[1], *re.split(r" AND | ?[&/] ?", name[1])}:
+                return [text[name.end() : after.start() if after else None]]
+    return choices
+
+
+def _line(text: str) -> str:
+    return " ".join(plain(text).split())
 
 
 def _main(choices: Sequence[str]) -> list[str]:
