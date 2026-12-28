@@ -104,7 +104,7 @@ def test_what_only_the_other_child_has_goes_before_the_own_lunch() -> None:
     assert said(source.offer(THEN, {}))[1:] == ["g.LUNCH.....MOON.RINGS", "y.2PM.....LIBRARY.CLUB", "y.4PM............CHESS", *both]
 
 
-@pytest.mark.parametrize("title, own", [("Robo’s party", "ROBO'S PARTY"), ("Robo - swim", "SWIM"), ("Robot club", "ROBOT CLUB"), ("Robo", "ROBO"), ("Robo & Pickle", "ROBO & PICKLE")])
+@pytest.mark.parametrize("title, own", [("Robo’s party", "ROBO'S PARTY"), ("Robo - swim", "SWIM"), ("Robot club", "ROBOT CLUB"), ("Robo", "ROBO"), ("Robo & Pickle", "ROBO & PICKLE"), ("Robo Noodle", "ROBO NOODLE")])
 def test_the_own_name_is_left_out_only_if_the_rest_says_all(title: str, own: str) -> None:
     assert said(two(OPEN, events=(at(16, title),)).offer(NOW, {}))[-1] == f"y.4PM{own.replace(' ', '.').rjust(17, '.')}"
 
@@ -138,6 +138,18 @@ def test_with_less_room_the_lunch_has_the_name_and_then_the_first_child_goes_fir
     whole = (all_day("Library book", 1), PIANO, all_day("Swim bag", 1), all_day("Paints", 1))
     card = said(two(OPEN, SchoolDay(True, note), events=whole[:events], hill=menu("Star Puffs", day=TOMORROW), lake=menu("Moon Rings", day=TOMORROW)).offer(EVENING, {}))
     assert sorted(card[1 + bool(note) :]) == sorted(rows)
+
+
+def test_in_the_evening_what_a_child_has_keeps_its_name() -> None:
+    swim = Event("Noodle swimming", PIANO.start, PIANO.end)
+    for more in ((), (all_day("Robo: no school", 1),)):
+        assert said(two(OPEN, OPEN, events=(swim, *more)).offer(EVENING, {}))[-1] == "y.3PM..NOODLE.SWIMMING"
+
+
+def test_a_lunch_that_cannot_be_shorter_stays_with_the_other_one() -> None:
+    kitchens = {TOMORROW: Menu(("Extra Crunchy Moon Pie",))}, {TOMORROW: Menu(("Ribbons with Starballs",))}
+    card = said(two(OPEN, OPEN, events=(PIANO, all_day("Library book", 1)), hill=kitchens[0], lake=kitchens[1]).offer(EVENING, {}))
+    assert card[1:4] == ["g.ROBO...EXTRA.CRUNCHY", "g.............MOON.PIE", "g.NOODLE.......RIBBONS"]
 
 
 def test_if_there_is_room_for_one_of_them_it_is_the_first() -> None:

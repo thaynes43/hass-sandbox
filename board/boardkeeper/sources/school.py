@@ -199,7 +199,7 @@ class School:
         if told and self._all_open(day) is False:
             return self._closed(told, day, now)
         go = [one for one in whose or self.departures if self._open(day, one) is not False]
-        if not go or (today and len(go) > 1):
+        if not go or (today and not whose):
             return None  # in the morning each has an own card
         is_open = any(self._open(day, one) for one in go)
         note = _words(told.note) if told and is_open else ""
@@ -208,15 +208,16 @@ class School:
             ends = {one.early for one in go}
             end = ends.pop() if len(ends) == 1 else None
             note = f"OUT EARLY AT {_short(end)}" if end else "EARLY RELEASE"
-        lunches, events = self._lunches(day, go, by_name=not today), self._events(day, now, go)
+        first = go[0]
+        mine = first if today and first.name else None
+        lunches, events = self._lunches(day, go, by_name=not today), self._events(day, now, mine)
         if not is_open and not lunches and not (told and events):
             return None
-        first = go[0]
         leaves = all(self._leaves(day, one) for one in go)
-        head = [self._whose(first, leaves) if today and first.name else _ends(f"{day:%A}", _when(first, leaves)).upper() if today else f"Tomorrow is {day:%A}".upper()]
+        head = [self._whose(mine, leaves) if mine else _ends(f"{day:%A}", _when(first, leaves)).upper() if today else f"Tomorrow is {day:%A}".upper()]
         head += _flag(note) if note else []
         wear = [_lines("o", "Wear", self._wear(now))] if today and self._wear(now) else []
-        more, own = [*wear, *events], [*wear, *self._events(day, now, go, others=not today)]
+        more, own = [*wear, *events], [*wear, *self._events(day, now, mine, others=False)]
         kinds = [lunches, self._lunches(day, go, by_name=not today, brief=True)] if first.name else [lunches]
         ways = [[*kind[:end], *more] for end in range(len(lunches), 0, -1) for kind in kinds]
         ways += [[*kind, *own] for kind in kinds] if len(own) < len(more) else []  # rather the own lunch than what another one has today
@@ -228,7 +229,7 @@ class School:
         if not rows and not (today and leaves) and not note:
             return None
         rows = rows or ["", "HAVE A GOOD DAY!" if today else ""]
-        spare = self._colour(first) * COLUMNS if today and first.name and not note else ""
+        spare = self._colour(mine) * COLUMNS if mine and not note else ""
         return sheet([*head, *[spare] * (len(head) + len(rows) < ROWS), *rows, *[""] * ROWS][:ROWS])
 
     def _colour(self, one: Departure) -> str:
@@ -280,17 +281,17 @@ class School:
             what = weather.today  # it fell in the night, and it still lies there
         return _WEAR.get(what.upper(), "Hat, gloves" if weather.now is not None and weather.now <= _COLD else "")
 
-    def _events(self, day: date, now: datetime, some: Sequence[Departure], others: bool = True) -> list[list[str]]:
-        """What belongs to the whole day first, because it may have to be packed. If the card is that of one child, what is for it needs no name,
-        and what is for *others* only may be left out."""
+    def _events(self, day: date, now: datetime, mine: Departure | None, others: bool = True) -> list[list[str]]:
+        """What belongs to the whole day first, because it may have to be packed. If the card is *mine* only, what I have needs no name, and what
+        only *others* have may be left out."""
         zone, midnight = now.tzinfo, datetime.combine(day, time(), now.tzinfo)
         events = [event for event in self.house.calendars.get(self.calendar, ())
                   if (event.start <= midnight < event.end if event.all_day else event.start.astimezone(zone).date() == day)]  # fmt: skip
         events.sort(key=lambda event: (not event.all_day, event.start))
-        if len(some) == 1 and some[0].name:
-            rest = [one for one in self.departures if one not in some]
-            events = [event for event in events if others or not _named(event.title, rest) or _named(event.title, some)]
-            events = [event if _named(event.title, rest) else replace(event, title=_own(event.title, some[0])) for event in events]
+        if mine:
+            rest = [one for one in self.departures if one != mine]
+            events = [event for event in events if others or not _named(event.title, rest) or _named(event.title, [mine])]
+            events = [event if _named(event.title, rest) else replace(event, title=_own(event.title, mine)) for event in events]
         told = dict.fromkeys(("" if event.all_day else clock_time(event.start.astimezone(zone), short=True), event.title) for event in events)
         return [_lines("y" if when else "b", when, title) for when, title in told]
 

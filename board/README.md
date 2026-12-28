@@ -97,8 +97,9 @@ Something on the board that is not true is a fault here. So the card rather says
 - **Children who leave one after the other** (`[[school.departures]]`) have a card each. The first is there from half an hour before (`before`)
   until this child leaves, the next from then until the next one leaves, with nothing in between. In the first line are the name of the child, its
   colour and its time, so nobody takes the second time for the first. `leave` and `bus` are two different times: a bus comes at its time, and one
-  has to leave before. In the evening one card is about both: with times and lunches if there is room, or only the lunches with the names, or only the times, or the
-  first child alone.
+  has to leave before. If not all has room, a dish is made shorter first, and then goes what only the other child has today, because that is on the
+  other card. In the evening one card is about both, with times and lunches if there is room, or only the lunches with the names, or only the times. If one row
+  is left, it is for the first child, and with many events nobody is named.
 - **If only one of their schools is closed** only this card goes. The board knows it from the calendar of the family, if a whole day says so and names the child
   or its school ("Noodle: no school"), or from a kitchen that says "No school" while the other one cooks. "No school bus" and "Kitchen closed" are
   not enough: then the card stays and does not say when to leave.

@@ -129,9 +129,9 @@ def test_a_card_that_is_gone_from_the_list_is_no_other_one(family: Family) -> No
 def test_a_look_at_what_hangs_there_makes_it_no_shorter(family: Family) -> None:
     family.until(7, 31)
     before = family.keeper.state.shown
-    assert before and before.card.title == "School day"
+    assert before and before.card.title == "School day: Robo"
     family.tell("look", source="school")
-    assert family.keeper.state.shown == before and "School day" not in family.queue
+    assert family.keeper.state.shown == before and "School day: Robo" not in family.queue
 
 
 @pytest.mark.parametrize("what", ["look", "surprise", "show"])
@@ -156,7 +156,7 @@ def test_what_waits_for_the_morning_does_not_hang_there_yet(family: Family) -> N
 def test_all_that_waits_goes_at_once(family: Family) -> None:
     for number in range(60):
         family.tell("message", words=f"Number {number}", minutes=5, wait=number > 0, number=str(number))
-    assert len(family.queue) == 60 and "School day" not in family.queue
+    assert len(family.queue) == 60 and "School day: Robo" not in family.queue
     seen = family.told["queue"]
     family.tell("message", words="One more", minutes=5, wait=True)
     with pytest.raises(Not, match="Something else waits now"):
@@ -226,13 +226,13 @@ def test_a_look_ahead_is_good_until_something_is_new(family: Family, monkeypatch
 
 
 def test_what_waits_and_cannot_come_back_in_time_is_lost(family: Family) -> None:
-    """The time to leave is over at eight."""
-    family.until(7, 31)
+    """The time for Robo to leave is over at twenty to eight."""
+    family.until(7, 24)
     family.tell("message", words="Hello", minutes=10, number="1")
-    assert {one["title"]: (one["lost"], one["at"] is None) for one in family.told["interrupted"]}["School day"] == (False, False)
+    assert {one["title"]: (one["lost"], one["at"] is None) for one in family.told["interrupted"]}["School day: Robo"] == (False, False)
     told = family.tell("message", words="Hello again", minutes=30, number="2")
-    assert {one["title"]: (one["lost"], one["at"] is None) for one in told["interrupted"]}["School day"] == (True, True)
-    assert not any(one["title"] == "School day" for one in told["next"]) and family.run(12 * 60) != "School day"
+    assert {one["title"]: (one["lost"], one["at"] is None) for one in told["interrupted"]}["School day: Robo"] == (True, True)
+    assert not any(one["title"] == "School day: Robo" for one in told["next"]) and family.run(12 * 60) != "School day: Robo"
 
 
 def test_a_source_that_fails_has_nothing_to_look_at(family: Family, monkeypatch: pytest.MonkeyPatch) -> None:

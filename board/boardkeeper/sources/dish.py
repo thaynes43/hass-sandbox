@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Sequence
-from itertools import zip_longest
 
 from boardkeeper.flaps import plain
 
@@ -49,7 +48,7 @@ def of_building(choices: Sequence[str], building: Collection[str]) -> Sequence[s
                 return [text[group.end() :].lstrip(" :")]
     for text in texts:
         names = [*_NAMED.finditer(text)]
-        for name, after in zip_longest(names, names[1:]):
+        for name, after in zip(names, [*names[1:], None], strict=False):
             if ours & {name[1], *re.split(r" AND | ?[&/] ?", name[1])}:
                 return [text[name.end() : after.start() if after else None]]
     return choices
