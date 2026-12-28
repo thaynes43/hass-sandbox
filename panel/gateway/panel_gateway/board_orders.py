@@ -7,7 +7,8 @@ What goes to the board goes to that program. The library, the live values and th
 The other program answers a change with the board as it is then. So a display gets ``said`` at once: what became of
 its request, or with ``no`` why it was not done, both in words that stay true. What the answer does not show is never told
 as done. A card, a setting or a queue that is another one by now is a ``conflict``. ``unconfirmed`` is a request
-without an answer: nobody knows of that one, and nothing here sends it again.
+without an answer: nobody knows of that one, and nothing here sends it again. If the program does not answer before anything
+is sent, that is said as well.
 """
 
 from __future__ import annotations
@@ -33,13 +34,14 @@ from panel_gateway.board_actions import (
     _shelf,
 )
 from panel_gateway.board_frame import COLUMNS, cell_codes
-from panel_gateway.board_keeper import QUIET, Keeper, Not
+from panel_gateway.board_keeper import QUIET, Away, Keeper, Not
 from panel_gateway.board_readings import readings
 from panel_gateway.board_told import (
     Board,
     Card,
     Hours,
     Kind,
+    at_hour,
     hour,
     kind_token,
     of_day,
@@ -54,8 +56,8 @@ _DAY = 24 * 60
 _NIGHT, _HOURS = ("22:00", "06:00"), ("07:00", "20:00")
 _COLORS = re.compile("[a-h]")
 _HOUR = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", re.ASCII)
-#: What a key can send, with the tokens of what it is for.
-_ORDER = re.compile(r"(?:(?:show|look|remove|empty|(earlier) [0-9a-f]{24}) [0-9a-f]{24}|school|no_school)", re.ASCII)
+#: What a key can send, with the tokens of what it is for, and what is about school with its day.
+_ORDER = re.compile(r"(?:show|look|remove|empty|earlier [0-9a-f]{24}|(?:no_)?school [0-9]{4}-[0-9]{2}-[0-9]{2}) [0-9a-f]{24}", re.ASCII)
 
 _FIELDS = [
     {"key": "minutes", "label": "Time on the board (0: as long as it needs)", "min": 0, "max": _DAY, "unit": "min"},
@@ -126,7 +128,7 @@ async def _read(ctx: CardContext, keeper: Keeper) -> dict[str, Any]:
         "board": {
             "rev": board.rev, "frame": board.frame, "sleeping": not board.awake, "manual": card is not None and card.person,
             "source": "" if card is None else "manual" if card.person else kind_token(card.source),
-            "warn": "" if board.awake else board_ideas.ASLEEP, "waits": "",
+            "warn": "" if board.awake else board_ideas.ASLEEP, "waits": "", "done": "It is on the board now.",
         },
         "autos": _forms(keeper, board, kinds),
         "stay": "Until the board sleeps", "after": "After this one",
@@ -167,7 +169,7 @@ class _Person:
         if there and after.awake:
             return _said("It is on the board now.")
         at = next((one.at for one in after.coming if one.card and one.card.key == key), None)
-        when = f"It shows at {hour(at, self.keeper.wall())}." if at else "It shows later."
+        when = f"It shows {at_hour(at, self.keeper.wall())}." if at else "It shows later."
         return _said(when if after.awake else f"The board sleeps. {when}")
 
     def _seen(self, wanted: str) -> Card:
@@ -182,44 +184,47 @@ class _Person:
         if not isinstance(do, str) or not _ORDER.fullmatch(do):
             raise ValueError("rejected")
         order, *names = do.split()
-        if not names:
-            after = await self._tell("/v1/no_school", **{"is": order == "no_school"})
+        if order.endswith("school"):
+            _expect(names[1], self.board.message)
+            after = await self._tell("/v1/no_school", **{"is": order == "no_school"}, day=names[0])
             return _done(after.no_school is (order == "no_school"), "Noted: " + ("no school today." if after.no_school else "there is school today."))
         if order == "empty":
             _expect(names[0], self.board.queue)
-            return await self._empty({one.card.key for one in self.board.waiting})
+            after = await self._tell("/v1/empty", queue=names[0])
+            gone, left = {one.card.key for one in self.board.waiting}, {one.card.key for one in after.waiting}
+            return _done(gone.isdisjoint(left), "What waited is removed. Something new waits." if left else "All that waited is removed.")
         card = self._seen(names[0])
         if order == "look":
-            return await self._look(card.source)
+            return await self._look(card.source, card)
         if order == "show":
+            self._awake()
             after = await self._tell("/v1/show", card=card.key)
             return _done(after.shown is not None and after.shown.key == card.key, "It is on the board now.")
         if order == "remove":
             after = await self._tell("/v1/remove", card=card.key)
             left = {one.card.key for one in after.waiting} | ({after.shown.key} if after.shown else set())
-            return _done(card.key not in left, "It is taken out.")
+            # It can have another turn, or somebody has only looked at it before its time. Then it is still on the list.
+            again = next((one.at for one in after.coming if one.card and (one.card.source, one.card.title) == (card.source, card.title)), None)
+            said = "It is skipped." if self.board.awake and card == self.board.shown else "It is removed."
+            return _done(card.key not in left, said + (f" It comes again {at_hour(again, self.keeper.wall())}." if again else ""))
         over = self._seen(names[1])
         after = await self._tell("/v1/earlier", card=card.key, over=over.key)
         line = [one.card.key for one in after.line]
         return _done({card.key, over.key} <= set(line) and line.index(card.key) < line.index(over.key), "")
 
-    async def _empty(self, gone: set[str]) -> dict[str, Any]:
-        """One after the other. Once the first is out, nobody may hear that nothing was done."""
-        after = self.board
-        for key in sorted(gone):
-            try:
-                try:
-                    after = await self._tell("/v1/remove", card=key)
-                except Not:  # somebody else was faster with this one
-                    after = await self.keeper.look()
-            except ValueError as error:
-                raise error if after is self.board else ValueError("unconfirmed") from None
-        return _done(gone.isdisjoint(one.card.key for one in after.waiting), "All that waited is taken out.")
+    def _awake(self) -> None:
+        """At night nobody would see it, and in the morning it would be over. So nothing is sent."""
+        if not self.board.awake:
+            raise Not(self.board.asleep)
 
-    async def _look(self, source: str) -> dict[str, Any]:
-        after = await self._tell("/v1/look", source=source)
-        there = after.shown is not None and after.shown.source == source
-        return _done(there, "It is on the board for a minute.")
+    async def _look(self, source: str, card: Card | None = None) -> dict[str, Any]:
+        """What this source has now, or just the *card* that comes later."""
+        self._awake()
+        after = await self._tell("/v1/look", source=source, **({"card": card.key} if card else {}))
+        shown = after.shown
+        there = after.awake and shown is not None and shown.source == source and (card is None or shown.title == card.title)
+        # What hangs there already is not made shorter by it.
+        return _done(there, "It is on the board now." if shown == self.board.shown else "It is on the board for a minute.")
 
     async def _kind(self, body: Mapping[str, Any]) -> Kind:
         found = [kind for kind in await self.keeper.kinds() if kind.token == body["auto"]]
@@ -295,6 +300,8 @@ def for_home(policy: Policy, keeper: Keeper) -> ModuleType:
             return await _read(ctx, keeper)
         try:
             return await order(ctx, op, body)
+        except Away:
+            return {"status": "refused", "said": "Not sent. The board does not answer.", "no": True}
         except Not as why:
             return {"status": "refused", "said": str(why), "no": True}
 

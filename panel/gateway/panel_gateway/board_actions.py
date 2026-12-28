@@ -478,6 +478,8 @@ def _read(ctx: CardContext) -> dict[str, Any]:
             "rev": board.rev, "frame": board.frame, "sleeping": board.sleeping,
             "source": _SOURCES.get(board.source, "other"),
             "manual": board.manual, "warn": warn, "waits": waits,
+            # What is said of a send once this frame is chosen and nothing waits. Without a word of the write only so much is known.
+            "done": "It is on the board now." if state in ("written", *board_status.WAITS) else "Sent. Check the board.",
         },
         **shelf,
         "art": art,

@@ -1,8 +1,10 @@
 """What the program that keeps the board tells, and what a display gets of it (OP1513).
 
 ``read_board`` and ``read_kinds`` take its answers apart and refuse one that is not whole: a half understood board is
-worse than none. ``status`` is ``boardStatus`` in Home's item of the board: why it hangs there, what comes and when,
-and the keys of the display. All words and times are made here, so a display only draws them.
+worse than none. ``status`` is ``boardStatus`` in Home's item of the board for the displays that may act: why it hangs
+there, what comes and when, and the keys. All words and times are made here, so a display only draws them.
+``glance`` is the same for every other display: what kind of card hangs there and what kinds come. It has no title,
+because that can be a message that still waits or an event of the calendar, and no key.
 
 A card has a key over there that can hold the title of an event. A display gets ``Card.token`` instead.
 """
@@ -12,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import pairwise
@@ -21,8 +23,10 @@ from typing import Any
 from panel_gateway.board_frame import board_frame
 from panel_gateway.history_view import clock
 
+#: So many of those that come are drawn. The last row says how many more there are.
 _MAX_ROWS = 40
 _MAX_TEXT = 1000
+_QUEUE = re.compile(r"[0-9a-f]{24}", re.ASCII)
 _HOUR = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", re.ASCII)
 #: This card is there when nothing else wants the board, so nobody can take it off.
 _CLOCK = "clock"
@@ -52,6 +56,11 @@ class Card:
         text = self.title if whole or ":" in self.title else f"{self.name}: {self.title}"
         return text if len(text) <= _LONG else text[:_LONG - 1].rstrip() + "…" if whole else self.name
 
+    @property
+    def kind(self) -> str:
+        """The same without a word of what is on it. One that a person has called up keeps the name of its source."""
+        return self.name or ("A message" if self.person else "A card")
+
 
 @dataclass(frozen=True)
 class Waiting:
@@ -60,6 +69,8 @@ class Waiting:
     at: datetime | None
     #: It was there and goes on.
     back: bool
+    #: Its time is over before it can come. Only a person can show it.
+    lost: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,11 +79,17 @@ class Coming:
     awake: bool
     #: It was there and goes on.
     back: bool
+    #: Another one with its name was there today, or somebody has looked at it.
+    again: bool
+    #: One can see it now. A reminder of something that starts later cannot be true yet.
+    look: bool
     card: Card | None
 
 
 @dataclass(frozen=True)
 class Board:
+    #: The day there, as 2026-01-05.
+    day: str
     awake: bool
     why: str
     frame: str
@@ -85,10 +102,14 @@ class Board:
     #: What people let wait, in their order.
     line: tuple[Waiting, ...]
     coming: tuple[Coming, ...]
+    #: Another one when something else waits.
+    queue: str
 
     @property
     def waiting(self) -> tuple[Waiting, ...]:
-        return (*self.interrupted, *self.line)
+        """All that waits, at night with what goes on in the morning."""
+        first = () if self.awake or self.shown is None else (Waiting(self.shown, None, False),)
+        return (*first, *self.interrupted, *self.line)
 
     @property
     def until(self) -> datetime | None:
@@ -102,9 +123,13 @@ class Board:
         return token("board", card and (card.key if card.person else card.source), self.awake)
 
     @property
-    def queue(self) -> str:
-        """Another one when something else waits."""
-        return token("queue", *sorted(one.card.key for one in self.waiting))
+    def message(self) -> str:
+        """Another one when somebody has sent something else. What comes by itself does not count."""
+        return token("message", self.shown.key if self.shown and self.shown.person else None)
+
+    @property
+    def asleep(self) -> str:
+        return "The board sleeps" + (f" until {of_day(self.quiet[1])}." if self.quiet else ".")
 
 
 @dataclass(frozen=True)
@@ -172,7 +197,7 @@ def _hours(value: object) -> Hours | None:
 def _rows(value: object) -> list[dict[str, Any]]:
     if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
         raise ValueError("rows")
-    return value[:_MAX_ROWS]
+    return value
 
 
 def _card(told: Mapping[str, Any]) -> Card:
@@ -180,19 +205,23 @@ def _card(told: Mapping[str, Any]) -> Card:
 
 
 def _waiting(value: object) -> tuple[Waiting, ...]:
-    return tuple(Waiting(_card(row), None if row["at"] is None else _time(row["at"]), _flag(row["back"])) for row in _rows(value))
+    return tuple(Waiting(_card(row), None if row["at"] is None else _time(row["at"]), _flag(row["back"]), _flag(row["lost"])) for row in _rows(value))
 
 
 def read_board(told: Mapping[str, Any]) -> Board:
     """``ValueError``, ``LookupError`` or ``TypeError`` if it is not whole."""
-    frame, shown, no_school = board_frame(json.dumps(told["cells"])), told["shown"], told["no_school"]
-    if frame is None:
+    frame, shown, no_school, queue = board_frame(json.dumps(told["cells"])), told["shown"], told["no_school"], told["queue"]
+    if frame is None or not isinstance(queue, str) or not _QUEUE.fullmatch(queue):
         raise ValueError("cells")
     return Board(
-        _flag(told["awake"]), _text(told["why"]), frame, _hours(told["quiet"]), None if no_school is None else _flag(no_school),
+        _time(told["now"]).date().isoformat(), _flag(told["awake"]), _text(told["why"]), frame, _hours(told["quiet"]), None if no_school is None else _flag(no_school),
         _card(shown) if shown else None,
         _waiting(told["interrupted"]), _waiting(told["line"]),
-        tuple(Coming(_time(row["at"]), _flag(row["awake"]), _flag(row["back"]), _card(row) if row["card"] else None) for row in _rows(told["next"])),
+        tuple(
+            Coming(_time(row["at"]), _flag(row["awake"]), _flag(row["back"]), _flag(row["again"]), _flag(row["look"]), _card(row) if row["card"] else None)
+            for row in _rows(told["next"])
+        ),
+        queue,
     )
 
 
@@ -216,23 +245,47 @@ def hour(at: datetime, now: datetime) -> str:
     return clock(at.timestamp(), now.timestamp())
 
 
+def at_hour(at: datetime, now: datetime) -> str:
+    """``at 8:05 AM`` or ``Tue at 6:00 AM``, inside a sentence."""
+    *day, time, half = hour(at, now).split()
+    return " ".join((*day, "at", time, half))
+
+
 def of_day(at: str) -> str:
     """``21:30`` as people say it."""
     hours = int(at[:2])
     return f"{hours % 12 or 12}{at[2:]} {'AM' if hours < 12 else 'PM'}"
 
 
-def status(board: Board | None, now: datetime) -> dict[str, Any]:
-    """The same for every display. One that only looks draws no key, and what it would send is refused."""
-    if board is None:
-        # The list is still the one of this program. The controller's own would be another board's.
-        return {"plan": {"why": "", "keys": [], "rows": [{"name": "Unavailable", "note": ""}], "all": []}}
-    told: dict[str, Any] = {"sleeping": not board.awake, "plan": _plan(board, now)}
+#: The list is still the one of this program when it is away. The controller's own would be another board's.
+_AWAY: dict[str, Any] = {"plan": {"why": "", "keys": [], "rows": [{"name": "Unavailable", "note": ""}], "all": []}}
+
+
+def _times(board: Board) -> dict[str, Any]:
+    told: dict[str, Any] = {"sleeping": not board.awake}
     if board.until:
         told["expires"] = int(board.until.timestamp())
     if not board.awake:
+        told |= {"source": "The board sleeps", **({"wake": of_day(board.quiet[1])} if board.quiet else {})}
+    return told
+
+
+def glance(board: Board | None, now: datetime) -> dict[str, Any]:
+    """For a display that only looks."""
+    if board is None:
+        return _AWAY
+    rows = [{"name": row["name"], "note": row["note"]} for row in _rows_of(board, now, lambda card: card.kind)]
+    return {"source": board.shown.kind if board.shown else "Nothing", **_times(board), "plan": {"why": "", "keys": [], "rows": rows, "all": []}}
+
+
+def status(board: Board | None, now: datetime) -> dict[str, Any]:
+    """For the displays that may act."""
+    if board is None:
+        return _AWAY
+    told = {**_times(board), "plan": _plan(board, now)}
+    if not board.awake:
         wake = f" until {of_day(board.quiet[1])}" if board.quiet else ""
-        return {**told, "source": "The board sleeps", "now": "Asleep" + wake, **({"wake": of_day(board.quiet[1])} if board.quiet else {})}
+        return {**told, "now": "Asleep" + wake}
     told["source"] = line = board.shown.called if board.shown else "Nothing"
     if board.until:
         line += f", until {hour(board.until, now)}"
@@ -247,34 +300,52 @@ def status(board: Board | None, now: datetime) -> dict[str, Any]:
 _Key = tuple[str, str, str | None]
 
 
-def _plan(board: Board, now: datetime) -> dict[str, Any]:
-    """Why it hangs there, what comes, and the keys: for the board, for the row that somebody has chosen, and for all that waits."""
+def _rows_of(board: Board, now: datetime, name: Callable[[Card], str]) -> list[dict[str, Any]]:
+    """What comes and what waits, each with its time and with what can be done about it. A row for which that is nothing has no ``id``: it is
+    there to read."""
     shown, waiting = board.shown, {one.card.key: one for one in board.waiting}
     line = [one.card for one in board.line]
     pairs = [(first, after, f"earlier {after.token} {first.token}") for first, after in pairwise(line)]
     sooner, later = {after.key: does for _, after, does in pairs}, {first.key: does for first, _, does in pairs}
 
-    def row(card: Card, at: datetime | None, back: bool) -> dict[str, Any]:
-        one, mine = waiting.pop(card.key, None), card == shown
-        word = "Goes on" if back or one and one.back else "Waits" if one or mine and not board.awake else ""
-        up = None if mine or not board.awake else f"{'show' if one else 'look'} {card.token}"
-        return {
-            "id": card.token, "name": card.called, "note": " · ".join(filter(None, (word, hour(at, now) if at else ""))),
-            "does": [up, sooner.get(card.key), later.get(card.key), f"remove {card.token}" if one or mine and card.source != _CLOCK else None],
-        }
+    def row(card: Card, at: datetime | None, back: bool, again: bool = False, look: bool = False) -> dict[str, Any]:
+        one, hangs = waiting.pop(card.key, None), board.awake and card == shown
+        if one and one.lost:
+            note = "Does not come back by itself"
+        elif back or one and one.back:
+            note = f"Continues {at_hour(at, now) if at else 'later'}"
+        elif one:
+            note = f"Waits · {hour(at, now)}" if at else "Waits"
+        else:
+            note = f"Again {at_hour(at, now)}" if again and at else hour(at, now) if at else ""
+        up = None if hangs or not board.awake else f"show {card.token}" if one else f"look {card.token}" if look else None
+        does = [up, sooner.get(card.key), later.get(card.key), f"remove {card.token}" if one or hangs and card.source != _CLOCK else None]
+        return {"name": name(card), "note": note, **({"id": card.token, "does": does} if any(does) else {})}
 
-    rows: list[dict[str, Any]] = []
+    rows, there = [], set()
     for one in board.coming:
         if one.card is None:
             rows.append({"name": "Nothing" if one.awake else "The board sleeps", "note": hour(one.at, now)})
-        elif all(there.get("id") != one.card.token for there in rows):  # the clock comes again and again
-            rows.append(row(one.card, one.at, one.back))
+        elif one.card.key not in there:  # the clock comes again and again
+            there.add(one.card.key)
+            rows.append(row(one.card, one.at, one.back, one.again, one.look))
     rows += [row(one.card, one.at, one.back) for one in list(waiting.values())]
-    keys: list[_Key] = [("Take it off", "", f"remove {shown.token}" if board.awake and shown and shown.source != _CLOCK else None)]
+    if more := len(rows[_MAX_ROWS:]):
+        rows[_MAX_ROWS:] = [{"name": f"And {more} more", "note": ""}]
+    return rows or [{"name": "Nothing", "note": ""}]
+
+
+def _plan(board: Board, now: datetime) -> dict[str, Any]:
+    """Why it hangs there, what comes, and the keys: for the board, for the row that somebody has chosen, and for all that waits."""
+    shown, rows = board.shown, _rows_of(board, now, lambda card: card.called)
+    keys: list[_Key] = [("Skip this one", "", f"remove {shown.token}" if board.awake and shown and shown.source != _CLOCK else None)]
     if board.no_school is not None:
-        keys.append(("There is school today", "Is there school today?", "school") if board.no_school else ("No school today", "No school today?", "no_school"))
+        # Its answer covers what hangs there. So it is about this day and this message, and another one ends the question.
+        about = f"school {board.day} {board.message}"
+        keys.append(("There is school today", "Is there school today?", about) if board.no_school else ("No school today", "No school today?", f"no_{about}"))
     every: list[_Key] = [
-        ("Show it now", "", None), ("Sooner", "", None), ("Later", "", None), ("Take it out", "", None),
-        ("Clear the queue", "Take out all that waits?", f"empty {board.queue}" if board.waiting else None),
+        ("Show it now", "", None), ("Sooner", "", None), ("Later", "", None), ("Remove", "", None),
+        ("Clear the queue", "Remove all that waits?", f"empty {board.queue}" if board.waiting else None),
     ]
-    return {"why": board.why if board.awake else "", "tip": "Tap one, then a key", "keys": keys, "rows": rows or [{"name": "Nothing", "note": ""}], "all": every}
+    tip = "Tap a card to change it" if any("id" in row for row in rows) else ""
+    return {"why": board.why if board.awake else "", "tip": tip, "keys": keys, "rows": rows, "all": every}

@@ -15,7 +15,7 @@ import pytest
 
 from panel_gateway import board_keeper
 from panel_gateway.board_keeper import EVERY, STALE, Keeper, Not
-from panel_gateway.board_told import Board, Card, read_board, read_kinds, status
+from panel_gateway.board_told import Board, Card, glance, read_board, read_kinds, status
 from panel_gateway.clock import MonotonicClock
 from tests.boardkeeper_lab import TOKEN, Boardkeeper
 from tests.fakes import FakeClock, settle
@@ -54,7 +54,7 @@ def test_a_display_hears_what_hangs_there_why_until_when_and_what_comes(board: B
     assert (said["source"], said["plan"]["why"], said["now"]) == ("School day", "Right on time", "School day, until 8:00 AM. Then Weather")
     assert said["expires"] == int(datetime(2026, 1, 5, 8, tzinfo=board.now.tzinfo).timestamp()) and said["sleeping"] is False
     # The weather was interrupted. The clock comes again and again, and is there once.
-    assert rows(said) == [("Weather", "Goes on · 8:00 AM"), ("Robo’s 7th birthday", "8:19 AM"), ("Clock", "8:49 AM"), ("Quote of the day", "8:59 AM")]
+    assert rows(said) == [("Weather", "Continues at 8:00 AM"), ("Robo’s 7th birthday", "8:19 AM"), ("Clock", "8:49 AM"), ("Quote of the day", "8:59 AM")]
     board.go(4 * 60)
     # Where the board has a longer text, its kind says enough.
     assert "?" not in json.dumps(rows(told(board)))
@@ -63,17 +63,19 @@ def test_a_display_hears_what_hangs_there_why_until_when_and_what_comes(board: B
 def test_a_key_without_anything_to_do_keeps_its_place(board: Boardkeeper) -> None:
     before = told(board)
     assert keys(before) == {
-        "Take it off": True, "No school today": True, "Show it now": False, "Sooner": False, "Later": False, "Take it out": False, "Clear the queue": True}
+        "Skip this one": True, "No school today": True, "Show it now": False, "Sooner": False, "Later": False, "Remove": False, "Clear the queue": True}
     board.go(80)
     after = told(board)
     assert after["source"] == "Clock" and [list(keys(said)) for said in (before, after)] == [list(keys(before))] * 2
-    assert not keys(after)["Take it off"] and not keys(after)["Clear the queue"]
+    assert not keys(after)["Skip this one"] and not keys(after)["Clear the queue"]
 
 
 def test_each_row_has_what_can_be_done_with_it(board: Boardkeeper) -> None:
     for text in ("One", "Two", "Three"):
         board.api.message({"words": text, "minutes": 30, "wait": True, "number": text})
-    does = {row["name"]: [part and part.split()[0] for part in row["does"]] for row in told(board)["plan"]["rows"]}
+    plan = told(board)["plan"]
+    does = {row["name"]: [part and part.split()[0] for part in row["does"]] for row in plan["rows"]}
+    assert plan["tip"] == "Tap a card to change it"
     # Something that comes by itself can be looked at. It is not there yet, so nobody can take it out.
     assert does["Robo’s 7th birthday"] == ["look", None, None, None]
     assert does["Weather"] == ["show", None, None, "remove"]
@@ -85,19 +87,64 @@ def test_at_night_a_display_says_when_the_board_wakes_and_what_is_there_then(boa
     board.go(15 * 60)
     asleep = told(board)
     assert (asleep["source"], asleep["now"], asleep["wake"], asleep["sleeping"]) == ("The board sleeps", "Asleep until 6:00 AM", "6:00 AM", True)
-    assert rows(asleep)[0] == ("Clock", "Tue 6:00 AM") and not keys(asleep)["Take it off"]
+    assert rows(asleep)[0] == ("Clock", "Tue 6:00 AM") and not keys(asleep)["Skip this one"] and not keys(asleep)["Clear the queue"]
+    # Nothing goes up at night, so nothing asks for a finger.
+    assert asleep["plan"]["tip"] == "" and all("id" not in row for row in asleep["plan"]["rows"])
     board.api.message({"words": "Good morning", "minutes": 30, "number": "1"})
-    row = told(board)["plan"]["rows"][0]
-    # It hangs there from the morning on. Until then nobody can see it, but one can take it back.
-    assert (row["name"], row["note"]) == ("Good morning", "Waits · Tue 6:00 AM")
+    night, row = told(board), told(board)["plan"]["rows"][0]
+    # It hangs there from the morning on. Until then nobody can see it, but one can take it back, also with all the others.
+    assert (row["name"], row["note"]) == ("Good morning", "Waits · Tue 6:00 AM") and keys(night)["Clear the queue"]
     assert [part and part.split()[0] for part in row["does"]] == [None, None, None, "remove"]
     board.keeper.set_quiet(board.keeper.quiet, None)
     assert told(board)["source"] == "Good morning"
 
 
+def test_a_message_that_goes_on_in_the_morning_says_so(board: Boardkeeper) -> None:
+    board.go(board.now.replace(hour=21, minute=50))
+    board.api.message({"words": "Good night", "minutes": 30, "number": "1"})
+    board.go(15)
+    assert rows(told(board))[0] == ("Good night", "Continues Tue at 6:00 AM")
+
+
+def test_a_very_long_queue_says_how_many_more_there_are(board: Boardkeeper) -> None:
+    for number in range(45):
+        board.api.message({"words": f"Number {number}", "minutes": 30, "wait": True, "number": str(number)})
+    names = [name for name, _ in rows(told(board))]
+    assert len(names) == 41 and names[-1].startswith("And ") and names[-1].endswith(" more")
+    shown = sum(name.startswith("Number ") for name in names)
+    assert int(names[-1].split()[1]) >= 45 - shown > 0
+
+
+def test_a_display_that_only_looks_reads_no_message_and_no_event_before_its_time(board: Boardkeeper) -> None:
+    board.api.message({"words": "A secret", "minutes": 30, "number": "1"})
+    board.api.message({"words": "Another secret", "minutes": 30, "wait": True, "number": "2"})
+    now = asyncio.run(line(board).look())
+    said = glance(now, board.now)
+    assert (said["source"], said["expires"], said["sleeping"]) == ("A message", status(now, board.now)["expires"], False)
+    assert said["plan"].keys() == {"why", "keys", "rows", "all"} and said["plan"]["why"] == "" and said["plan"]["keys"] == said["plan"]["all"] == []
+    assert all(row.keys() == {"name", "note"} for row in said["plan"]["rows"])
+    assert rows(said) == [
+        ("A message", "Waits · 8:01 AM"), ("Weather", "Continues at 8:31 AM"), ("Family: birthday", "8:50 AM"), ("Clock", "9:20 AM"),
+        ("School day", "Does not come back by itself")]  # its time is over at eight
+    # A card that somebody has called up is no message of his.
+    weather = next(one.card for one in now.interrupted if one.card.name == "Weather")
+    board.keeper.show(weather.key)
+    said = glance(asyncio.run(line(board).look()), board.now)
+    assert said["source"] == "Weather" and rows(said)[0] == ("A message", "Waits · 7:50 AM")
+    kinds = {kind.name for kind in asyncio.run(line(board).kinds())} | {"A message", "The board sleeps", "Nothing"}
+    for minute in range(0, 24 * 60, 20):
+        if minute:
+            board.go(20)
+        now = asyncio.run(line(board).look())
+        said = glance(now, board.now)
+        text = json.dumps(said).lower()
+        assert {name for name, _ in rows(said)} <= kinds and said["source"] in kinds
+        assert not any(word in text for word in ("secret", "robo", "grandpa", "zoo", "chess", "plants", "club")), "a title"
+
+
 def test_nobody_is_told_the_keys_of_the_other_program(board: Boardkeeper) -> None:
     text = json.dumps(told(board))
-    for private in ("school 2026", "today family", "birthday family", "weather 2026", "calendar"):
+    for private in ("school 2026-01-05 until", "today family", "birthday family", "weather 2026", "calendar"):
         assert private not in text.lower()
 
 
@@ -118,7 +165,7 @@ def test_a_card_has_a_name_that_fits() -> None:
 def test_an_answer_that_is_not_whole_is_none(board: Boardkeeper) -> None:
     whole = json.loads(json.dumps(board.api.board()))
     assert isinstance(read_board(whole), Board)
-    for name in ("awake", "quiet", "no_school", "why", "cells", "shown", "interrupted", "line", "next"):
+    for name in ("now", "awake", "quiet", "no_school", "why", "cells", "shown", "interrupted", "line", "queue", "next"):
         for odd in (..., 7, "", [1], {"card": 1}):
             broken = {key: value for key, value in whole.items() if key != name} if odd is ... else {**whole, name: odd}
             if name in ("shown", "why") and odd == "":
@@ -177,7 +224,8 @@ async def code_of(asking: Any) -> str:
 @async_test
 async def test_the_token_goes_to_the_program_and_without_it_nothing_happens(board: Boardkeeper) -> None:
     keeper = line(board, token="another-made-up-token-of-tests")
-    assert await code_of(keeper.look()) == await code_of(keeper.kinds()) == await code_of(keeper.tell("/v1/clear")) == "ValueError: unavailable"
+    assert await code_of(keeper.look()) == await code_of(keeper.kinds()) == "Away: unavailable"
+    assert await code_of(keeper.tell("/v1/clear")) == "Not: The board does not know this panel."
     assert board.shown == "School day"
 
 
@@ -191,7 +239,7 @@ async def test_an_odd_answer_is_no_answer(board: Boardkeeper, monkeypatch: pytes
     async with answers(*odd) as (url, asked):
         keeper = line(board, url=url)
         for _ in odd:
-            assert await code_of(keeper.look()) == "ValueError: unavailable"
+            assert await code_of(keeper.look()) == "Away: unavailable"
         assert len(asked) == len(odd) and all(TOKEN.encode() in head for head in asked)
     async with answers(*odd) as (url, asked):
         keeper = line(board, url=url)
@@ -199,7 +247,7 @@ async def test_an_odd_answer_is_no_answer(board: Boardkeeper, monkeypatch: pytes
             assert await code_of(keeper.tell("/v1/clear")) == "ValueError: unconfirmed"
         assert len(asked) == len(odd), "a change was sent twice"
     # Nobody is there, so nothing was sent.
-    assert await code_of(line(board, url=url).tell("/v1/clear")) == "ValueError: unavailable"
+    assert await code_of(line(board, url=url).tell("/v1/clear")) == "Away: unavailable"
 
 
 @async_test
@@ -211,7 +259,7 @@ async def test_the_log_says_what_is_wrong_and_nothing_of_what_was_told(board: Bo
     for answer, kind in odd.items():
         caplog.clear()
         async with answers(answer) as (url, _):
-            assert await code_of(line(board, url=url).look()) == "ValueError: unavailable"
+            assert await code_of(line(board, url=url).look()) == "Away: unavailable"
         assert [record.getMessage() for record in caplog.records] == [f"The board program does not answer: {kind}"]
 
 
@@ -249,11 +297,11 @@ async def test_it_asks_only_while_somebody_has_home_open_and_right_after_a_chang
     clock, asked = FakeClock(), list[float]()
     start = datetime(2026, 1, 5, 7, 31).astimezone()
     keeper = Keeper("http://board.test", lambda: TOKEN, clock, lambda: None, wall=lambda: start + timedelta(seconds=clock.now()))
-    empty = {"awake": True, "quiet": None, "no_school": None, "why": "", "cells": [[0] * 22] * 6, "shown": None, "interrupted": [], "line": [], "next": []}
+    empty = {"now": start.isoformat(), "queue": "a" * 24, "awake": True, "quiet": None, "no_school": None, "why": "", "cells": [[0] * 22] * 6, "shown": None, "interrupted": [], "line": [], "next": []}
 
     async def exchange(way: str, path: str, told: Any = None) -> dict[str, Any]:
         asked.append(clock.now())
-        ahead = [{"at": (start + timedelta(seconds=26)).isoformat(), "awake": True, "back": False, "card": "", "title": ""}] if clock.now() < 26 else []
+        ahead = [{"at": (start + timedelta(seconds=26)).isoformat(), "awake": True, "back": False, "again": False, "look": False, "card": "", "title": ""}] if clock.now() < 26 else []
         return {**empty, "next": ahead}
 
     keeper._exchange = exchange  # type: ignore[method-assign]
@@ -320,10 +368,10 @@ async def test_after_a_while_without_an_answer_nobody_says_what_hangs_there(boar
     board.close()
     for _ in range(3):
         await clock.advance(EVERY)
-        assert await code_of(keeper.look()) == "ValueError: unavailable"
+        assert await code_of(keeper.look()) == "Away: unavailable"
     assert shows() == ("School day", ["Weather"], True)
     await clock.advance(STALE - 3 * EVERY)
-    assert await code_of(keeper.look()) == "ValueError: unavailable"
+    assert await code_of(keeper.look()) == "Away: unavailable"
     assert shows() == (None, ["Unavailable"], False) and changes == ["changed"] * 2
     # What somebody reads from the board itself is true all the same.
     assert shows("x" * 132) == (None, ["Unavailable"], True)

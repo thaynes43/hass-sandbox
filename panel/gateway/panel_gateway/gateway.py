@@ -801,6 +801,8 @@ class Session:
         if self.view_id == "home" and not self._may_act():
             hide_notes(model)
             hide_people(model)
+        elif self.view_id == "home" and self.gw.keeper is not None:
+            self.gw.keeper.open(model, self.gw._board)
         if self.gw.mark_past is not None:
             self.gw.mark_past(self.view_id, model, self._may_act())
         return model

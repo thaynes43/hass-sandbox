@@ -5,8 +5,8 @@ this program is the only one that the Board asks and tells. The controller's own
 lists of what comes would contradict each other.
 
 It is asked while a display has Home open, and after everything that somebody does. ``overlay`` puts what it says
-in Home's item of the board, so viewers see the same as the displays that may act (``board_told``). What people do
-is in ``board_orders``.
+in Home's item of the board: for every display what kind of card hangs there and what kinds come, and with ``open`` for one that
+may act all of it with the keys (``board_told``). What people do is in ``board_orders``.
 
 A failure is told in the log by its kind, never with what was asked.
 """
@@ -27,6 +27,7 @@ from panel_gateway.board_told import (
     Board,
     Hours,
     Kind,
+    glance,
     read_board,
     read_kinds,
     status,
@@ -50,6 +51,13 @@ class Not(Exception):
     """The board says why it does not do it, in words for people."""
 
 
+class Away(ValueError):
+    """The program does not answer, or not in a way that anybody understands. Nothing was sent to it."""
+
+    def __init__(self) -> None:
+        super().__init__("unavailable")
+
+
 class Keeper:
     def __init__(
         self, url: str, secret: Callable[[], str], clock: Clock, changed: Callable[[], None], *, wall: Callable[[], datetime] | None = None,
@@ -64,7 +72,7 @@ class Keeper:
         self.board: Board | None = None
         #: The last hours of each source and of the night, for a form to begin with after somebody has turned them off.
         self.hours: dict[str, Hours] = {}
-        self._told: tuple[str | None, dict[str, Any]] = None, status(None, self.wall())
+        self._told = self._words(None)
         self._answered = -STALE
         self._asked = self._floor = 0
         self._open = asyncio.Event()
@@ -108,7 +116,7 @@ class Keeper:
             board = read_board(await self._exchange("GET", "/v1/board"))
         except (*_BAD, Not) as error:
             self._no_answer(error)
-            raise ValueError("unavailable") from None
+            raise Away from None
         if mark > self._floor or self.board is None:  # not if a later one was faster, or somebody has done something meanwhile
             self._floor = mark
             self._take(board)
@@ -118,7 +126,7 @@ class Keeper:
         try:
             kinds = read_kinds(await self._exchange("GET", "/v1/sources"))
         except (*_BAD, Not):
-            raise ValueError("unavailable") from None
+            raise Away from None
         self.hours.update({kind.key: kind.setting["hours"] for kind in kinds if kind.setting["hours"]})
         return kinds
 
@@ -155,22 +163,32 @@ class Keeper:
         return self._clock.now() - self._answered < STALE
 
     def _tell_displays(self, board: Board | None) -> None:
-        told = board.frame if board else None, status(board, self.wall())
+        told = self._words(board)
         if told != self._told:
             self._told = told
             self._changed()
 
+    def _words(self, board: Board | None) -> tuple[str | None, dict[str, Any], dict[str, Any]]:
+        """The flaps, and what is said of them to every display and to one that may act."""
+        now = self.wall()
+        return board.frame if board else None, glance(board, now), status(board, now)
+
     def overlay(self, model: dict[str, Any], item: str | None, flaps: str | None) -> None:
-        """What Home's item of the board says. ``flaps`` are those that somebody has read from the board itself."""
+        """What Home's item of the board says to every display. ``flaps`` are those that somebody has read from the board itself."""
         row = model.get(item) if item is not None else None
         if row is None:
             return
-        frame, said = self._told if self._knows else (None, status(None, self.wall()))
+        frame, said, _ = self._told if self._knows else self._words(None)
         # What AppDaemon says of its controller is not of this board.
         row["state"], row["boardStatus"] = "ok", said
         row.pop("boardFrame", None)
         if flaps or frame:
             row["boardFrame"] = flaps or frame
+
+    def open(self, model: dict[str, Any], item: str | None) -> None:
+        """The titles and the keys, for a display that may act."""
+        if item is not None and item in model and self._knows:
+            model[item]["boardStatus"] = self._told[2]
 
     # The line itself.
 
@@ -195,16 +213,17 @@ class Keeper:
                     with contextlib.suppress(Exception):
                         await writer.wait_closed()
         except (OSError, ValueError, RecursionError, asyncio.IncompleteReadError) as error:  # a timeout is an OSError too
-            raise ValueError("unconfirmed" if sent else "unavailable") from error
+            raise (ValueError("unconfirmed") if sent else Away()) from error
         if code == 200:
             return answer
         why = answer.get("why_not")
+        if code == 401:  # it does nothing for whoever has another token
+            raise Not("The board does not know this panel.") from OSError("HTTP 401")
         if code in (409, 422) and isinstance(why, str) and 0 < len(why) <= 200 and why.isprintable():
             raise Not(why)
-        if 400 <= code < 500 and code != 401:
+        if 400 <= code < 500:
             raise ValueError("rejected")
-        # Without its token it does nothing. After any other fault nobody knows how far it came.
-        raise ValueError("unconfirmed" if sent and code != 401 else "unavailable") from OSError(f"HTTP {code}")
+        raise ValueError("unconfirmed" if sent else "unavailable") from OSError(f"HTTP {code}")  # nobody knows how far it came
 
 
 async def _reply(reader: asyncio.StreamReader) -> tuple[int, dict[str, Any]]:

@@ -72,8 +72,13 @@ class Display:
         self.ask("read")
         model: dict[str, Any] = {"board": {}}
         self.keeper.overlay(model, "board", None)
+        self.keeper.open(model, "board")
         plan: dict[str, Any] = model["board"]["boardStatus"]["plan"]
         return plan
+
+    @property
+    def rows(self) -> dict[str, str]:
+        return {row["name"]: row["note"] for row in self.plan["rows"]}
 
     def key(self, text: str, row: str | None = None) -> str | None:
         """What a key sends, with *row* chosen."""
@@ -82,7 +87,7 @@ class Display:
             does: str | None = next(does for name, _, does in (*plan["keys"], *plan["all"]) if name == text)
             return does
         place = [name for name, _, _ in plan["all"]].index(text)
-        does = next(one["does"][place] for one in plan["rows"] if one["name"] == row)
+        does = next(one["does"][place] if "does" in one else None for one in plan["rows"] if one["name"] == row)
         return does
 
     def tap(self, text: str, row: str | None = None) -> str:
@@ -141,14 +146,16 @@ def test_without_appdaemon_the_board_still_works(display: Display) -> None:
 def test_without_the_other_program_nobody_pretends_to_know(display: Display) -> None:
     rev = display.rev
     display.lab.close()
-    assert display.no("read") == display.no("send", **{**QUESTION, "rev": rev}) == "unavailable"
+    assert display.no("read") == "unavailable"
+    # Nothing was sent, and that is another thing than a message without an answer.
+    assert display.no("send", **{**QUESTION, "rev": rev}) == display.no("plan", do="remove " + "a" * 24) == "Not sent. The board does not answer."
     # What it holds of the library does not depend on it.
     assert display.ask("library", category="message", page=0, **ALL)["items"]
 
 
 @pytest.mark.parametrize("body", [
     {"op": "read", "more": 1}, {"op": "plan"}, {"op": "plan", "do": None}, {"op": "plan", "do": "clear"}, {"op": "plan", "do": "remove"}, {"op": "plan", "do": "remove school 2026"},
-    {"op": "plan", "do": "school " + "a" * 24}, {"op": "plan", "do": "earlier " + "a" * 24}, {"op": "plan", "do": "look " + "a" * 24 + "\n"}, {"op": "plan", "do": "look " + "a" * 24, "card": "x"},
+    {"op": "plan", "do": "school " + "a" * 24}, {"op": "plan", "do": "no_school"}, {"op": "plan", "do": "school today " + "a" * 24}, {"op": "plan", "do": "no_school 2026-01-05"}, {"op": "plan", "do": "earlier " + "a" * 24}, {"op": "plan", "do": "look " + "a" * 24 + "\n"}, {"op": "plan", "do": "look " + "a" * 24, "card": "x"},
     *({"op": "send", **QUESTION, **odd} for odd in ({"minutes": 0}, {"minutes": 1441}, {"stay": 1}, {"wait": "yes"}, {"frame": " " * 132}, {"frame": "x"}, {"rev": 7})),
     {"op": "toggle", "auto": "quiet", "rev": "R", "on": 1}, {"op": "toggle", "auto": 7, "rev": "R", "on": True}, {"op": "settings", "auto": "quiet", "rev": "R", "set": {}},
     {"op": "settings", "auto": "quiet", "rev": "R", "set": {"on": False}}, {"op": "settings", "auto": "quiet", "rev": "R", "set": {"from": "7:00"}}, {"op": "settings", "auto": "quiet", "rev": "R", "set": [1]},
@@ -173,7 +180,7 @@ def test_a_message_is_there_at_once_and_what_it_covers_comes_back(display: Displ
     assert display.send() == "It is on the board now."
     assert display.lab.shown == MESSAGE and "School day" in display.lab.interrupted
     status = display.plan
-    assert status["why"] == "Somebody sent it" and (status["rows"][0]["name"], status["rows"][0]["note"]) == ("Weather", "Goes on · 8:01 AM")
+    assert status["why"] == "Somebody sent it" and (status["rows"][0]["name"], status["rows"][0]["note"]) == ("Weather", "Continues at 8:01 AM")
     display.lab.go(31)
     assert display.lab.shown != MESSAGE
 
@@ -193,8 +200,29 @@ def test_a_message_behind_a_reminder_says_when_it_shows(display: Display) -> Non
 def test_at_night_a_message_says_when_it_shows(display: Display) -> None:
     display.lab.go(display.lab.now.replace(hour=22, minute=1))
     assert display.ask("read")["board"].items() >= {"sleeping": True, "warn": "The board is asleep. It will not change until it wakes."}.items()
-    assert display.send() == "The board sleeps. It shows at Tue 6:00 AM."
-    assert display.send(OTHER, wait=True) == "The board sleeps. It shows at Tue 6:30 AM."
+    assert display.send() == "The board sleeps. It shows Tue at 6:00 AM."
+    assert display.send(OTHER, wait=True) == "The board sleeps. It shows Tue at 6:30 AM."
+    assert display.tap("Clear the queue") == "All that waited is removed." and display.lab.shown == "" and display.lab.line == []
+    assert display.key("Clear the queue") is None
+
+
+def test_at_night_nothing_is_said_to_be_on_the_board(display: Display) -> None:
+    seen = display.key("Show it now", "Weather")
+    display.lab.go(display.lab.now.replace(hour=22, minute=1))
+    display.ctx.went = 0
+    for name in ("Clock", "Drawings", "Messages", "Weather"):
+        auto = display.auto(name)
+        assert display.no("show", auto=auto["auto"], rev=auto["rev"], board=display.rev) == "The board sleeps until 6:00 AM."
+    assert display.no("plan", do=seen) == "conflict"  # the weather of the morning is over
+    display.send(wait=True)
+    display.send(OTHER, wait=True)
+    display.ctx.went = 0
+    token = str(display.key("Remove", MESSAGE)).split()[1]
+    assert display.no("plan", do=f"show {token}") == display.no("plan", do=f"look {token}") == "The board sleeps until 6:00 AM."
+    assert not display.ctx.went and display.lab.shown == ""
+    display.lab.keeper.quiet = None
+    display.lab.go(1)
+    assert display.lab.shown == MESSAGE
 
 
 @pytest.mark.parametrize(("minutes", "stay", "wanted"), [(5, False, 5), (720, False, 720), (721, False, None), (1440, False, None), (5, True, None)])
@@ -245,11 +273,11 @@ def test_live_values_are_filled_in_when_the_message_goes_out(display: Display) -
 
 
 def test_the_present_card_goes_and_does_not_come_back(display: Display) -> None:
-    assert display.tap("Take it off") == "It is taken out."
+    assert display.tap("Skip this one") == "It is skipped."
     assert display.lab.shown == "Weather" and display.lab.interrupted == []
     # The clock is what hangs there when nothing else does.
     display.lab.go_until("Clock")
-    assert display.key("Take it off") is None
+    assert display.key("Skip this one") is None
 
 
 def test_one_that_waits_comes_forward_and_the_present_one_waits_for_it(display: Display) -> None:
@@ -260,6 +288,31 @@ def test_one_that_waits_comes_forward_and_the_present_one_waits_for_it(display: 
     assert display.plan["why"] == "Somebody wanted to see it now"
     display.lab.go(1.5)
     assert display.lab.shown == "Weather"
+
+
+def test_who_skips_what_he_only_looked_at_hears_when_it_comes(display: Display) -> None:
+    birthday = "Robo’s 7th birthday"
+    assert display.rows[birthday] == "8:19 AM"
+    display.tap("Show it now", birthday)
+    assert display.lab.shown == birthday
+    # It is on the list for its own time, and there it says why.
+    assert display.tap("Skip this one") == f"It is skipped. It comes again at {display.rows[birthday].removeprefix('Again at ')}."
+    assert display.rows[birthday].startswith("Again at 8:")
+
+
+def test_what_a_row_names_is_what_comes_up(display: Display) -> None:
+    """All day long. Where that cannot be, the row has no such key."""
+    looked, later = set[str](), set[str]()
+    for quarter in range(31, 88):
+        display.lab.go(display.lab.now.replace(hour=quarter // 4, minute=quarter % 4 * 15))
+        row = next((row for row in display.plan["rows"] if (row.get("does") or [""])[0] and row["does"][0].startswith("look") and row["name"] not in looked), None)
+        later |= {row["name"] for row in display.plan["rows"] if "does" not in row}
+        if row:
+            assert display.said("plan", do=row["does"][0]) == "It is on the board for a minute."
+            assert display.keeper.board and display.keeper.board.shown and display.keeper.board.shown.called == row["name"]
+            looked.add(row["name"])
+    assert {"Drawings: Boat", "Messages: You are my sunshine", "5 sleeps: Grandpa’s birthday", "Weather", "School day", "Clock"} <= looked
+    assert "Reminders: Chess club" in later - looked
 
 
 def test_the_order_of_those_that_wait_can_be_changed(display: Display) -> None:
@@ -278,67 +331,75 @@ def test_the_order_of_those_that_wait_can_be_changed(display: Display) -> None:
 def test_one_is_taken_out_and_then_all(display: Display) -> None:
     for text in ("One", "Two", "Three"):
         display.lab.api.message({"words": text, "minutes": 30, "wait": True, "number": text})
-    does = display.key("Take it out", "Two")
-    assert display.said("plan", do=does) == "It is taken out." and display.lab.line == ["One", "Three"]
+    does = display.key("Remove", "Two")
+    assert display.said("plan", do=does) == "It is removed." and display.lab.line == ["One", "Three"]
     assert display.no("plan", do=does) == "conflict", "a second tap was told as done"
     seen = display.key("Clear the queue")
     display.lab.api.message({"words": "Four", "minutes": 30, "wait": True, "number": "4"})
-    assert display.no("plan", do=seen) == "conflict" and len(display.lab.line) == 3, "a message that nobody saw there was taken out"
-    assert display.tap("Clear the queue") == "All that waited is taken out."
+    assert display.no("plan", do=seen) == "conflict" and len(display.lab.line) == 3, "a message that nobody saw there was removed"
+    assert display.tap("Clear the queue") == "All that waited is removed."
     assert display.lab.line == display.lab.interrupted == [] and display.lab.shown == "School day"
 
 
-def test_all_is_taken_out_also_if_somebody_takes_one_of_them_meanwhile(display: Display, monkeypatch: pytest.MonkeyPatch) -> None:
-    def three() -> str | None:
-        for text in ("One", "Two", "Three"):
-            display.lab.api.message({"words": text, "minutes": 30, "wait": True, "number": f"{text} {display.lab.now}"})
-        display.lab.go(1)
-        return display.key("Clear the queue")
+def test_a_long_queue_goes_with_one_request(display: Display, monkeypatch: pytest.MonkeyPatch) -> None:
+    for number in range(45):
+        display.lab.api.message({"words": f"Number {number}", "minutes": 30, "wait": True, "number": str(number)})
+    tell, told = display.keeper.tell, list[str]()
 
-    does, tell, told = three(), display.keeper.tell, list[str]()
-
-    async def after_one(path: str, **body: Any) -> Any:
+    async def counts(path: str, **body: Any) -> Any:
         told.append(path)
-        if len(told) == 2:
-            await happens(body["card"])
         return await tell(path, **body)
 
-    async def somebody_was_faster(card: str) -> None:
-        await tell("/v1/remove", card=card)
+    monkeypatch.setattr(display.keeper, "tell", counts)
+    assert display.tap("Clear the queue") == "All that waited is removed."
+    assert told == ["/v1/empty"] and display.lab.line == display.lab.interrupted == [] and display.lab.shown == "School day"
 
-    async def it_goes_away(card: str) -> None:
-        display.lab.close()
+    async def one_more(path: str, **body: Any) -> Any:
+        """Somebody sends another one before the answer is there."""
+        await tell(path, **body)
+        display.lab.api.message({"words": "New", "minutes": 30, "wait": True, "number": "new"})
+        return await display.keeper.look()
 
-    happens = somebody_was_faster
-    monkeypatch.setattr(display.keeper, "tell", after_one)
-    assert display.said("plan", do=does) == "All that waited is taken out." and display.lab.line == display.lab.interrupted == []
-    does = three()
-    told.clear()
-    happens = it_goes_away
-    # One of them is out, so this is not told like a tap that did nothing.
-    assert display.no("plan", do=does) == "unconfirmed" and len(display.lab.line) == 2
+    display.lab.api.message({"words": "One", "minutes": 30, "wait": True, "number": "one"})
+    monkeypatch.setattr(display.keeper, "tell", one_more)
+    assert display.tap("Clear the queue") == "What waited is removed. Something new waits." and display.lab.line == ["New"]
 
 
 def test_no_school_today_is_true_at_once_and_can_be_taken_back(display: Display) -> None:
     assert display.tap("No school today") == "Noted: no school today."
     assert display.lab.api.board()["no_school"] is True and "NO SCHOOL" in " ".join(display.ask("read")["board"]["frame"].split())
-    assert [text for text, _, _ in display.plan["keys"]] == ["Take it off", "There is school today"]
+    assert [text for text, _, _ in display.plan["keys"]] == ["Skip this one", "There is school today"]
     assert display.tap("There is school today") == "Noted: there is school today."
     assert display.lab.api.board()["no_school"] is False
+
+
+def test_the_question_about_school_is_about_its_day_and_the_message_that_hangs_there(display: Display) -> None:
+    display.lab.go(display.lab.now.replace(hour=21, minute=59))
+    display.lab.keeper.quiet = None
+    does = display.key("No school today")
+    display.lab.go(display.lab.now.replace(hour=23, minute=58))
+    assert display.key("No school today") == does, "a card that comes by itself is no reason to ask again"
+    display.lab.go(4)
+    assert display.no("plan", do=does) == "It is another day now. Look again." and display.lab.api.board()["no_school"] is False
+    does = display.key("No school today")
+    display.send()
+    # Somebody else has sent it meanwhile, and the answer would cover it.
+    assert display.no("plan", do=does) == "conflict" and display.lab.shown == MESSAGE
+    assert display.tap("No school today") == "Noted: no school today."
 
 
 def test_a_board_without_a_school_has_no_such_key(tmp_path: Path) -> None:
     lab = Boardkeeper(tmp_path, sources=lambda all_of_them: [one for one in all_of_them if one.key != "school"])
     display = Display(lab)
-    assert [text for text, _, _ in display.plan["keys"]] == ["Take it off"]
-    assert display.no("plan", do="no_school") == "This board knows no school."
+    assert [text for text, _, _ in display.plan["keys"]] == ["Skip this one"]
+    assert display.keeper.board and display.no("plan", do=f"no_school 2026-01-05 {display.keeper.board.message}") == "This board knows no school."
     lab.close()
 
 
 def test_what_has_changed_since_somebody_saw_it_is_never_told_as_done(display: Display, monkeypatch: pytest.MonkeyPatch) -> None:
     display.lab.api.message({"words": "One", "minutes": 30, "wait": True, "number": "1"})
     display.lab.api.message({"words": "Two", "minutes": 30, "wait": True, "number": "2"})
-    tapped = [display.key(text, row) for text, row in (("Show it now", "One"), ("Sooner", "Two"), ("Take it out", "One"), ("Take it off", None), ("Clear the queue", None), ("No school today", None))]
+    tapped = [display.key(text, row) for text, row in (("Show it now", "One"), ("Sooner", "Two"), ("Remove", "One"), ("Skip this one", None), ("Clear the queue", None), ("No school today", None))]
     now = json.loads(json.dumps(display.lab.api.board()))
 
     async def nothing(path: str, **told: Any) -> Any:
@@ -353,7 +414,7 @@ def test_what_has_changed_since_somebody_saw_it_is_never_told_as_done(display: D
 
 
 def test_a_display_that_has_gone_sends_nothing(display: Display) -> None:
-    does, rev = display.key("Take it off"), display.rev
+    does, rev = display.key("Skip this one"), display.rev
     display.ctx.live = False
     assert display.no("plan", do=does) == display.no("send", **{**QUESTION, "rev": rev}) == "unavailable"
     assert display.lab.shown == "School day" and not display.ctx.went
@@ -439,3 +500,10 @@ def test_a_look_at_what_a_kind_of_card_has_now(display: Display) -> None:
     chores = display.auto("Family: today")
     assert display.no("show", auto=chores["auto"], rev=chores["rev"], board=display.rev) == "There is nothing to show now: Family: today"
     assert display.no("show", auto=quote["auto"], rev=quote["rev"], board="a" * 24) == "conflict"
+    # What hangs there already is not made shorter by a look.
+    display.lab.go(2)
+    school = display.auto("School day")
+    assert display.lab.shown == "School day"
+    assert display.said("show", auto=school["auto"], rev=school["rev"], board=display.rev) == "It is on the board now."
+    display.lab.go(3)
+    assert display.lab.shown == "School day" and display.lab.keeper.state.shown.cut == 1

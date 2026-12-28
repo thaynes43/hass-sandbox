@@ -93,17 +93,43 @@ async def test_every_display_sees_the_new_list_and_only_the_two_may_act(tmp_path
         # Nothing of the other list, whatever the controller of AppDaemon says meanwhile.
         assert first["boardStatus"].keys() == {"sleeping", "plan", "expires", "source", "now"} and "sequence" not in str(first)
         viewer, glance = await wall.open(READER)
-        take = next(does for text, _, does in first["boardStatus"]["plan"]["keys"] if text == "Take it off")
+        take = next(does for text, _, does in first["boardStatus"]["plan"]["keys"] if text == "Skip this one")
         assert (await wall.tap(glance, READER, op="plan", do=take)).status_code == 403
         assert (await wall.tap(epoch, READER, op="plan", do=take)).status_code == 403 and lab.shown == "School day"
 
         said = await wall.tap(epoch, op="plan", do=take)
-        assert said.json() == {"status": "sent", "said": "It is taken out."} and lab.shown == "Weather"
+        assert said.json() == {"status": "sent", "said": "It is skipped."} and lab.shown == "Weather"
         # Everybody sees it, without another look at the program.
         for display in (client, viewer):
             assert (await wall.until(display, lambda row: source(row) == "Weather"))["boardFrame"]
         assert (await wall.tap(epoch, op="plan", do=take)).status_code == 409
         assert wall.ha.service_calls == []
+    lab.close()
+
+
+@async_test
+async def test_a_viewer_reads_what_kinds_of_cards_come_and_not_a_word_of_them(tmp_path: Path) -> None:
+    lab = Boardkeeper(tmp_path)
+    async with Wall(lab) as wall:
+        client, _ = await wall.open(FIRST)
+        viewer, _ = await wall.open(READER)
+        lab.api.message({"words": "A secret", "minutes": 30, "wait": True, "number": "1"})
+        assert await _look(wall)
+        row = await wall.until(client, lambda row: "A SECRET" in str(row).upper())
+        assert any("birthday" in one["name"] for one in row["boardStatus"]["plan"]["rows"]) and row["boardStatus"]["plan"]["keys"]
+        told = []
+        glance = await wall.until(viewer, lambda row: told.append(row["boardStatus"]) or "A message" in str(row))  # type: ignore[func-returns-value]
+        assert glance["boardStatus"].keys() == {"source", "sleeping", "expires", "plan"} and glance["boardStatus"]["source"] == "School day"
+        assert glance["boardStatus"]["plan"]["keys"] == [] == glance["boardStatus"]["plan"]["all"]
+        assert not any(word in str(told).lower() for word in ("secret", "robo", "remove", "tap a card", "'id'", "'does'", "right on time"))
+        assert "Family: birthday" in str(told)
+        # The flaps are there for everybody.
+        assert glance["boardFrame"] == row["boardFrame"]
+        lab.keeper.remove("message 1")
+        lab.api.message({"words": "A secret", "minutes": 30, "number": "2"})
+        assert await _look(wall)
+        assert (await wall.until(viewer, lambda row: source(row) == "A message"))["boardStatus"]["plan"]["rows"][0]["name"] != "A SECRET"
+        assert (await wall.until(client, lambda row: source(row).upper() == "A SECRET"))["boardStatus"]["now"]
     lab.close()
 
 
