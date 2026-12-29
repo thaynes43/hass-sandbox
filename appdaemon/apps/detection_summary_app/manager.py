@@ -1369,6 +1369,16 @@ class DetectionSummary(hass.Hass):
                     f"DetectionSummary[{self.bundle_key}]: run_id={active.capture.run_id} finalized with no bundle (skipped)",
                     level="INFO",
                 )
+                # Wake consumers waiting for this run_id (e.g. DoorNotify): nothing will
+                # be published for it, so they must not wait out their timeout (OP1542).
+                try:
+                    DETECTION_SUMMARY_STORE.mark_run_skipped(self.bundle_key, active.capture.run_id)
+                except Exception as e:
+                    self.log(
+                        f"DetectionSummary[{self.bundle_key}]: failed to mark run_id={active.capture.run_id} "
+                        f"skipped in the store: {e!r}",
+                        level="WARNING",
+                    )
                 new_cd, reason = _compute_backoff_cooldown(
                     bundle_generated=False,
                     now=0.0,

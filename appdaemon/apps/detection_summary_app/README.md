@@ -162,7 +162,7 @@ whole burst (haynes-ops#3450: an Assist-sized probe took 37 s behind a burst of
 | `detection_summary/run_capture_done` | `bundle_key`, `run_id`, `captured_count`, `ended_ts`, `timed_out` |
 | `detection_summary/run_published` | `bundle_key`, `run_id`, `created_at_epoch`, `summary`, `generated_image_url` |
 
-Consumers (e.g. `DoorNotify`) listen for `detection_summary/run_published` matching `bundle_key` + `run_id` before attaching images to notifications.
+`DoorNotify` uses `run_started` to choose the run. It then waits on the shared `DETECTION_SUMMARY_STORE` by `run_id` (`wait_for_run_id`), not on `run_published`; `_finalize` publishes the bundle to that store. A run finalized with no bundle (skipped, or a failed build) fires no event. `_finalize` calls `DETECTION_SUMMARY_STORE.mark_run_skipped(bundle_key, run_id)` instead, so a waiter for that run returns at once and does not wait out its timeout (OP1542). The skip record is in memory and bounded per `bundle_key`.
 
 ## Key Home Assistant concepts
 
