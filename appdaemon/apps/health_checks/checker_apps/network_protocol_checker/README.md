@@ -30,9 +30,28 @@ Results are reported to the Health Check Controller via HA events. This app neve
 
 Z-Wave runs as `zwave-js-ui -> tcp://tubeszb-zwave01:6638`. The ESP32 stream server accepts exactly one client and never notices when that client dies, so a dropped TCP session leaves it holding a dead socket and refusing every reconnect. Nothing looks broken -- the radio answers ICMP, the ESPHome "serial connected" sensor stays `on`, the web UI loads -- while every Z-Wave entity in HA sits `unavailable`. That ran for 4h20m on 2026-09-09 and never paged: with two of the three checks passing, `apply_cross_check` downgraded the lone integration failure to `warning`. Restarting the zwave-js **pod** does not help (our side of the old socket sits in FIN_WAIT2). The verified remedy is an ESPHome **software** restart of the board, which drops the stale client so the waiting reconnect loop succeeds within seconds.
 
+### A jammed controller: a ping
+
+A second failure looks similar and is a different one. When the Z-Wave radio cannot send for a few seconds, zwave-js sets the controller to `jammed`, soft-resets it and puts the failed message back in its queue. If that message is an answer a device is waiting for, it goes to the *immediate* queue, which starts nothing while the status is `jammed`, and the status only changes after a message was sent. The driver waits for itself. Devices still report, but no command goes out. The radio, the board and the TCP connection are fine, so a restart of the ESP32 changes nothing: on 2026-12-28 three of them did not help and the jam lasted 66 minutes, until a battery device happened to wake up. On 2026-12-29 one ping ended it within 60 ms.
+
+So while the integration entity reads `jam_state`, `jam_ping.py` presses the ping button of a mains-powered node (`jam_ping_nodes`), one node after the other:
+
+- **When** -- the first one `jam_grace_s` (60 s) after Home Assistant saw the jam. The driver recovered by itself in the seven other jams of December 2026, within 1 to 9 s, and the longest burst of the sensor that sets the jams off was 51 s. The next one at least `jam_ping_interval_s` (30 s) after the last ping of any jam: the longest transmission that nobody answered took 20 s.
+- **How many** -- one per node and jam, and at most `jam_ping_max_per_hour` (6). That number is kept in memory, so a restart of AppDaemon starts the count again. The cap of the restarts is stored and does not.
+- **Which** -- the first node whose button exists and whose status sensor reads `alive`. An entry is ignored, with a warning, unless its button ends in `_ping`, and the restart button is never accepted.
+- **Not** while auto-repair is switched off (the detail then says which button a person can press), and not during a restart of the ESP32.
+
+**The pings only add.** They hold back no restart and no page, change nothing in the ladder below and publish nothing. The next regular check finds the controller `ready`, or it does not. That is soon enough: the pings are over 150 s after the jam began, the second regular check that could find the jam comes after 180 s at the earliest, and a restart and a page both need 300 s from the first one. For any sequence of controller states, the reports, restarts, pages and resolves are the same as without the pings, apart from the text (`TestThePingsOnlyAdd`). Keep it that way: two earlier versions held the restart and the page back until the pings were through, and each had series of short jams in which a page came late, was resolved too early or never came.
+
+**Only `ready` is a recovery.** That Home Assistant accepted a press proves nothing, because it answers before the ping is sent. Any other state (`unresponsive`, `unknown`, `unavailable`, `driver_failed`, no entity) gets no ping and ends no outage. A node that sleeps or does not answer is no jam; only the controller can report one.
+
+After a restart of AppDaemon the pings continue where they stopped: Home Assistant keeps the time of the last press as the state of a button. A press by hand counts as well.
+
+The detail of the integration check says what is wrong and what was tried, for example `Controller is jammed since 12:50: devices still report, but no command goes out. Pinged without success: basement rumpus range extender`. This is also the text of the alert. A jam that became `ready` within `jam_ping_interval_s` after a ping is counted in `repairs_total` with `device="jam ping"`, with the length of the whole jam as its duration.
+
 ### Safety
 
-The board must **never** be power-cycled -- PoE port cycling or any other hard power path. A previous TubesZB dongle was destroyed that way. The only action this class ever takes is a single `button/press` on the ESPHome software-restart button, and every press passes these gates, all enforced in code:
+The board must **never** be power-cycled -- PoE port cycling or any other hard power path. A previous TubesZB dongle was destroyed that way. The only action this class ever takes on the board is a single `button/press` on the ESPHome software-restart button, and every such press passes these gates, all enforced in code:
 
 1. **Stale-client signature only** -- the integration entity must be unhealthy *while* the radio still answers ping (`repair_requires_radio_ping`). If ping is down the board is offline and a software restart cannot help, so no restart is attempted -- but the integration check is forced to `critical` so it pages, because the same cross-check downgrade masks that case too. `repair_serial_connected_entity` adds a second confirmation that the board still believes it has a client.
 2. **Dwell** -- unhealthy for the full auto-repair delay (default 5 min) before the first action. The dwell clock restarts from scratch on every AppDaemon start, so a deploy landing mid-outage can never trigger an immediate restart.
@@ -41,7 +60,7 @@ The board must **never** be power-cycled -- PoE port cycling or any other hard p
 5. **Quiet period** after every action (`repair_quiet_period_s`, default 3 min).
 6. **Exactly one action per evaluation** -- the state machine moves to `in_progress` before anything is pressed, and the attempt is recorded *before* the press, so a crash mid-repair still counts against the caps.
 
-Manual repair from the detail card skips the dwell but **not** the rate limits.
+Manual repair from the detail card skips the dwell but **not** the rate limits. It always restarts the board, also during a jam, where a press of a ping button in Home Assistant is the better choice.
 
 The partial-failure cross-check is reversed -- integration forced back to `critical` so Alertmanager pages -- in exactly two cases: the 24h cap is spent (auto-repair has given up), or the integration is down while the radio is unreachable (the board is off the network). Both are states no automation can fix. Everything else keeps the normal `warning` downgrade, and Alertmanager's 5-minute for-duration still applies, so a transient miss cannot page.
 
@@ -126,5 +145,10 @@ Set `module` to `...network_protocol_checker.repairable_network_protocol_checker
 | `repair_max_per_24h` | No | `3` | Rolling 24h restart cap; once spent, stop repairing and force `critical` |
 | `repair_quiet_period_s` | No | `180` | Settle time after an action before re-evaluating |
 | `repair_recovery_wait_s` | No | `300` | How long to poll for recovery after a press (wall-clock seconds) |
+| `jam_ping_nodes` | No | -- | List of `{name, button, status_entity}`: ping buttons (`button.*_ping`) of mains-powered nodes that switch nothing, in the order to try them. Omit to disable the pings. `status_entity` is the node status sensor; without it the node counts as alive |
+| `jam_state` | No | `jammed` | State of `entity_id` that means "jammed" |
+| `jam_grace_s` | No | `60` | Time for the driver to recover by itself before the first ping |
+| `jam_ping_interval_s` | No | `30` | Least time between two pings, and how long after a ping a recovery counts as its success |
+| `jam_ping_max_per_hour` | No | `6` | Limit of pings in any hour, counted since AppDaemon started |
 | `auto_repair_enabled_default` | No | `false` | Seeds the toggle at creation **and** is the fallback while it is still unreadable (see `shared/auto_repair_config.py`) |
 | `auto_repair_delay_min_default` | No | `5` | Initial dwell in minutes before the first restart. Seeds the helper and is its fallback the same way; clamped to 1-60 |

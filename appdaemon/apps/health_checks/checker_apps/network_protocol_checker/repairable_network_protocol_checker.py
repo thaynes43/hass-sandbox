@@ -56,6 +56,11 @@ Alertmanager raises a critical alert and pages.  That escalation is the
 second half of the fix — during the outage the cross-check downgrade meant
 the checker only ever reported ``warning``, which never pages.
 
+A *jammed* controller is a different failure, which no restart of the ESP32
+ends.  :mod:`jam_ping` sends a few pings for it.  That runs beside everything
+in this file and changes nothing in it: every restart and every page comes
+when it would come without the pings.
+
 Reusable for the Zigbee TubesZB board later: point ``repair_button`` at its
 ESPHome restart button.  Enabled for Z-Wave only for now.
 """
@@ -81,6 +86,7 @@ if _appdaemon_root not in sys.path:
 
 from providers.secrets import resolve_arg_secret
 from providers.ha_provisioner import HAProvisioner
+from health_checks.checker_apps.network_protocol_checker.jam_ping import JamPinger
 from health_checks.checker_apps.network_protocol_checker.network_protocol_checker import (
     NetworkProtocolChecker,
 )
@@ -101,6 +107,10 @@ CONTROLLER_SENSOR = "sensor.health_check_status"
 
 #: Rolling window the restart cap is measured over.
 ATTEMPT_WINDOW_S = 24 * 60 * 60
+
+#: ``device`` label of the ``repair_events`` of a jam that ended after a ping,
+#: so a metric query can tell it from an outage that a restart ended.
+JAM_EVENT_DEVICE = "jam ping"
 
 class RepairableNetworkProtocolChecker(
     AutoRepairConfigMixin, NetworkProtocolChecker
@@ -168,6 +178,16 @@ class RepairableNetworkProtocolChecker(
         #: (see _apply_escalation). Empty means no escalation.
         self._escalate_detail: str = ""
 
+        self._jam_pinger = JamPinger(
+            self,
+            args,
+            entity_id=self._entity_id,
+            healthy_state=self._entity_healthy_state,
+            restart_button=self._repair_button,
+            why_not_now=self._why_no_ping_now,
+            on_freed=self._on_jam_freed,
+        )
+
         self.log(
             f"RepairableNetworkProtocolChecker repair config: "
             f"button={self._repair_button}, "
@@ -175,7 +195,8 @@ class RepairableNetworkProtocolChecker(
             f"max_per_24h={self._repair_max_per_24h}, "
             f"quiet={self._repair_quiet_period_s}s, "
             f"requires_ping={self._repair_requires_radio_ping}, "
-            f"serial_entity={self._repair_serial_entity or 'none'}",
+            f"serial_entity={self._repair_serial_entity or 'none'}, "
+            f"jam_ping_nodes={len(self._jam_pinger.nodes)}",
             level="INFO",
         )
 
@@ -210,6 +231,16 @@ class RepairableNetworkProtocolChecker(
             f"RepairableNetworkProtocolChecker '{self._checker_name}' started",
             level="INFO",
         )
+
+        # Last, so that nothing here can cost the checks above.
+        if self._jam_pinger.nodes:
+            self.listen_state(
+                self._on_controller_jammed,
+                self._entity_id,
+                new=self._jam_pinger.jam_state,
+            )
+            # The listener hears changes only. AppDaemon may start in a jam.
+            self.create_task(self._jam_pinger.watch())
 
     # ------------------------------------------------------------------
     # Provisioning
@@ -460,6 +491,7 @@ class RepairableNetworkProtocolChecker(
         if self._repair_status != REPAIR_IN_PROGRESS:
             await self._evaluate_auto_repair(results)
 
+        self._describe_jam(results)
         apply_cross_check(results)
         self._apply_escalation(results)
 
@@ -509,6 +541,44 @@ class RepairableNetworkProtocolChecker(
             return
         entity_result["status"] = "critical"
         entity_result["detail"] += f" — {self._escalate_detail}"
+
+    # ------------------------------------------------------------------
+    # Jammed controller (see jam_ping): what the pings need from this file
+    # ------------------------------------------------------------------
+
+    def _on_controller_jammed(
+        self, entity: str, attribute: str, old: Any, new: Any, kwargs: Any
+    ) -> None:
+        self.create_task(self._jam_pinger.watch())
+
+    async def _why_no_ping_now(self) -> str:
+        """Reason that no ping may go out at present, or ""."""
+        if self._repair_status == REPAIR_IN_PROGRESS:
+            return "The ESP32 is being restarted"
+        # The switch itself, because the cached value is as old as the last
+        # check. That one, which fails closed, only while it is unreadable.
+        switch = str(await self.get_state(self._auto_repair_toggle_entity()))
+        if switch not in ("on", "off"):
+            switch = "on" if self._read_auto_repair_config()[0] else "off"
+        return "" if switch == "on" else "Auto-repair is off"
+
+    def _on_jam_freed(self, duration_s: int) -> None:
+        """Count it. The event goes out with the next report, whenever that is."""
+        self._pending_repair_events.append({
+            "result": "success",
+            "duration_s": duration_s,
+            "device": JAM_EVENT_DEVICE,
+        })
+
+    def _describe_jam(self, results: List[Dict[str, str]]) -> None:
+        """Replace "got 'jammed'" by what that means and what was tried.
+
+        Text only. The bare state once sent a responder to the radio and the
+        bridge, which were both fine.
+        """
+        result = self._find_result(results, self._entity_check_name)
+        if result and f"got '{self._jam_pinger.jam_state}'" in result["detail"]:
+            result["detail"] = self._jam_pinger.describe() or result["detail"]
 
     @staticmethod
     def _find_result(

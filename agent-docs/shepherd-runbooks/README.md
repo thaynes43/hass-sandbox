@@ -233,7 +233,7 @@ Run these gates first, in order — several send you straight to skip/escalate:
 | [movie_room_sonos.md](movie_room_sonos.md) | `movie_room_sonos` | yes | power-cycle UniFi PDU outlet 21 (`switch.power_distribution_hi_density_outlet_21`, labelled "Sonos Port"), confirming it came back on (auto; 10m dwell, one/outage) |
 | [pve04.md](pve04.md) | `pve04` | yes, but **never by the Shepherd** | cuts the power of the Proxmox server at its PDU outlet, by strict rules (auto; 15m waiting time, one/outage, 6h apart, max 2/24h) — wait or escalate only |
 | *(any)* | any, with `alertname=HealthCheckerNotRegistered` | n/a | the controller restarts the app itself (max 3); then precondition 0 → **Escalate** with the start-up traceback |
-| [`zwave.md`](zwave.md) | `zwave` | yes | ESPHome **software** restart of the TubesZB TCP bridge (auto; 5m dwell, 15m apart, max 3/24h, then it forces `critical` itself) — **never** power-cycle or PoE-cycle that board |
+| [`zwave.md`](zwave.md) | `zwave` | yes | ESPHome **software** restart of the TubesZB TCP bridge (auto; 5m dwell, 15m apart, max 3/24h, then it forces `critical` itself); beside it, controller `jammed`: pings of a range extender (auto, after 60s, max 6/h) — **never** power-cycle or PoE-cycle that board |
 
 The runbooked checkers caused ~43 critical episodes/week before the v1.4.0
 paging fixes and the auto-repair work — they are the highest-value triage
