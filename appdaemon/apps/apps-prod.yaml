@@ -797,7 +797,8 @@ zwave_health_checker:
   # zwave-js can wait for itself after a jam (2026-12-28: 66 min, 2026-12-29:
   # 15 min). The radio and the board are fine then, and one ordinary message
   # ends it. A ping is no restart and has no part in the cap above. It delays
-  # no restart and no page either: the pings are over before the first of them.
+  # no restart and no page either: when the outage began with the jam, the pings
+  # are over before the first of them.
   jam_state: jammed
   # The driver recovered by itself within 9 s in the seven other jams of December,
   # and the longest burst of the node that sets them off was 51 s.
