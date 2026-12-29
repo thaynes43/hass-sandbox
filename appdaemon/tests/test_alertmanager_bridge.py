@@ -2197,15 +2197,17 @@ class TestReRegistrationReshape:
     @pytest.mark.parametrize(
         "before, after", [(_MAPPED, _UNREACHABLE_DEFAULT), (_UNREACHABLE_DEFAULT, _MAPPED)]
     )
-    def test_pending_gate_clock_is_carried(self, before, after):
+    def test_pending_alert_is_not_carried_and_starts_a_fresh_gate(self, before, after):
         bridge, client, _log, advance = _prod_gated_bridge()
         _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=before)}))
         advance(200)
         _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=after)}))
         assert len(bridge.pending_alerts) == 1
+        advance(100)   # 300 s after onset: the old gate clock is gone
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=after)}))
         client.post_alerts.assert_not_awaited()
 
-        advance(100)   # 300 s after onset, not after the reshape
+        advance(200)   # 300 s after the reshape
         _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=after)}))
         (raised,) = _batches(client)[0]
         assert raised["labels"]["alertname"] == "ImageGenUnreachable"
@@ -2421,3 +2423,111 @@ class TestReshapeWithoutNewSettingsMatchesMain:
         posts = _main_equivalence_scenarios()["technical_condition_to_legacy_firing"]
         assert [p["t"] for p in posts] == [300, 700, 1000, 2300]
         assert all('"endsAt"' in a for a in posts[1]["alerts"])
+
+
+# ---------------------------------------------------------------------------
+# Tests — OP1566 review 3: a pending escalation never follows a carried
+# firing alert into another stream (Codex reproduction, both directions).
+# ---------------------------------------------------------------------------
+
+def _two_checks(alpha: str, beta: str, alerting: Dict[str, Any]) -> Dict[str, Any]:
+    checks = [
+        {"name": "Alpha", "status": alpha, "detail": f"alpha {alpha}"},
+        {"name": "Beta", "status": beta, "detail": f"beta {beta}"},
+    ]
+    statuses = {alpha, beta}
+    aggregate = next(
+        (s for s in ("critical", "degraded", "warning", "unknown") if s in statuses), "ok"
+    )
+    return _checker(aggregate, name="Gen", checks=checks, alerting=dict(alerting))
+
+
+def _posted(client: MagicMock) -> List[tuple]:
+    return [
+        (a["labels"]["alertname"], a["labels"]["severity"], "endsAt" in a)
+        for batch in _batches(client)
+        for a in batch
+    ]
+
+
+class TestPendingEscalationIsNotCarried:
+    def test_legacy_to_map_codex_reproduction(self):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        # Legacy A warning is firing.
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", {"alertname": "A"})}))
+        advance(600)
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", {"alertname": "A"})}))
+        assert _posted(client) == [("A", "warning", False)]
+        client.post_alerts.reset_mock()
+
+        # The configured name changes to B while critical: B critical is an
+        # escalation pending on the firing A warning, for 299 s.
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", {"alertname": "B"})}))
+        assert bridge.pending_alerts["gen"]["desired"]["labels"]["alertname"] == "B"
+        advance(299)
+
+        # A map now gives A and B separate critical checks.
+        mapped = {"alertname": "A", "check_alertnames": {"Beta": "B"}}
+        _run(bridge.sync({"gen": _two_checks("critical", "critical", mapped)}))
+        assert list(bridge.active_alerts) == [("gen", "alertname", "A")]
+        advance(1)
+        _run(bridge.sync({"gen": _two_checks("critical", "critical", mapped)}))
+        # Neither A critical nor B critical inherits B's old gate clock.
+        client.post_alerts.assert_not_awaited()
+
+        advance(299)   # 300 s after the reshape: both gates complete
+        _run(bridge.sync({"gen": _two_checks("critical", "critical", mapped)}))
+        assert sorted(_posted(client)) == [
+            ("A", "critical", False),
+            ("A", "warning", True),
+            ("B", "critical", False),
+        ]
+
+    def test_map_to_legacy_reverse(self):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        team_one = {"alertname": "D", "check_alertnames": {"Alpha": "A"}, "labels": {"team": "one"}}
+        team_two = {**team_one, "labels": {"team": "two"}}
+        # Named A warning (team=one) is firing.
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", team_one)}))
+        advance(600)
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", team_one)}))
+        assert _posted(client) == [("A", "warning", False)]
+        client.post_alerts.reset_mock()
+
+        # A label change while critical: an escalation with another identity
+        # (team=two) is pending on the firing team=one warning, for 299 s.
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", team_two)}))
+        key = ("gen", "alertname", "A")
+        assert bridge.pending_alerts[key]["desired"]["labels"]["team"] == "two"
+        advance(299)
+
+        # Back to one legacy stream named A, team=one: the firing warning is
+        # carried, the team=two escalation is not.
+        legacy = {"alertname": "A", "labels": {"team": "one"}}
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", legacy)}))
+        assert list(bridge.active_alerts) == ["gen"]
+        advance(1)
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", legacy)}))
+        client.post_alerts.assert_not_awaited()
+
+        advance(299)
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", legacy)}))
+        assert sorted(_posted(client)) == [("A", "critical", False), ("A", "warning", True)]
+        assert bridge.active_alerts["gen"]["labels"]["team"] == "one"
+
+    def test_same_identity_escalation_also_starts_a_fresh_gate(self):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        legacy = {"alertname": "A"}
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", legacy)}))
+        advance(600)
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", legacy)}))
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", legacy)}))   # escalation pending
+        advance(299)
+        client.post_alerts.reset_mock()
+
+        mapped = {"alertname": "A", "check_alertnames": {"Beta": "B"}}
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", mapped)}))
+        advance(1)
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", mapped)}))
+        client.post_alerts.assert_not_awaited()
+        assert bridge.active_alerts[("gen", "alertname", "A")]["labels"]["severity"] == "warning"

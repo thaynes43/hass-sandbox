@@ -114,11 +114,12 @@ fires during the stuck alert's hold, then about six minutes pass with no
 critical firing).  When both fail at once both alerts fire, each for its own
 checks.  Every stream is keyed ``(checker_id, "alertname", name)``, a shape
 no condition key can take, so moving a name between ``alertname`` and the
-map keeps its key.  Adding or removing the map moves a firing or pending
-alert's state to the stream with the same labels (severity aside) instead of
-resolving it; a reshape without the map on either side behaves exactly as
-before.  ``for_overrides`` still apply by ``checker_id`` to every stream.
-An invalid entry, or a check name the checker does not report, falls back to
+map keeps its key.  Adding or removing the map moves a firing alert, with
+its recovery hold, to the stream with the same labels (severity aside)
+instead of resolving it; pending state is not carried and starts a fresh
+gate.  A reshape without the map on either side behaves exactly as before.
+``for_overrides`` still apply by ``checker_id`` to every stream.  An invalid
+entry, or a check name the checker does not report, falls back to
 ``alertname`` with one warning, so a typo can never drop a failure.  The map
 is ignored, with a warning, on a checker that declares ``conditions``.
 
@@ -364,15 +365,19 @@ class AlertmanagerBridge:
             for stream_key in stale_keys:
                 target = self._carry_target(checker_id, stream_key, live)
                 if target is not None:
-                    # Same Alertmanager alert under a new key: keep its
-                    # firing state, gate clock and recovery hold.
-                    for state in (self._active, self._pending, self._improving):
-                        if stream_key in state:
-                            state[target] = state.pop(stream_key)
+                    # Same firing Alertmanager alert under a new key: keep it
+                    # and its recovery hold.  A pending raise or escalation
+                    # is dropped exactly like any stale pending entry, so the
+                    # new stream starts a fresh gate.
+                    self._active[target] = self._active.pop(stream_key)
+                    if stream_key in self._improving:
+                        self._improving[target] = self._improving.pop(stream_key)
+                    dropped = self._pending.pop(stream_key, None) is not None
                     self._log(
-                        f"Alert state for checker '{checker_id}' moved from "
-                        f"stream '{self._stream_name(stream_key)}' to "
-                        f"'{self._stream_name(target)}' — same alert, new config shape",
+                        f"Alert for checker '{checker_id}' moved from stream "
+                        f"'{self._stream_name(stream_key)}' to "
+                        f"'{self._stream_name(target)}' — same alert, new config "
+                        f"shape{'; pending escalation dropped' if dropped else ''}",
                         level="INFO",
                     )
                     continue
@@ -741,7 +746,7 @@ class AlertmanagerBridge:
         not, so a stream whose checks recover resolves through the normal
         path (improvement hold included) and only a removed name is resolved
         as stale.  Moving to or from the legacy single stream changes the
-        key; ``_carry_target`` then carries the state to the same alert.
+        key; ``_carry_target`` then carries a firing alert to the same alert.
         """
         mapping = self._parse_check_alertnames(
             checker_id, alerting.get("check_alertnames")
@@ -1133,17 +1138,23 @@ class AlertmanagerBridge:
         stale_key: AlertKey,
         live: List[Tuple[AlertKey, Dict[str, Any]]],
     ) -> Optional[AlertKey]:
-        """The live stream that should inherit a stale stream's state, if any.
+        """The live stream that should inherit a stale stream's firing alert.
 
         A config reshape (a name moved between ``alertname`` and
         ``check_alertnames``, or the map added or removed) can move an alert
         to a different stream key while Alertmanager still sees the same
-        alert.  The state then follows the alert: the live stream of the same
-        checker whose labels, apart from severity, equal the stale alert's,
-        provided it has no state of its own.  Severity is left out because
-        the normal gates and holds handle a severity difference.  A different
-        label set (another name, extra label or ``scope``) is a different
-        alert and is resolved as before.
+        alert.  The firing alert and its recovery hold then follow it: to the
+        live stream of the same checker whose labels, apart from severity,
+        equal the *active* alert's, provided it has no state of its own.
+        Severity is left out because the normal gates and holds handle a
+        severity difference.  A different label set (another name, extra
+        label or ``scope``) is a different alert and is resolved as before.
+
+        Pending state is never carried.  A pending raise, or an escalation
+        pending on the firing alert (which may even carry another alert's
+        labels), is dropped like any stale pending entry and the new stream
+        starts a fresh gate.  That can delay a page by one gate after a
+        reshape, never send one early.
 
         Only a reshape with a ``check_alertnames`` stream on one side
         carries state: the stale key is a named-alert key (the previous
@@ -1152,12 +1163,10 @@ class AlertmanagerBridge:
         and back, resolves and re-gates exactly as it did before the map
         existed.
         """
-        held = self._active.get(stale_key) or (
-            self._pending.get(stale_key) or {}
-        ).get("desired")
-        if not held:
+        active = self._active.get(stale_key)
+        if active is None:
             return None
-        identity = {k: v for k, v in held["labels"].items() if k != "severity"}
+        identity = {k: v for k, v in active["labels"].items() if k != "severity"}
         for live_key, stream_checker in live:
             if not (_is_named_key(stale_key) or _is_named_key(live_key)):
                 continue
