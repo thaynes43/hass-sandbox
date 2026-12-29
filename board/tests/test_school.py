@@ -8,6 +8,7 @@ import pytest
 
 from boardkeeper.card import Card, Level
 from boardkeeper.core import State, Why
+from boardkeeper.flaps import plain
 from boardkeeper.house import Event, House, Menu, NoSchool, SchoolDay, Unread, Weather
 from boardkeeper.sources.birthday import Birthday
 from boardkeeper.sources.calendar import Reminder, Today
@@ -168,10 +169,10 @@ def test_a_holiday_dinner_is_a_dish() -> None:
     assert said(school(OPEN, ours=menu("Holiday Stars, Leaves")).offer(NOW, {})) == [LEAVE, "g.LUNCH..HOLIDAY.STARS"]
 
 
-@pytest.mark.parametrize("choice", ["No School", "No-school day", "No Class", "School Closed", "Winter Break", "Star Recess"])
+@pytest.mark.parametrize("choice", ["No School", "No-school day", "No Class", "School Closed", "Winter Break", "Star Recess", "Not in session"])
 def test_what_is_no_dish_takes_the_time_to_leave_away(choice: str) -> None:
     for source in (school(OPEN, events=(SOCCER,), ours=menu(choice)), school(OPEN, events=(SOCCER,), other=menu("Moss Box", choice))):
-        assert said(source.offer(NOW, {})) == ["MONDAY................", "y.4PM...........SOCCER"]
+        assert told(source.offer(NOW, {})) == ["MONDAY", "THE MENU SAYS:", choice.upper(), "4PM           SOCCER"]
 
 
 def test_breakfast_is_no_break() -> None:
@@ -189,10 +190,11 @@ def test_before_the_kitchen_has_said_anything_a_day_off_is_not_certain() -> None
 @pytest.mark.parametrize("notice", [
     "NO SCHOOL FOUNDERS DAY", "HOLIDAY", "WINTER VACATION", "Schools closed", "Snow day", "School canceled", "Classes cancelled", "No-School", "School’s out", "Schools out",
     "School is out", "Winter Break", "Star recess", "Day off", "No classes", "Teacher workday", "In-service day", "Remote learning",
-    "2 hour delay", "Delayed opening", "Late start", "School opens late", "No\nschool"])
+    "2 hour delay", "Delayed opening", "Late start", "School opens late", "No\nschool", "School not in session", "We will not be in session"])
 def test_if_somebody_else_says_that_there_is_no_school_nobody_is_told_to_leave(notice: str) -> None:
     for source in (school(OPEN, events=(SOCCER,), ours=menu("Star Puffs", notice=notice)), school(OPEN, events=(SOCCER,), other=menu(notice=notice))):
-        assert said(source.offer(NOW, {})) == ["MONDAY................", "y.4PM...........SOCCER"]
+        card = told(source.offer(NOW, {}))
+        assert (card[:2], card[-1]) == (["MONDAY", "THE MENU SAYS:"], "4PM           SOCCER") and " ".join(card[2:-1]) == " ".join(plain(notice).upper().split())
     card = said(school(OPEN, events=(all_day(notice),)).offer(NOW, {}))
     assert card[0].strip(".") == "MONDAY" and "NO.SCHOOL.TODAY" not in "".join(card)
     assert said(school(OPEN, events=(all_day(notice, 1), all_day(notice, -1))).offer(NOW, {}))[0] == LEAVE
@@ -232,6 +234,10 @@ def test_when_school_ends_is_said_if_somebody_has_set_it() -> None:
 def test_another_note_of_the_school_is_said_and_may_be_about_the_morning(note: str, words: str) -> None:
     card = told(school(SchoolDay(True, note), events=(SOCCER,)).offer(NOW, {}))
     assert card[0] == "MONDAY" and " ".join(card[1:-1]) == " ".join(note.upper().split()) and card[-1].endswith("SOCCER") and card[1] == words
+
+
+def test_a_holiday_in_the_calendar_of_the_family_may_have_more_words() -> None:
+    assert told(school(OPEN, events=(all_day("Holiday at home"),)).offer(NOW, {})) == ["MONDAY", "b      HOLIDAY AT HOME"]
 
 
 def test_a_day_with_school_has_a_card_also_if_only_the_kitchen_is_closed() -> None:

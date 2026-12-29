@@ -237,8 +237,9 @@ def test_a_snow_day_that_somebody_says_is_for_both_and_can_be_taken_back(tmp_pat
 NO_NOODLE = [
     two(OPEN, hill=menu("Star Puffs"), lake=menu(notice="No School")), two(OPEN, hill=menu("Star Puffs"), lake=menu("No School")),
     two(OPEN, hill=menu("Star Puffs"), lake=menu("School closed")), two(None, hill=menu("Star Puffs"), lake=menu(notice="No school today")),
+    two(OPEN, hill=menu("Star Puffs"), lake=menu(notice="School not in session")), two(OPEN, hill=menu("Star Puffs"), lake=menu("School is not in session today")),
     *(two(OPEN, hill=menu("Star Puffs"), events=(all_day(title),)) for title in (
-        "Noodle: no school", "No school for Noodle", "No School - Noodle", "No school Noodle", "Noodle’s no-school day", "Lakeside closed", "No school at Lakeside", "Birch school is closed"))]
+        "Noodle: no school", "No school for Noodle", "No School - Noodle", "No school Noodle", "Noodle’s no-school day", "Lakeside closed", "No school at Lakeside", "Birch school is closed", "Noodle: school not in session"))]
 
 
 @pytest.mark.parametrize("source", NO_NOODLE)
@@ -380,7 +381,15 @@ def test_a_day_off_of_one_school_in_the_calendar_is_no_day_off_for_the_other() -
     assert card[0] == "v ROBO" and " ".join(card[1:3]) == "NO SCHOOL - LAKESIDE ONLY" and source.offer(THEN, {}) is None
 
 
-# What a kitchen says when there is nothing else
+@pytest.mark.parametrize("title, others", [("School not in session", "v ROBO"), ("School isn’t in session", "v ROBO"), ("Lakeside not in session", "v ROBO      LEAVE 7:30")])
+def test_a_school_that_is_not_in_session_is_a_doubt_like_any_other(title: str, others: str) -> None:
+    source = two(OPEN, OPEN, events=(all_day(title),))
+    first, second = told(source.offer(NOW, {})), told(source.offer(THEN, {}))
+    assert (first[0], second[0]) == (others, "w NOODLE")
+    assert " ".join(row.removeprefix("b").strip() for row in second[2:]) == plain(title).upper()
+
+
+# What a kitchen says
 
 
 @pytest.mark.parametrize("notice", ["Kitchen closed", "Kitchen is closed today", "Cafeteria closed", "No school lunch"])
@@ -394,6 +403,47 @@ def test_a_doubt_with_nothing_else_leaves_the_card_and_says_whose_word_it_is(not
     source = two(OPEN, lake=menu(notice=notice))
     for at, name in ((NOW, "v ROBO"), (THEN, "w NOODLE")):
         assert [row for row in told(source.offer(at, {})) if len({*row}) > 1] == [name, "THE MENU SAYS:", *([notice.upper()] if len(notice) < 20 else ["KITCHEN CLOSED,", "SNOW DAY"])]
+
+
+@pytest.mark.parametrize("events, rows", [
+    ((SOCCER,), ["y.4PM...........SOCCER"]), ((SOCCER, BOOK), ["b.........LIBRARY.BOOK", "y.4PM...........SOCCER"]),
+    ((SOCCER, BOOK, all_day("Swim bag")), ["b.........LIBRARY.BOOK", "b.............SWIM.BAG", "y.4PM...........SOCCER"]),
+    ((SOCCER, BOOK, all_day("Swim bag"), all_day("Paints")), ["b.........LIBRARY.BOOK", "b.............SWIM.BAG", ".......+2.MORE........"])])
+def test_if_a_menu_casts_the_doubt_it_says_so_also_on_a_day_with_events(events: tuple[Event, ...], rows: list[str]) -> None:
+    source = two(OPEN, OPEN, events=events, lake=menu(notice="Holiday"))
+    for at, name in ((NOW, "v.ROBO"), (THEN, "w.NOODLE")):
+        card = [row for row in said(source.offer(at, {})) if len({*row}) > 1]
+        assert (card[0].rstrip("."), [row.strip(".") for row in card[1:3]], card[3:]) == (name, ["THE.MENU.SAYS:", "HOLIDAY"], rows)
+    evening = two(OPEN, OPEN, events=(PIANO,), lake=menu(notice="Holiday", day=TOMORROW))
+    assert told(evening.offer(EVENING, {})) == ["TOMORROW IS TUESDAY", "THE MENU SAYS:", "HOLIDAY", "3PM            PIANO"]
+
+
+def test_if_the_calendar_gives_the_reason_the_menu_need_not() -> None:
+    for title, menu_too in (("Holiday", False), ("Noodle: late start", True)):
+        source = two(OPEN, events=(all_day(title),), lake=menu(notice="Holiday"))
+        assert ("THE MENU SAYS:" in told(source.offer(NOW, {}))) is menu_too and "THE MENU SAYS:" not in told(source.offer(THEN, {}))
+        source = two(OPEN, OPEN, events=(all_day(title, 1),), lake=menu(notice="Holiday", day=TOMORROW))
+        assert ("THE MENU SAYS:" in told(source.offer(EVENING, {}))) is menu_too  # in the evening the card is about both
+
+
+@pytest.mark.parametrize("notice", ["Happy Holidays!", "Holiday Dinner", "Holiday dinner on Friday", "Have a nice holiday", "Enjoy the holidays", "Last lunch before the holidays!", "Holiday: star dinner",
+    "Happy Holidays from the kitchen!", "Happy and safe holidays to all", "Holiday Dinner. Happy Holidays!", "Star Day Holiday Dinner", "Holiday lunch today", "Dinner for the holidays", "Holiday - star dinner", "Holiday Dinner 12/17", "Holiday meals today", "We wish you all a happy holiday!"])
+def test_a_greeting_or_a_dinner_takes_no_time_away(notice: str) -> None:
+    source = two(OPEN, hill=menu("Star Puffs", notice=notice), lake=menu("Moon Rings", notice=notice))
+    assert said(source.offer(NOW, {})) == ["v.ROBO......LEAVE.7:30", "v" * 22, "g.LUNCH.....STAR.PUFFS"]
+    assert said(source.offer(THEN, {})) == ["w.NOODLE......BUS.8:10", "w" * 22, "g.LUNCH.....MOON.RINGS"]
+
+
+@pytest.mark.parametrize("notice", ["Holiday", "HOLIDAY!", "Holidays", "School holiday", "Public holiday today", "Winter Holiday", "Star Day Holiday!", "Holiday - Founders Day", "Holiday (Star Day)", "Holiday: Good Friday", "Good Friday Holiday", "Star Day Holiday Observed", "Happy Holidays! No school",
+    "Holiday - No Lunch Served", "No Lunch Served - Holiday", "Holiday, no lunch", "No lunch, holiday", "Holiday - No Lunch", "No Lunch - Holiday", "Holiday for all schools", "All schools: holiday",
+    "Happy Holidays! No lunch served", "No lunch served! Happy Holidays!", "Happy Holidays, no meals", "No meals, happy holidays", "Holiday Dinner, no meals today", "No meals today, Holiday Dinner",
+    "Holiday: no dinner", "Holiday without lunch", "No lunch for the holiday", "Happy Holidays! Holiday on Friday", "Monday holiday - lunch on Tuesday", "Holiday Schedule",
+    "Snow day holiday dinner", "Happy holidays from Monday on", "Holiday lunch today and holiday Monday", "Holiday dinner Friday, back in January", "Skip lunch before the holiday", "We don’t cook lunch for the holiday"])
+def test_a_holiday_on_a_menu_is_a_doubt_whatever_else_it_says(notice: str) -> None:
+    source = two(OPEN, hill=menu("Star Puffs", notice=notice))
+    for at, name in ((NOW, "v ROBO"), (THEN, "w NOODLE")):
+        card = told(source.offer(at, {}))
+        assert (card[0], card[2]) == (name, "THE MENU SAYS:") and " ".join(card[3:]) == plain(notice).upper()
 
 
 # The buildings of a school
