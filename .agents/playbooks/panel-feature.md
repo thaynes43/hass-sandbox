@@ -33,13 +33,14 @@ comparison tool without any effect on the running panel.
 
 **Step 2. Gateway (`panel/gateway/panel_gateway/`).**
 
-- Name a new attribute in `KEYS` (`summaries.py`) or in `connected.py`, otherwise it never arrives. Limit its length and number, and leave out
-  what has the wrong form. Never pass a raw attribute on.
+- Name a new attribute where the gateway asks for it, otherwise it never arrives. `dashboards.md` §3 has the three places. Limit its length and
+  number, and leave out what has the wrong form. Never pass a raw attribute on.
 - Decide and word things here. The displays are slow and their code is counted in bytes, so the gateway sends finished words, places
   and flags, and the view draws them.
 - Never send an entity ID, a URL, a path or a file name to a display. Give it an opaque key, as the neighbouring modules do.
 - A new file goes into **both** lists: `panel/docker/Dockerfile` and `panel/docker/Dockerfile.dockerignore`. For a module
-  `tests/test_image_modules.py` checks that. A data file such as `board_drawings.json` is missed only by `build-and-smoke`.
+  `tests/test_image_modules.py` checks that. Nothing checks a data file such as `board_drawings.json`: `build-and-smoke` runs without card
+  actions, so a missing one fails only on the wall. Look at both lists yourself.
 
 **Step 3. A button.** Three ways exist. Take the one that the card already has.
 
@@ -97,9 +98,10 @@ A session can encrypt but has no key to read them, and may not read the Secrets 
 from the owner's side. A grant that fits no binding stops the gateway at start, and every change here starts the gateway anew, so point 3 of
 step 8 holds as well.
 
-Example, a dimmer for one more light in a room: no code, but both files. In `display.sops.yaml` the light stands in the group `lights` of that
-view with the attribute `brightness` (a fan in `fans` with `percentage`). In `controls.sops.yaml` it gets a row in `level_grants` with `view`,
-`key` and `entity`, where the key is `item_key(view, entity)` from `room_power.py`. Prepare the exact entries for the owner.
+Example, a dimmer for one more light in a room: no code. In `controls.sops.yaml` it gets a row in `level_grants` with `view`, `key` and `entity`,
+where the key is `item_key(view, entity)` from `room_power.py`. Only if the panel does not show the light in that view yet, it also goes into
+`display.sops.yaml`, in the group `lights` (a fan in `fans`). `panel/bindings/compile.py` adds `brightness` or `percentage` by itself. Prepare the
+exact entries for the owner.
 
 **Step 7. Pull request.** One side only, title `Panel: …`. Wait for `panel`, `gateway`, `client`, the three `fixture` jobs and `build-and-smoke`.
 GitHub does not require them on `main`, so look yourself. Have it read by an agent that did not write it.
@@ -130,7 +132,8 @@ GitHub does not require them on `main`, so look yourself. Have it read by an age
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `test_the_image_lists_every_module_the_server_imports` fails, or `build-and-smoke` is red | a new module or data file is missing in the image | both lists of step 2 |
+| `test_the_image_lists_every_module_the_server_imports` fails | a new module is missing in the image | both lists of step 2 |
+| A card works in the tests and fails on the wall | a data file is missing in the image | both lists of step 2 |
 | `test_the_table_matches_the_production_app_configuration` fails, and you did not touch it | a health checker was added or renamed in AppDaemon | `dashboards.md` §5, first point |
 | `check:controls` is over by a few bytes | the package is full | find what is there twice, or move words into the gateway. Not the limit |
 | The value is right in Home Assistant and missing on the panel | the attribute is not asked for, has a form or a value the gateway refuses, or the entity is not bound in that view | step 2, the reader of that card, then step 6 |

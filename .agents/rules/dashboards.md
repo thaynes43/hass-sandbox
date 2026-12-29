@@ -47,7 +47,8 @@ So a sensor, its attributes, a relay command and its payload are an **interface 
 ## 3) What feeds each card
 
 Paths: apps under `appdaemon/apps/`, card JS in the folder of its app (some in its `cards/`), gateway modules under
-`panel/gateway/panel_gateway/`, views under `panel/client/src/views/`. The logic of a view is in `panel/client/src/core/` under a similar name.
+`panel/gateway/panel_gateway/`, views under `panel/client/src/views/`. The logic of a view is in `panel/client/src/core/` under a similar name. Lunch
+and Schedule share `school-view.ts` there.
 
 ### Cards with AppDaemon behind them
 
@@ -63,8 +64,11 @@ Paths: apps under `appdaemon/apps/`, card JS in the folder of its app (some in i
 | Photos: what is fetched | `immich_fetcher` | `sensor.immich_fetcher_status` | `immich_fetcher_relay` | `immich-fetcher-card` | `photo_config.py`, `photo_form.py` / the same two | `PhotoSettings.svelte`, `PhotoForm.svelte` |
 | Board (Vestaboard) | `vestaboard_apps` | `sensor.vestaboard_configuration_status`. What hangs now: `sensor.vestaboard_message` of the HA integration | `vestaboard_configuration_relay` | `vestaboard-configuration-card` | `board_status.py`, `board_frame.py`, `board_ideas.py`, `board_readings.py`, `board_shown.py` / `board_actions.py` | `Board*.svelte` |
 
-**The gateway hears only the attributes it asks for.** Their names are in `KEYS` in `summaries.py`, and in `ATTRIBUTE_KEYS` and the additions
-for each group in `connected.py`. A new top-level attribute reaches no module before it is named there.
+**The gateway hears only the attributes it asks for.** Name a new one in the right place:
+
+- What a display gets to see: `KEYS` in `summaries.py`, or `ATTRIBUTE_KEYS` and the additions for each group in `connected.py`.
+- What only a button needs: `FIELDS` of its `*_actions.py`.
+- Photos settings: `FETCH_FIELDS` in `photo_config.py`, which `gateway.py` adds. Never in `connected.py`, because that is for every viewer.
 
 The panel has no card for the other apps: `detection_summary_app` and `detection_summary_viewer` (cards on the HA dashboards only),
 `door_notify`, `laundry_notify`, `zigbee_ota`, `ha_update_metrics` and `assist_exposure_guard`.
