@@ -25,6 +25,7 @@ sys.path.append(str(Path(__file__).resolve().parents[3]))  # adds appdaemon/
 
 import hassapi as hass
 
+from providers.late_start import LateStart
 from providers.secrets import resolve_arg_secret
 from providers.vestaboard.character_encoding import blank_grid, decode_grid
 from providers.vestaboard.vestaboard_client import VestaboardClient
@@ -59,6 +60,12 @@ class VestaboardControllerApp(hass.Hass):
     RELAY_SCRIPT_ID = "vestaboard_controller_relay"
     CLEARED = "clear_board"
     COMMAND_EVENT = "vestaboard_controller_command"
+
+    #: Commands that change what is saved, or who is there, and put nothing on the board.
+    LASTING = frozenset({
+        "register_automation", "deregister_automation", "activate_automation", "deactivate_automation",
+        "set_automation_config", "ai_keep_idea", "ai_forget_idea",
+    })
 
     # ------------------------------------------------------------------
     # AppDaemon lifecycle
@@ -105,10 +112,6 @@ class VestaboardControllerApp(hass.Hass):
 
         self._queue = FrameQueue(log_fn=self.log)
 
-        # Load config store synchronously so defaults are available when
-        # automations register via events shortly after startup
-        self._init_config_store()
-
         self._registry = AutomationRegistry(
             config_store=self.__config_store,
             log_fn=self.log,
@@ -140,8 +143,11 @@ class VestaboardControllerApp(hass.Hass):
             level="INFO",
         )
 
-        # Defer async startup so AppDaemon event loop is running
-        self.run_in(self._async_startup_wrapper, 0)
+        # Until the saved settings are there nobody is registered, and nothing goes to the board. Of what was
+        # meant for the board only something young is shown afterwards.
+        self._late = LateStart(self)
+        self.listen_event(self._late.holds(self._on_command, self.LASTING, self._meant_for), self.COMMAND_EVENT)
+        self._late.when_read(self._init_config_store, startup=self._async_startup)
 
     # ------------------------------------------------------------------
     # Properties for test compatibility
@@ -215,16 +221,9 @@ class VestaboardControllerApp(hass.Hass):
     # Async startup
     # ------------------------------------------------------------------
 
-    def _async_startup_wrapper(self, kwargs: dict) -> None:
-        self.create_task(self._async_startup())
-
     async def _async_startup(self) -> None:
-        """Provision HA entities, register listeners, fire ready event."""
+        """Provision HA entities, start the tick, fire ready event."""
         await self._provision_entities()
-
-        # Register command event listener
-        self.listen_event(self._on_command, self.COMMAND_EVENT)
-        self.log(f"Listening for {self.COMMAND_EVENT} events", level="INFO")
 
         # Register periodic tick
         from datetime import datetime as dt
@@ -301,18 +300,30 @@ class VestaboardControllerApp(hass.Hass):
     # Command handling (thin delegation)
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _payload_of(data: dict) -> dict:
+        raw = data.get("payload", "{}")
+        if isinstance(raw, dict):
+            return raw
+        return json.loads(raw) if raw else {}
+
+    @classmethod
+    def _meant_for(cls, data: dict) -> tuple:
+        """The command and whose it is: a frame of one automation does not take the place of another's."""
+        try:
+            payload = cls._payload_of(data)
+            return data.get("command"), str(payload.get("automation_id") or payload.get("kind"))
+        except (ValueError, TypeError, AttributeError):
+            return data.get("command"), ""
+
     def _on_command(self, event_name: str, data: dict, kwargs: dict) -> None:
         """Route incoming commands to the command router."""
         command = str(data.get("command", "")).strip()
-        raw_payload = data.get("payload", "{}")
 
         try:
-            if isinstance(raw_payload, dict):
-                payload = raw_payload
-            else:
-                payload = json.loads(raw_payload) if raw_payload else {}
+            payload = self._payload_of(data)
         except (json.JSONDecodeError, TypeError) as exc:
-            self.log(f"Failed to parse payload: {exc!r} raw={raw_payload!r}", level="WARNING")
+            self.log(f"Failed to parse payload: {exc!r} raw={data.get('payload')!r}", level="WARNING")
             payload = {}
 
         # Log command with sender and payload summary
@@ -640,8 +651,9 @@ class VestaboardControllerApp(hass.Hass):
 
         from vestaboard_apps._shared.config_store import AutomationConfigStore
 
-        self.__config_store = AutomationConfigStore(self._automation_config_path)
-        self.__config_store.load()
+        store = AutomationConfigStore(self._automation_config_path)
+        store.load()
+        self._config_store = store
 
         self.log(
             f"AutomationConfigStore loaded from {self._automation_config_path!r}",

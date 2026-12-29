@@ -29,7 +29,7 @@ sys.modules["hassapi"] = mock_hass
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apps"))
 
-from conftest import until
+from conftest import start_app, until
 from providers.vestaboard.character_encoding import COLOR_CODES, decode_grid, text_to_grid, tiles_to_grid
 from vestaboard_apps._shared import ai_maker, ai_store
 from vestaboard_apps._shared.drawings import load_drawings
@@ -132,7 +132,7 @@ class Home:
             return await asyncio.get_running_loop().run_in_executor(None, lambda: func(*a, **kw))
 
         app.run_in_executor = run_in_executor
-        app.initialize()
+        start_app(app)
         return app
 
     def start(self) -> None:

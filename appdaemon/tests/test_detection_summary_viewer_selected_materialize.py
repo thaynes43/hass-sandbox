@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from conftest import start_app
+
 import pytest
 
 
@@ -44,7 +46,7 @@ def _make_viewer(tmp_media_root: Path) -> DetectionSummaryViewer:
         "snapshot_ha_dir": "/media/detection-summary/garage",
         "media_fs_root": str(tmp_media_root),
     }
-    app.initialize()
+    start_app(app)
     return app
 
 

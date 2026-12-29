@@ -28,6 +28,7 @@ Before production deploy, run the security audit playbook (`.agents/playbooks/se
   - `appdaemon/providers/photo_providers/` (photo sources: Immich, etc.)
   - `appdaemon/providers/secrets.py` (env-var secret resolution)
   - `appdaemon/providers/file_worker.py` (file calls from async code, see below)
+  - `appdaemon/providers/late_start.py` (file calls an app needs before it can work, see below)
 
 Rationale:
 
@@ -60,6 +61,26 @@ directory to the import path.
 - In an `async def`, a callback of `call_service(callback=...)` and every sync function they call: no `open`, `os.path.exists`, `getmtime`, `makedirs` and so on. Use `await self._files.run(...)` with a `FileWorker` from `providers/file_worker.py`, and catch `StorageStuck`.
 - A sync callback runs in the app's own thread. There a file call is fine, because it stops that app only.
 - The `share` fixture in `appdaemon/tests/conftest.py` records the file calls that ran on the event loop.
+
+### No file calls in `initialize()`
+
+AppDaemon starts its apps one after the other and waits for each `initialize()` without a time limit. One file call there on a `/media` that does not answer keeps every app after it from starting. So `initialize()` hands its file calls to `LateStart` from `providers/late_start.py`:
+
+```python
+def initialize(self) -> None:
+    ...  # arguments and defaults, no file call
+    self._late = LateStart(self)
+    self.listen_event(self._late.holds(self._on_command, settings={"set_interval"}), "my_app_command")
+    self._late.when_read(self._read_settings, self._use_settings, self._async_startup)  # the last line
+```
+
+- `_read_settings` makes the file calls (folders too). It runs in a thread of its own and is tried again after 5, 10, 20, 40 and then every 60 seconds until it raises no `OSError`, so an app starts at most about a minute after the share answers. It can run twice when the first call comes back late, but never twice at the same time. The app logs one warning that it waits and one line when it goes on.
+- `_use_settings(saved)` runs after that in the app's own thread, then the async `_async_startup`. Both are optional. What needs the settings (timers, sensors, listeners that act) belongs there.
+- **Only `FileNotFoundError` means that nothing was saved.** Every other `OSError` means that the share does not answer yet, and has to reach `LateStart`. `os.path.exists` answers "no" to both, so do not use it to decide on defaults. `read_saved` does this, and keeps a damaged file as `<path>.damaged` before the app saves over it. `write_saved` never leaves half a file.
+- Write nothing before the saved file was read once.
+- `holds(...)` keeps the events that come in between. Commands in `settings` only change what is saved: all of them are carried out, however old. Of the others only the last one per `target` is, and only when it is younger than two minutes. Leave an event out when it means something only at that moment (a motion, a tap on what is shown now).
+- `holds` takes a sync callback, not an `async def`.
+- `appdaemon/tests/test_late_start.py` starts every app of `apps-prod.yaml` with a share that does not answer. A new app that reads a file first gets a `Case` there. In other tests, `start_app(app)` from `conftest.py` takes the place of `app.initialize()`.
 
 ## 2) Key tenet: offload AI work from Home Assistant
 

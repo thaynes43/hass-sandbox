@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from conftest import closing_create_task, until
+from conftest import closing_create_task, start_app, until
 
 _ROOT = Path(__file__).resolve().parent.parent
 for _path in (str(_ROOT), str(_ROOT / "apps")):
@@ -135,7 +135,7 @@ def _fetcher(tmp_path: Path, photos: int = 3) -> ImmichFetcherApp:
     for name in ("set_state", "listen_event", "fire_event", "run_in", "run_every", "log"):
         setattr(app, name, MagicMock())
     app.create_task = closing_create_task()
-    app.initialize()
+    start_app(app)
     app._files = FileWorker(0.05)
     app._refresh_caches_if_stale = AsyncMock()
     app._provider.fetch_photo_ids = AsyncMock(return_value=[f"asset-{i}" for i in range(photos)])
@@ -271,7 +271,8 @@ def _calendar(tmp_path: Path) -> CalendarScheduleApp:
     for name in ("run_in", "run_every", "log"):
         setattr(app, name, MagicMock())
     app.get_state, app.call_service = AsyncMock(return_value="off"), AsyncMock()
-    app.initialize()
+    app.create_task = closing_create_task()
+    start_app(app)
     app._files = FileWorker(0.05)
     return app
 
@@ -289,12 +290,12 @@ def test_a_sync_makes_no_file_call_on_the_event_loop(tmp_path, share, home_assis
     app = _calendar(tmp_path)
     share.calls.clear()
     asyncio.run(app._async_startup())
-    assert {Path(path).name for _, path in share.calls} == {"plan.yaml", "state", "plan.yaml.state.json"}
+    assert {"plan.yaml", "state", "plan.yaml.state.json"} <= {Path(path).name for _, path in share.calls}
     assert share.on_the_loop == []
     assert app.call_service.await_count > 0
 
 
-def test_a_calendar_that_starts_while_the_share_is_away_syncs_when_it_is_back(tmp_path, share, home_assistant):
+def test_a_calendar_that_loses_the_share_at_its_first_sync_syncs_later(tmp_path, share, home_assistant):
     app = _calendar(tmp_path)
 
     async def start() -> None:

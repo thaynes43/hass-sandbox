@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch, call
 
 import pytest
 
-from conftest import closing_create_task
+from conftest import closing_create_task, start_app
 
 # ---------------------------------------------------------------------------
 # Mock hassapi before importing the app
@@ -144,7 +144,7 @@ def _make_app(extra_args: dict | None = None) -> MediaDashboardApp:
         )
         MockS.return_value = mock_serpapi
 
-        app.initialize()
+        start_app(app)
 
     # Reset mocks after initialize so tests start clean
     app.set_state.reset_mock()

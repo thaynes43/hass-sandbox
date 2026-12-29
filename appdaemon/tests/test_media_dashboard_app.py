@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any, Dict, List
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from conftest import start_app
+
 import pytest
 
 # ---------------------------------------------------------------------------
@@ -230,7 +232,7 @@ def _make_app(extra_args: dict | None = None, tmpdir: str | None = None) -> Medi
         )
         MockS.return_value = mock_serpapi
 
-        app.initialize()
+        start_app(app)
 
     return app
 
@@ -257,14 +259,6 @@ def _startup(app: MediaDashboardApp) -> None:
 # ---------------------------------------------------------------------------
 
 class TestInitialize:
-    def test_initialize_calls_run_in(self):
-        app = _make_app()
-        app.run_in.assert_called_once()
-        callback = app.run_in.call_args[0][0]
-        delay = app.run_in.call_args[0][1]
-        assert callable(callback)
-        assert delay == 0
-
     def test_initialize_creates_directories(self):
         td = tempfile.mkdtemp(prefix="mda_dirs_")
         app = _make_app(tmpdir=td)
@@ -295,7 +289,7 @@ class TestInitialize:
                          "cancel_timer", "log", "create_task"):
                 setattr(app, attr, MagicMock())
 
-            app.initialize()
+            start_app(app)
 
             MockT.assert_called_once()
             MockTM.assert_called_once()

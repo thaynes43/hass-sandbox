@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from conftest import start_app
+
 import pytest
 
 # Mock hassapi before importing viewer (tests run without AppDaemon)
@@ -75,8 +77,8 @@ class TestDetectionSummaryViewerInit:
             MockProv.return_value = mock_prov
 
             app = _make_viewer(args)
-            app.initialize()
-            app._async_startup_wrapper({})
+            start_app(app)
+            app.create_task(app._async_startup())
 
         # 4 helpers: input_select (run picker) + input_text (selected summary, timing, cooldown)
         assert mock_prov.ensure_helper.call_count == 4
@@ -99,8 +101,8 @@ class TestDetectionSummaryViewerInit:
         }
 
         app = _make_viewer(args)
-        app.initialize()
-        app._async_startup_wrapper({})
+        start_app(app)
+        app.create_task(app._async_startup())
 
         warning_calls = [c for c in app.log.mock_calls if "WARNING" in str(c)]
         assert warning_calls, "Expected a WARNING log about missing provisioner credentials"
@@ -129,8 +131,8 @@ class TestDetectionSummaryViewerInit:
             MockProv.return_value = mock_prov
 
             app = _make_viewer(args)
-            app.initialize()
-            app._async_startup_wrapper({})
+            start_app(app)
+            app.create_task(app._async_startup())
 
         assert app.media_fs_root == str(tmp_path / "media")
         MockProv.assert_called_once_with(
@@ -144,7 +146,7 @@ class TestDetectionSummaryViewerInit:
         args.pop("ha_token_env", None)
 
         app = _make_viewer(args)
-        app.initialize()
+        start_app(app)
 
         assert app.run_picker_entity_id == "input_select.garage_detection_summary_run_id"
         assert app.selected_summary_text_entity_id == "input_text.garage_detection_summary_selected"
@@ -161,7 +163,7 @@ class TestDetectionSummaryViewerInit:
         }
 
         app = _make_viewer(args)
-        app.initialize()
+        start_app(app)
 
         assert app.run_picker_entity_id == "input_select.custom_run_picker"
         assert app.selected_summary_text_entity_id == "input_text.custom_selected"
@@ -179,8 +181,8 @@ class TestDetectionSummaryViewerInit:
             MockProv.return_value = mock_prov
 
             app = _make_viewer(args)
-            app.initialize()
-            app._async_startup_wrapper({})
+            start_app(app)
+            app.create_task(app._async_startup())
 
         # Without a prefix, the mobile notification action listener must not be registered
         notification_listens = [
@@ -200,8 +202,8 @@ class TestDetectionSummaryViewerInit:
             MockProv.return_value = mock_prov
 
             app = _make_viewer(args)
-            app.initialize()
-            app._async_startup_wrapper({})
+            start_app(app)
+            app.create_task(app._async_startup())
 
         run_published_listens = [
             c for c in app.listen_event.mock_calls

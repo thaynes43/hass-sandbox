@@ -1,0 +1,187 @@
+"""The start of an app that needs a file from ``/media``.
+
+AppDaemon starts its apps one after the other and waits for each ``initialize()``. ``/media`` is a
+network folder. When its server does not answer, a file call in one ``initialize()`` keeps every
+app after it from starting (25 Dec 2026). So ``initialize()`` makes no file call. It hands them to
+a :class:`LateStart` and returns.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import json
+import os
+import shutil
+import time
+import traceback
+from typing import Any, Callable, Collection, Coroutine, Hashable, Optional
+
+from providers.file_worker import FileWorker
+
+
+def read_saved(path: str, log: Callable[[str], None], parse: Callable[[str], Any] = json.loads) -> Any:
+    """What the app saved in *path*, or None when there is no such file.
+
+    Only that leads to defaults. Any other ``OSError`` goes up: the share has not answered yet. A file
+    that is there and makes no sense is kept as ``<path>.damaged``, for the app saves over it.
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return parse(fh.read())
+    except FileNotFoundError:
+        return None
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        shutil.copyfile(path, f"{path}.damaged")
+        log(f"{path} is damaged ({exc!r}). A copy is kept as {path}.damaged, and the app starts with its defaults")
+        return None
+
+
+def write_saved(path: str, text: str) -> None:
+    """Write *path* so that it always holds the old text or the new one, never half of it."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    temporary = f"{path}.tmp"
+    with open(temporary, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(temporary, path)
+
+
+def by_command(data: dict) -> Hashable:
+    return data.get("command")
+
+
+class LateStart:
+    """Reads the files of an app as soon as ``/media`` answers, and only then lets the app go on.
+
+    In ``initialize()``, with :meth:`when_read` as the last thing it does::
+
+        self._late = LateStart(self)
+        self.listen_event(self._late.holds(self._on_command, settings={"set_interval"}), "my_command")
+        self._late.when_read(self._read_settings, self._use_settings, self._async_startup)
+
+    The wait takes one thread of its own and none that AppDaemon or another app needs. AppDaemon ends
+    it with the app, as it does with every task.
+    """
+
+    #: How long one try may take. It is short, because a try costs nothing and the log should tell.
+    ANSWER_S = 10.0
+    #: The pauses between the tries. The last one repeats.
+    PAUSES_S = (5.0, 10.0, 20.0, 40.0, 60.0)
+    #: After this, a request that came while the app waited would surprise people.
+    STILL_MEANT_S = 120.0
+
+    def __init__(self, app: Any) -> None:
+        self._app = app
+        self._files = FileWorker(self.ANSWER_S)
+        self._state = "waits"  # then "runs", or "failed"
+        self._saved: Any = None
+        self._then: Optional[Callable[[Any], None]] = None
+        self._startup: Optional[Callable[[], Coroutine]] = None
+        self._kept: dict[Hashable, tuple[float, bool, str, Callable[[], None]]] = {}
+
+    def when_read(
+        self,
+        read: Callable[[], Any],
+        then: Optional[Callable[[Any], None]] = None,
+        startup: Optional[Callable[[], Coroutine]] = None,
+    ) -> None:
+        """Run *read* away from AppDaemon until it raises no ``OSError``.
+
+        *then* gets what it returned and runs in the app's own thread. *startup*, the async part of the
+        start, comes after it, and last the requests that came in between.
+        """
+        self._then, self._startup = then, startup
+        self._app.create_task(self._wait(read))
+
+    def holds(
+        self,
+        callback: Callable[[str, dict, dict], None],
+        settings: Collection[str] = (),
+        target: Callable[[dict], Hashable] = by_command,
+    ) -> Callable[[str, dict, dict], None]:
+        """An event callback that keeps what comes before the app has its files.
+
+        The commands in *settings* only change what is saved: all of them are carried out, however old.
+        Of the others the app gets the last one for each *target*, and only when it is still young.
+        """
+
+        @functools.wraps(callback)
+        def held(event: str, data: dict, kwargs: dict) -> None:
+            if self._state == "runs":
+                callback(event, data, kwargs)
+            elif self._state == "waits":
+                command = data.get("command")
+                lasting = command in settings
+                key: Hashable = object() if lasting else (callback, target(data))
+                self._kept.pop(key, None)  # so that the last one also comes last
+                self._kept[key] = (
+                    time.monotonic(), lasting, str(command or event), lambda: callback(event, data, kwargs)
+                )
+
+        return held
+
+    async def _wait(self, read: Callable[[], Any]) -> None:
+        began = time.monotonic()
+        tries = 0
+        while True:
+            try:
+                self._saved = await self._files.run(read)
+                break
+            except OSError as exc:  # StorageStuck is one
+                if not tries:
+                    self._app.log(
+                        f"The files of this app cannot be read yet: {exc!r}. It waits for them and then starts by "
+                        "itself, with its saved settings",
+                        level="WARNING",
+                    )
+                pause = self.PAUSES_S[min(tries, len(self.PAUSES_S) - 1)]
+                tries += 1
+                await asyncio.sleep(pause)
+            except Exception:
+                self._fail()
+                return
+        if tries:
+            self._app.log(f"The files can be read again after {time.monotonic() - began:.0f} s. The app starts now")
+        self._app.run_in(self._go_on, 0)
+
+    def _go_on(self, kwargs: Any = None) -> None:
+        """In the app's own thread, where the events arrive too. So none of them comes in between."""
+        try:
+            if self._then:
+                self._then(self._saved)
+        except Exception:
+            self._fail()
+            return
+        self._saved = None
+        if self._startup:
+            self._app.create_task(self._start_up())
+        else:
+            self._release()
+
+    async def _start_up(self) -> None:
+        try:
+            await self._startup()
+        except Exception:
+            # As when it was the last thing initialize() did: the app has its settings and takes requests.
+            self._app.log(f"The start is not complete:\n{traceback.format_exc()}", level="ERROR")
+        self._app.run_in(self._release, 0)
+
+    def _fail(self) -> None:
+        self._state = "failed"
+        self._kept.clear()
+        self._app.log(f"This app does not start:\n{traceback.format_exc()}", level="ERROR")
+
+    def _release(self, kwargs: Any = None) -> None:
+        self._state = "runs"
+        kept, self._kept = self._kept, {}
+        dropped = []
+        for came, lasting, name, carry_out in kept.values():
+            if not lasting and time.monotonic() - came > self.STILL_MEANT_S:
+                dropped.append(name)
+                continue
+            try:
+                carry_out()
+            except Exception:
+                self._app.log(f"{name} failed:\n{traceback.format_exc()}", level="ERROR")
+        if dropped:
+            self._app.log(f"Too old to be carried out now, after the wait: {', '.join(dropped)}", level="WARNING")

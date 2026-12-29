@@ -24,6 +24,7 @@ sys.path.append(str(Path(__file__).resolve().parents[2]))
 import hassapi as hass
 
 from providers.file_worker import FileWorker, StorageStuck
+from providers.late_start import LateStart, read_saved, write_saved
 from providers.media_providers.mdblist_client import MdbListClient
 from providers.media_providers.tautulli_fetcher import TautulliFetcher
 from providers.media_providers.tmdb_fetcher import TmdbFetcher
@@ -281,11 +282,6 @@ class MediaDashboardApp(hass.Hass):
         self._ha_url: str = str(resolve_arg_secret(cfg, "ha_url", default=""))
         self._ha_token_env: str = str(cfg.get("ha_token_env", ""))
 
-        # --- Ensure directories exist ---
-        os.makedirs(self._poster_dir, exist_ok=True)
-        os.makedirs(self._preferences_dir, exist_ok=True)
-        os.makedirs(self._showtime_cache_dir, exist_ok=True)
-
         # --- State ---
         self._categories: Dict[str, List[MediaItem]] = {
             "in_theaters": [],
@@ -316,9 +312,6 @@ class MediaDashboardApp(hass.Hass):
             "hidden_at": {},
             "liked_at": {},
         }
-
-        # --- Load persisted preferences ---
-        self._load_preferences()
 
         # --- Instantiate fetchers ---
         self._files = FileWorker()
@@ -365,25 +358,28 @@ class MediaDashboardApp(hass.Hass):
             level="INFO",
         )
 
-        self.run_in(self._on_startup, 0)
+        # A like or a dismissal is saved however late; a detail page nobody waits for any more is not looked up.
+        self._late = LateStart(self)
+        settings = {"like", "unlike", "dismiss", "undo_dismiss"}
+        self.listen_event(self._late.holds(self._on_command, settings), COMMAND_EVENT)
+        self._late.when_read(self._read_preferences, startup=self._async_startup)
 
     # ------------------------------------------------------------------
     # Startup
     # ------------------------------------------------------------------
 
-    def _on_startup(self, kwargs: Any) -> None:
-        """run_in callback — launches the async startup coroutine."""
-        self.create_task(self._async_startup())
+    def _read_preferences(self) -> None:
+        os.makedirs(self._poster_dir, exist_ok=True)
+        os.makedirs(self._preferences_dir, exist_ok=True)
+        os.makedirs(self._showtime_cache_dir, exist_ok=True)
+        self._load_preferences()
 
     async def _async_startup(self) -> None:
-        """Provision relay, fetch data, register listeners."""
+        """Provision relay, fetch data, start the refresh timers."""
         await self._provision_relay()
 
         # Initial data fetch
         await self._refresh_all()
-
-        # Register relay command listener
-        self.listen_event(self._on_command, COMMAND_EVENT)
 
         # Schedule periodic refreshes
         self.run_every(
@@ -1125,36 +1121,31 @@ class MediaDashboardApp(hass.Hass):
         return [item for item, _ in scored]
 
     def _load_preferences(self) -> None:
-        """Load preferences from the JSON file; reset to defaults on any error."""
-        try:
-            with open(self._preferences_file, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-            self._preferences = {
+        """Load preferences from the JSON file; keep the defaults when none were saved yet."""
+
+        def parse(text: str) -> Dict[str, Any]:
+            data = json.loads(text)
+            return {
                 "hidden": list(data.get("hidden", [])),
                 "liked": list(data.get("liked", [])),
                 "hidden_at": dict(data.get("hidden_at", {})),
                 "liked_at": dict(data.get("liked_at", {})),
             }
-            self.log(
-                f"Loaded preferences: "
-                f"{len(self._preferences['hidden'])} hidden, "
-                f"{len(self._preferences['liked'])} liked",
-                level="INFO",
-            )
-        except FileNotFoundError:
-            self.log("No preferences file found — starting fresh", level="INFO")
-        except Exception as exc:
-            self.log(
-                f"Failed to load preferences ({exc!r}) — starting fresh",
-                level="WARNING",
-            )
+
+        saved = read_saved(self._preferences_file, lambda text: self.log(text, level="ERROR"), parse)
+        if saved is None:
+            self.log("No preferences — starting fresh", level="INFO")
+            return
+        self._preferences = saved
+        self.log(
+            f"Loaded preferences: {len(saved['hidden'])} hidden, {len(saved['liked'])} liked",
+            level="INFO",
+        )
 
     def _save_preferences(self) -> None:
         """Persist preferences to the JSON file."""
         try:
-            os.makedirs(self._preferences_dir, exist_ok=True)
-            with open(self._preferences_file, "w", encoding="utf-8") as fh:
-                json.dump(self._preferences, fh, indent=2)
+            write_saved(self._preferences_file, json.dumps(self._preferences, indent=2))
         except Exception as exc:
             self.log(f"Failed to save preferences: {exc!r}", level="ERROR")
 

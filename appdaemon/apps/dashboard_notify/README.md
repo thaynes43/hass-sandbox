@@ -120,6 +120,11 @@ the message below the image, so the prompt builder leaves the message text out w
 - **Retention:** `generated/` keeps every render, so files older than
   `generated_retention_days` are deleted at startup and daily. Images on screen are kept.
 
+- **Share away:** when `/media` does not answer at a restart of AppDaemon, the app logs one
+  warning, waits, and starts by itself when it answers. The card keeps what it shows. A detection
+  from that time becomes a notification only when it is younger than two minutes. A tap on the card
+  has no effect until then, because it means the notice shown at that moment.
+
 ## Notification Classes
 
 | Class | Priority | Use Case |

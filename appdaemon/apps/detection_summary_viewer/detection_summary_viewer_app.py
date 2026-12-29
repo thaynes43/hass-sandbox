@@ -35,6 +35,7 @@ from .viewer_cache import ViewerCache, ViewerCacheConfig
 
 try:
     from providers.ha_provisioner import HAProvisioner
+    from providers.late_start import LateStart
     from providers.secrets import resolve_arg_secret
 except Exception:  # pragma: no cover
     import sys
@@ -43,6 +44,7 @@ except Exception:  # pragma: no cover
     # live at `appdaemon/providers`, so add the AppDaemon root directory.
     sys.path.append(str(Path(__file__).resolve().parents[2]))
     from providers.ha_provisioner import HAProvisioner  # type: ignore
+    from providers.late_start import LateStart  # type: ignore
     from providers.secrets import resolve_arg_secret  # type: ignore
 
 
@@ -339,17 +341,32 @@ class DetectionSummaryViewer(hass.Hass):
         self._materialize_lock = threading.Lock()
         self._materialize_seq = 0
 
-        # Ensure the runs directory exists
-        base = self._ha_path_to_local_fs(self.snapshot_ha_dir)
-        (base / self.bundle_runs_subdir).mkdir(parents=True, exist_ok=True)
-
         self.log(
             f"DetectionSummaryViewer[{self.bundle_key}]: run_picker={self.run_picker_entity_id} "
             f"viewer_enabled={self.viewer_enabled} base={self.snapshot_ha_dir}",
             level="INFO",
         )
 
-        self.run_in(self._async_startup_wrapper, 0)
+        self._late = LateStart(self)
+
+        # React to new runs published by detection_summary_app
+        self.listen_event(
+            self._late.holds(self._on_run_published, target=lambda data: data.get("bundle_key")),
+            "detection_summary/run_published",
+        )
+
+        # Allow selecting a specific run via notification action buttons
+        if self.notification_action_prefix:
+            self.listen_event(
+                self._late.holds(self._on_mobile_app_notification_action, target=lambda data: data.get("action")),
+                "mobile_app_notification_action",
+            )
+
+        self._late.when_read(self._make_folder, startup=self._async_startup)
+
+    def _make_folder(self) -> None:
+        base = self._ha_path_to_local_fs(self.snapshot_ha_dir)
+        (base / self.bundle_runs_subdir).mkdir(parents=True, exist_ok=True)
 
     def _ha_path_to_local_fs(self, ha_path: str) -> Path:
         remainder = _strip_posix_prefix(ha_path, "/media")
@@ -359,21 +376,11 @@ class DetectionSummaryViewer(hass.Hass):
 
     # --- async startup --------------------------------------------------
 
-    def _async_startup_wrapper(self, kwargs) -> None:
-        self.create_task(self._async_startup())
-
     async def _async_startup(self) -> None:
         await self._provision_entities()
 
-        # React to new runs published by detection_summary_app
-        self.listen_event(self._on_run_published, "detection_summary/run_published")
-
         # Keep selected artifacts in sync when the user changes the picker
         self.listen_state(self._on_run_picker_change, self.run_picker_entity_id)
-
-        # Allow selecting a specific run via notification action buttons
-        if self.notification_action_prefix:
-            self.listen_event(self._on_mobile_app_notification_action, "mobile_app_notification_action")
 
         # Keep picker options fresh even if no new runs are published
         self.run_every(self._sync_run_picker_periodic, "now", 600)

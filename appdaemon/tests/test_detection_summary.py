@@ -8,6 +8,8 @@ from importlib import import_module
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from conftest import start_app
+
 import pytest
 
 # Mock hassapi before importing detection_summary (tests run without AppDaemon)
@@ -87,9 +89,9 @@ class TestDetectionSummary:
             MockProv.return_value = mock_prov
             with patch("providers.secrets.resolve_secret", return_value="test-key"):
                 app = self._make_app(args)
-                app.initialize()
+                start_app(app)
                 # Simulate AppDaemon firing the run_in(0) callback — triggers async startup
-                app._async_startup_wrapper({})
+                app.create_task(app._async_startup())
 
         # Trigger listener must have been registered
         assert app.listen_state.call_count >= 1
@@ -135,8 +137,8 @@ class TestDetectionSummary:
             MockProv.return_value = mock_prov
             with patch("providers.secrets.resolve_secret", side_effect=resolve_secret):
                 app = self._make_app(args)
-                app.initialize()
-                app._async_startup_wrapper({})
+                start_app(app)
+                app.create_task(app._async_startup())
 
         assert app.listen_state.call_count >= 1
         assert mock_prov.ensure_helper.call_count == 1
@@ -159,8 +161,8 @@ class TestDetectionSummary:
 
         with patch("providers.secrets.resolve_secret", return_value="test-key"):
             app = self._make_app(args)
-            app.initialize()
-            app._async_startup_wrapper({})
+            start_app(app)
+            app.create_task(app._async_startup())
 
         # listen_state must still be registered even without provisioning
         assert app.listen_state.call_count >= 1
@@ -199,8 +201,8 @@ class TestDetectionSummary:
             MockProv.return_value = mock_prov
             with patch("providers.secrets.resolve_secret", side_effect=resolve_secret):
                 app = self._make_app(args)
-                app.initialize()
-                app._async_startup_wrapper({})
+                start_app(app)
+                app.create_task(app._async_startup())
 
         assert app.media_fs_root.endswith("_tmp_media")
         MockProv.assert_called_once_with(
@@ -227,7 +229,7 @@ class TestDetectionSummary:
 
         app = self._make_app(args)
         with pytest.raises(ValueError) as exc_info:
-            app.initialize()
+            start_app(app)
         assert "api_key_env" in str(exc_info.value)
         assert "gemini" in str(exc_info.value).lower()
 
@@ -248,7 +250,7 @@ class TestDetectionSummary:
 
         app = self._make_app(args)
         with pytest.raises(ValueError) as exc_info:
-            app.initialize()
+            start_app(app)
         assert "image generation" in str(exc_info.value).lower()
         assert "ollama" in str(exc_info.value).lower()
 
@@ -273,7 +275,7 @@ class TestDetectionSummary:
 
         with patch("providers.secrets.resolve_secret", return_value="test-key"):
             app = self._make_app(args)
-            app.initialize()
+            start_app(app)
 
         fake_provider = MagicMock()
         fake_provider.generate_from_image.return_value = {
@@ -358,7 +360,7 @@ class TestDetectionSummary:
 
         with patch("providers.secrets.resolve_secret", return_value="test-key"):
             app = self._make_app(args)
-            app.initialize()
+            start_app(app)
 
         fake_provider = MagicMock()
         fake_provider.generate_from_image.return_value = {
@@ -438,7 +440,7 @@ class TestDetectionSummary:
         }
         with patch("providers.secrets.resolve_secret", return_value="test-key"):
             app = self._make_app(args)
-            app.initialize()
+            start_app(app)
 
         run_id = "run-ollama-gate"
         frames_dir = app._ha_path_to_local_fs(app.snapshot_ha_dir) / app.bundle_runs_subdir / run_id / app.captured_subdir

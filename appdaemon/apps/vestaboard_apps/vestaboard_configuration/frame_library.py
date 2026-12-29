@@ -97,57 +97,55 @@ class FrameLibrary:
     # ------------------------------------------------------------------
 
     def load(self) -> None:
-        """Load frames from the JSON file.
+        """Load frames from the JSON file, or from its backup when it is missing or damaged.
 
-        If the file does not exist and no backup exists, starts with an
-        empty library.  If loading fails, sets the save-poison flag to
-        prevent data loss from subsequent mutations.
+        Only when neither file exists does it start with an empty library.  When one is damaged and
+        the other does not help, it sets the save-poison flag to prevent data loss from subsequent
+        mutations.  Any other ``OSError`` goes up: then the share does not answer, which says nothing
+        about the files, and until a later ``load()`` works nothing is saved.
         """
-        # Try loading the primary file
-        if os.path.exists(self._path):
-            if self._try_load_from(self._path):
-                self._save_poisoned = False
-                return
-
-        # Primary missing or failed — try the backup
+        self._save_poisoned = True
         bak_path = self._path + ".bak"
-        if os.path.exists(bak_path):
-            self._log(
-                f"[FrameLibrary] primary file missing/corrupt — "
-                f"trying backup at {bak_path!r}"
-            )
-            if self._try_load_from(bak_path):
-                self._save_poisoned = False
-                # Restore the backup as the primary
-                try:
-                    shutil.copy2(bak_path, self._path)
-                    self._log("[FrameLibrary] restored primary from backup")
-                except Exception as exc:
-                    self._log(
-                        f"[FrameLibrary] WARNING: failed to restore backup: {exc}"
-                    )
-                return
-
-        # Neither file exists — genuinely new installation
-        if not os.path.exists(self._path):
-            self._log(
-                f"[FrameLibrary] no storage file found at {self._path!r} — "
-                "starting with empty library (new installation)"
-            )
-            os.makedirs(os.path.dirname(self._path), exist_ok=True)
-            self._frames = []
+        damaged = []
+        for path in (self._path, bak_path):
+            try:
+                self._frames = self._read(path)
+            except FileNotFoundError:
+                continue
+            except (ValueError, TypeError, KeyError) as exc:
+                self._log(f"[FrameLibrary] ERROR loading {path!r}: {exc}")
+                damaged.append(path)
+                continue
+            if path == bak_path:
+                self._restore_backup(damaged=self._path in damaged)
             self._save_poisoned = False
-            self.save()
             return
 
-        # File exists but failed to parse and no backup — poison saves
-        self._log(
-            f"[FrameLibrary] CRITICAL: failed to load {self._path!r} and "
-            f"no backup available — saves are BLOCKED to prevent data loss. "
-            f"Manually inspect the file."
-        )
         self._frames = []
-        self._save_poisoned = True
+        if damaged:
+            self._log(
+                f"[FrameLibrary] CRITICAL: failed to load {self._path!r} and "
+                f"no backup available — saves are BLOCKED to prevent data loss. "
+                f"Manually inspect the file."
+            )
+            return
+
+        # Neither file exists — genuinely new installation
+        self._log(
+            f"[FrameLibrary] no storage file found at {self._path!r} — "
+            "starting with empty library (new installation)"
+        )
+        self._save_poisoned = False
+        self.save()
+
+    def _restore_backup(self, damaged: bool) -> None:
+        """Make the backup the primary again. A damaged primary may hold newer frames, so it is kept aside."""
+        self._log("[FrameLibrary] primary file missing/corrupt — restoring it from the backup")
+        if damaged:
+            shutil.copy2(self._path, self._path + ".damaged")
+        temporary = self._path + ".tmp"
+        shutil.copy2(self._path + ".bak", temporary)
+        os.replace(temporary, self._path)
 
     def refresh(self) -> bool:
         """Read the file again, for an app that only shows frames.
@@ -161,20 +159,22 @@ class FrameLibrary:
     def _try_load_from(self, path: str) -> bool:
         """Attempt to load frames from a file. Returns True on success."""
         try:
-            with open(path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-            if not isinstance(data, list):
-                raise TypeError(f"expected a list of frames, not {type(data).__name__}")
-            self._frames = [LibraryFrame(**item) for item in data]
-            self._log(
-                f"[FrameLibrary] loaded {len(self._frames)} frame(s) from {path!r}"
-            )
+            self._frames = self._read(path)
             return True
         except (ValueError, TypeError, KeyError, OSError) as exc:
             self._log(
                 f"[FrameLibrary] ERROR loading {path!r}: {exc}"
             )
             return False
+
+    def _read(self, path: str) -> list[LibraryFrame]:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, list):
+            raise TypeError(f"expected a list of frames, not {type(data).__name__}")
+        frames = [LibraryFrame(**item) for item in data]
+        self._log(f"[FrameLibrary] loaded {len(frames)} frame(s) from {path!r}")
+        return frames
 
     def save(self) -> None:
         """Atomically write the current frame list to disk.

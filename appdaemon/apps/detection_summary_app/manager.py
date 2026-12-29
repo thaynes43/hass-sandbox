@@ -79,6 +79,7 @@ try:
         ImageProviderName,
     )
     from providers.ha_provisioner import HAProvisioner
+    from providers.late_start import LateStart
     from providers.secrets import resolve_arg_secret
 except Exception:  # pragma: no cover
     import sys
@@ -100,6 +101,7 @@ except Exception:  # pragma: no cover
         ImageProviderName,
     )
     from providers.ha_provisioner import HAProvisioner  # type: ignore
+    from providers.late_start import LateStart  # type: ignore
     from providers.secrets import resolve_arg_secret  # type: ignore
 
 
@@ -444,11 +446,6 @@ class DetectionSummary(hass.Hass):
                     level="INFO",
                 )
 
-        # ensure directories exist on shared mount
-        base = self._ha_path_to_local_fs(self.snapshot_ha_dir)
-        (base).mkdir(parents=True, exist_ok=True)
-        (base / self.bundle_runs_subdir).mkdir(parents=True, exist_ok=True)
-
         self.log(
             f"DetectionSummary[{self.bundle_key}]: trigger={self.trigger_entity_id} -> {self.trigger_to}, "
             f"camera={self.camera_entity_id}, base={self.snapshot_ha_dir}, "
@@ -456,8 +453,14 @@ class DetectionSummary(hass.Hass):
             level="INFO",
         )
 
-        # Schedule async startup: provisions HA entities then wires all listeners.
-        self.run_in(self._async_startup_wrapper, 0)
+        # The async startup provisions HA entities, then wires the trigger. A motion from before that is not
+        # made up for: the camera would show what is there now, not what moved.
+        self._late = LateStart(self)
+        self._late.when_read(self._make_folders, startup=self._async_startup)
+
+    def _make_folders(self) -> None:
+        base = self._ha_path_to_local_fs(self.snapshot_ha_dir)
+        (base / self.bundle_runs_subdir).mkdir(parents=True, exist_ok=True)
 
     def _ha_path_to_local_fs(self, ha_path: str) -> Path:
         remainder = _strip_posix_prefix(ha_path, "/media")
@@ -524,9 +527,6 @@ class DetectionSummary(hass.Hass):
             )
 
     # --- async startup --------------------------------------------------
-
-    def _async_startup_wrapper(self, kwargs) -> None:
-        self.create_task(self._async_startup())
 
     async def _async_startup(self) -> None:
         await self._provision_entities()

@@ -26,6 +26,7 @@ from providers.ha_provisioner.local_file_check import (
     STATUS_UNREACHABLE,
     local_file_status,
 )
+from providers.late_start import LateStart, read_saved, write_saved
 from providers.secrets import resolve_arg_secret
 
 
@@ -176,8 +177,7 @@ class PhotoFrameViewerApp(hass.Hass):
 
         # Internal state (replaces input_boolean and input_number helpers)
         self._paused: bool = False
-        self._interval: float = self._load_interval(float(cfg.get("default_interval_s", 10)))
-        self.pause_auto_resume_s = self._load_pause_auto_resume(self.pause_auto_resume_s)
+        self._default_interval_s: float = float(cfg.get("default_interval_s", 10))
         self._cache_bust: str = "0"
         self._pause_auto_resume_handle: Optional[Any] = None
         self._pause_auto_resume_deadline: Optional[float] = None
@@ -186,7 +186,7 @@ class PhotoFrameViewerApp(hass.Hass):
         # when the viewer *actually* swaps to a new generation, not when the
         # fetcher finishes downloading (which races ahead of the viewer).
         # Recovered from sensor (primary) or state file (backup) on startup.
-        self._displaying_filter_name: str = self._load_displaying_filter_name()
+        self._displaying_filter_name: str = ""
 
         # Slideshow timer
         self._timer_handle: Optional[Any] = None
@@ -303,6 +303,28 @@ class PhotoFrameViewerApp(hass.Hass):
                 level="WARNING",
             )
 
+        # Both wait until the saved settings are there. What the card asked for meanwhile is saved
+        # however late; a turn of the pictures is not made up for.
+        self._late = LateStart(self)
+
+        # React to fetcher batch-ready events for faster detection.
+        self.listen_event(self._late.holds(self._on_batch_ready), "immich_fetcher_batch_ready")
+
+        # Relay command listener — card sends commands via script that fires this event.
+        self.listen_event(
+            self._late.holds(self._on_command, settings={"set_interval", "set_pause_auto_resume"}),
+            self._command_event,
+        )
+
+        self._late.when_read(self._read_runtime_state, self._use_runtime_state, self._async_startup)
+
+    def _use_runtime_state(self, saved: dict[str, Any]) -> None:
+        """Go on with the saved settings, in the app's own thread: from here on it reads the photo folder."""
+        self._saved = saved
+        self._interval: float = self._load_interval(self._default_interval_s)
+        self.pause_auto_resume_s = self._load_pause_auto_resume(self.pause_auto_resume_s)
+        self._displaying_filter_name = self._load_displaying_filter_name()
+
         # Recover generation counter from previously published virtual sensor
         self._recover_gen_from_sensor()
 
@@ -340,15 +362,6 @@ class PhotoFrameViewerApp(hass.Hass):
             self.datetime(),
             self.source_poll_interval_s,
         )
-
-        # React to fetcher batch-ready events for faster detection.
-        self.listen_event(self._on_batch_ready, "immich_fetcher_batch_ready")
-
-        # Relay command listener — card sends commands via script that fires this event.
-        self.listen_event(self._on_command, self._command_event)
-
-        # Async startup: provision entities, then publish initial sensor state.
-        self.run_in(self._on_startup, 0)
 
         # Kick off: always stage on startup to guarantee files exist on HA.
         # If we recovered a gen, populate the picker first so the dashboard
@@ -444,38 +457,31 @@ class PhotoFrameViewerApp(hass.Hass):
     # Interval persistence
     # ------------------------------------------------------------------
 
-    def _load_runtime_state(self) -> dict[str, Any]:
-        """Load persisted runtime settings from state file."""
-        try:
-            state_path = Path(self._state_file)
-            if state_path.is_file():
-                data = json.loads(state_path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    return data
-        except Exception as exc:
-            self.log(
-                f"PhotoFrameViewerApp: failed to load runtime state: {exc}",
-                level="WARNING",
-            )
-        return {}
+    def _read_runtime_state(self) -> dict[str, Any]:
+        """The runtime settings from the state file; empty when none were saved yet."""
+
+        def parse(text: str) -> dict[str, Any]:
+            data = json.loads(text)
+            if not isinstance(data, dict):
+                raise TypeError(f"expected an object, not {type(data).__name__}")
+            return data
+
+        return read_saved(self._state_file, lambda text: self.log(text, level="ERROR"), parse) or {}
 
     def _load_interval(self, default: float) -> float:
         """Load persisted interval from state file, or return default."""
-        data = self._load_runtime_state()
-        val = _safe_float(data.get("interval_seconds", default), default)
+        val = _safe_float(self._saved.get("interval_seconds", default), default)
         if val > 0:
             return max(1.0, val)
         return max(1.0, default)
 
     def _load_pause_auto_resume(self, default: float) -> float:
         """Load persisted auto-resume seconds from state file, or return default."""
-        data = self._load_runtime_state()
-        return max(0.0, _safe_float(data.get("pause_auto_resume_s", default), default))
+        return max(0.0, _safe_float(self._saved.get("pause_auto_resume_s", default), default))
 
     def _load_displaying_filter_name(self) -> str:
         """Load persisted filter name from state file, or return empty string."""
-        data = self._load_runtime_state()
-        return str(data.get("displaying_filter_name", "") or "").strip()
+        return str(self._saved.get("displaying_filter_name", "") or "").strip()
 
     def _load_next_gen(self, default: int) -> int:
         """Load the persisted next generation id, or return *default*.
@@ -484,8 +490,7 @@ class PhotoFrameViewerApp(hass.Hass):
         back to *default* (the id recovered from the sensor) — honouring a
         corrupt value would poison the counter permanently.
         """
-        data = self._load_runtime_state()
-        raw = data.get("next_gen")
+        raw = self._saved.get("next_gen")
         if raw is None:
             return default
         try:
@@ -509,8 +514,8 @@ class PhotoFrameViewerApp(hass.Hass):
     def _save_runtime_state(self) -> None:
         """Persist runtime settings to state file."""
         try:
-            os.makedirs(self._state_dir, exist_ok=True)
-            Path(self._state_file).write_text(
+            write_saved(
+                self._state_file,
                 # The whole document is rebuilt from live fields on every save,
                 # so every writer (interval, auto-resume, filter name, the
                 # generation counter) preserves the others' values.
@@ -520,7 +525,6 @@ class PhotoFrameViewerApp(hass.Hass):
                     "displaying_filter_name": self._displaying_filter_name,
                     "next_gen": self._next_gen_counter,
                 }),
-                encoding="utf-8",
             )
             self.log(
                 "PhotoFrameViewerApp: runtime state persisted "
@@ -579,11 +583,8 @@ class PhotoFrameViewerApp(hass.Hass):
     # Startup + provisioning
     # ------------------------------------------------------------------
 
-    def _on_startup(self, kwargs: Any) -> None:
-        """Async startup work wrapped in run_in callback."""
-        self.create_task(self._async_startup())
-
     async def _async_startup(self) -> None:
+        """Provision entities, then publish initial sensor state."""
         await self._provision_entities()
         self._publish_sensor_state()
 

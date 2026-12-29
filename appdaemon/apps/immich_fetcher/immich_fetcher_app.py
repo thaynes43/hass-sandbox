@@ -29,6 +29,7 @@ import hassapi as hass
 
 from immich_fetcher.models import FetcherConfig
 from providers.file_worker import FileWorker, StorageStuck
+from providers.late_start import LateStart, read_saved
 from providers.photo_providers.immich_data_provider import ImmichDataProvider
 from providers.photo_providers.types import PhotoFilter, PhotoProvider
 from providers.secrets import resolve_arg_secret
@@ -81,8 +82,21 @@ class ImmichFetcherApp(hass.Hass):
         self._config_save_error: str = ""
         self._config_save_request_id: str = ""
 
-        # Load config (persisted file takes precedence over apps.yaml defaults)
-        self._config = self._load_config(args)
+        # Single event listener for all card commands (routed via relay script). A new config is saved
+        # however long the share was away. It is checked against the people and albums, so it waits for them too.
+        self._late = LateStart(self)
+        self.listen_event(self._late.holds(self._on_command, settings={"update_config"}), "immich_fetcher_command")
+
+        self._late.when_read(self._read_config, self._use_config, self._async_startup)
+
+    def _read_config(self) -> FetcherConfig:
+        """The persisted config, or the one from apps.yaml when none was saved yet."""
+        os.makedirs(self._output_dir, exist_ok=True)
+        os.makedirs(os.path.dirname(self._config_file), exist_ok=True)
+        return self._load_config(self.args or {})
+
+    def _use_config(self, config: FetcherConfig) -> None:
+        self._config = config
 
         # Recover the filter index from the sensor so the fetcher card's
         # active indicator stays correct across restarts.
@@ -94,16 +108,6 @@ class ImmichFetcherApp(hass.Hass):
             f"interval={self._config.update_interval_minutes}m",
             level="INFO",
         )
-
-        # Ensure output directories exist
-        os.makedirs(self._output_dir, exist_ok=True)
-        os.makedirs(os.path.dirname(self._config_file), exist_ok=True)
-
-        # Startup: provision relay script, populate caches, publish sensor, schedule first fetch
-        self.run_in(self._on_startup, 0)
-
-        # Single event listener for all card commands (routed via relay script)
-        self.listen_event(self._on_command, "immich_fetcher_command")
 
     # ------------------------------------------------------------------
     # Recovery
@@ -152,25 +156,16 @@ class ImmichFetcherApp(hass.Hass):
 
     def _load_config(self, args: dict) -> FetcherConfig:
         """Load config from persisted JSON, falling back to apps.yaml defaults."""
-        cfg_path = Path(self._config_file)
-        if cfg_path.is_file():
-            try:
-                raw = json.loads(cfg_path.read_text(encoding="utf-8"))
-                cfg = FetcherConfig.from_dict(raw)
-                cfg.validate()
-                self.log(
-                    f"Loaded config from {self._config_file} "
-                    f"({len(cfg.filters)} filters)",
-                    level="INFO",
-                )
-                return cfg
-            except Exception as exc:
-                self.log(
-                    f"Failed to load config from {self._config_file}: {exc}; "
-                    "falling back to apps.yaml defaults",
-                    level="WARNING",
-                )
 
+        def parse(text: str) -> FetcherConfig:
+            config = FetcherConfig.from_dict(json.loads(text))
+            config.validate()
+            return config
+
+        cfg = read_saved(self._config_file, lambda text: self.log(text, level="ERROR"), parse)
+        if cfg is not None:
+            self.log(f"Loaded config from {self._config_file} ({len(cfg.filters)} filters)", level="INFO")
+            return cfg
         return self._config_from_args(args)
 
     def _config_from_args(self, args: dict) -> FetcherConfig:
@@ -216,11 +211,8 @@ class ImmichFetcherApp(hass.Hass):
     # Startup
     # ------------------------------------------------------------------
 
-    def _on_startup(self, kwargs: Any) -> None:
-        """Async startup work wrapped in run_in callback."""
-        self.create_task(self._async_startup())
-
     async def _async_startup(self) -> None:
+        """Provision the relay script, fill the caches, publish the sensor and schedule the first fetch."""
         # Auto-provision the relay script for card-to-AppDaemon communication
         await self._provision_relay()
 

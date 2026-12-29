@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any, Dict, List
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from conftest import start_app
+
 import pytest
 
 
@@ -124,8 +126,8 @@ def _initialize(app: DetectionSummary) -> MagicMock:
     prov = _provisioner_double()
     with patch("detection_summary_app.manager.HAProvisioner", return_value=prov):
         with patch("providers.secrets.resolve_secret", return_value="test-key"):
-            app.initialize()
-            app._async_startup_wrapper({})
+            start_app(app)
+            app.create_task(app._async_startup())
     return prov
 
 
@@ -288,7 +290,7 @@ def test_image_workflow_is_ignored_for_a_non_comfyui_provider() -> None:
 def test_startup_capability_check_still_rejects_a_non_image_provider() -> None:
     app = _make_app(_args(ai_provider_conf={"provider": "ollama", "base_url": "http://x"}))
     with pytest.raises(ValueError) as exc_info:
-        app.initialize()
+        start_app(app)
     assert "image generation" in str(exc_info.value).lower()
 
 

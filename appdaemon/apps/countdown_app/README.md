@@ -11,6 +11,8 @@ AppDaemon app that manages multiple countdowns with AI-generated background imag
 5. A periodic timer (default 60s) refreshes countdown text values so the display stays current. A second timer (default 15s) rotates the active countdown index.
 6. Countdowns show "NOW" for 24 hours after the target datetime, then automatically hide from rotation (but remain in the config card for editing or deletion).
 
+When `/media` does not answer at a restart of AppDaemon, the app logs one warning, waits, and starts by itself with the saved countdowns when it answers. Changes made in the card in that time (save, delete, style, rotation time) are carried out afterwards. A picture is generated, and another countdown shown, only when the request is younger than two minutes. A state file that cannot be understood is kept as `countdowns.json.damaged` before the app starts with an empty list.
+
 ## Architecture
 
 ```

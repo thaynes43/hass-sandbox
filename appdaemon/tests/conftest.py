@@ -21,10 +21,12 @@ Keep the fixture. It is what makes the ``filterwarnings`` gate in
 
 import asyncio
 import builtins
+import errno
 import gc
 import inspect
 import io
 import os
+import sys
 import threading
 from unittest.mock import DEFAULT, MagicMock
 
@@ -102,27 +104,39 @@ class Share:
     It sees every file call below the folder, and which of them ran on an event loop.
     """
 
+    #: How long a call hangs. Longer than any test waits, so that none passes because the call gave up.
+    HANGS_S = 2.0
+
     def __init__(self, folder) -> None:
         self._folder = str(folder)
         self._answers = threading.Event()
         self._answers.set()
         self._only = ""
+        self._broken = 0
         self.calls: list[tuple[str, str]] = []
         self.on_the_loop: list[tuple[str, str]] = []
         self.waiting = 0
+        self.refused = 0
 
     def stops(self, only: str = "") -> None:
         """From now on every call waits, or every one with *only* in its path."""
         self._only = only
         self._answers.clear()
 
+    def fails(self, times: int = sys.maxsize) -> None:
+        """From now on the next *times* calls come back at once with an error."""
+        self._broken = times
+
     def answers(self) -> None:
+        self._broken = 0
         self._answers.set()
 
     def watch(self, name: str, call):
         def watched(path, *args, **kwargs):
-            if isinstance(path, (str, os.PathLike)) and os.fspath(path).startswith(self._folder):
+            if isinstance(path, (str, os.PathLike)) and os.fspath(path).startswith((self._folder, "/media/")):
                 self._seen(name, os.fspath(path))
+                if os.fspath(path).startswith("/media/"):
+                    raise FileNotFoundError(errno.ENOENT, "Not on this machine", os.fspath(path))
             return call(path, *args, **kwargs)
 
         return watched
@@ -135,10 +149,14 @@ class Share:
             pass
         else:
             self.on_the_loop.append((name, path))
+        if self._broken:
+            self._broken -= 1
+            self.refused += 1
+            raise OSError(errno.EIO, "Input/output error", path)
         if not self._answers.is_set() and self._only in path:
             self.waiting += 1
             # A real one never comes back. This one does, so code that waits on the loop fails and does not hang.
-            self._answers.wait(2)
+            self._answers.wait(self.HANGS_S)
             self.waiting -= 1
 
 
@@ -162,3 +180,44 @@ async def until(true) -> None:
             return
         await asyncio.sleep(0.005)
     raise AssertionError("it never came to that")
+
+
+def start_app(app) -> None:
+    """``app.initialize()``, then what the app does when its files have been read.
+
+    Only the steps of its ``LateStart`` run here, and not the async part of the start: a test that wants it
+    awaits ``app._async_startup()``. Whatever else the app hands to ``create_task`` or ``run_in`` goes to the
+    doubles of the test.
+    """
+    create_task, run_in = app.create_task, app.run_in
+    reading, steps = [], []
+    app.create_task = reading.append
+    try:
+        app.initialize()
+    finally:
+        app.create_task = create_task
+    late = app._late
+
+    def note(callback, delay, *args, **kwargs):
+        if getattr(callback, "__self__", None) is late:
+            return steps.append(callback)
+        return run_in(callback, delay, *args, **kwargs)
+
+    def skip(coroutine, *args, **kwargs):
+        if coroutine.__qualname__ != "LateStart._start_up":
+            return create_task(coroutine, *args, **kwargs)
+        coroutine.close()
+        steps.append(late._release)
+
+    app.run_in, app.create_task = note, skip
+    try:
+        for wait in reading:
+            # In a thread, because an async test has a loop already.
+            thread = threading.Thread(target=asyncio.run, args=(wait,))
+            thread.start()
+            thread.join()
+        for step in steps:
+            step({})
+    finally:
+        app.run_in, app.create_task = run_in, create_task
+    assert late._state == "runs", app.log.call_args

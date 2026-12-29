@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
+from conftest import start_app
+
 # Mock hassapi before importing the app
 mock_hass = MagicMock()
 mock_hass.Hass = type("_MockHass", (), {"__init__": lambda self, *a, **kw: None})
@@ -161,7 +163,7 @@ def _replace_source_files(source_dir: str, new_filenames: list[str]) -> None:
 class TestInitializeRecovery:
     def test_parses_gen_from_existing_url(self):
         app = _make_app(current_url="/local/photo-frame/live/5/IMG_001.jpg")
-        app.initialize()
+        start_app(app)
         assert app._current_gen_id == "5"
         assert app._next_gen_counter == 7  # gen=5 recovered → next=6 → force re-stage uses 6 → next=7
         stage_calls = _service_calls(app, "shell_command/photo_frame_stage_gen")
@@ -169,21 +171,21 @@ class TestInitializeRecovery:
 
     def test_first_run_stages_gen_1(self):
         app = _make_app(current_url="")
-        app.initialize()
+        start_app(app)
         stage_calls = _service_calls(app, "shell_command/photo_frame_stage_gen")
         assert len(stage_calls) == 1
         assert stage_calls[0].kwargs["gen_id"] == "1"
 
     def test_first_run_with_old_style_url(self):
         app = _make_app(current_url="/local/immich-album/pic.jpg")
-        app.initialize()
+        start_app(app)
         assert app._current_gen_id is None
         stage_calls = _service_calls(app, "shell_command/photo_frame_stage_gen")
         assert len(stage_calls) == 1
 
     def test_registers_batch_ready_listener(self):
         app = _make_app(current_url="")
-        app.initialize()
+        start_app(app)
         event_names = [c.args[1] for c in app.listen_event.call_args_list]
         assert "immich_fetcher_batch_ready" in event_names
 
@@ -197,7 +199,7 @@ class TestPendingSwap:
             picker_value="IMG_001.jpg",
             picker_options=["IMG_001.jpg", "IMG_002.jpg", "IMG_003.jpg"],
         )
-        app.initialize()
+        start_app(app)
         # Complete the init staging that initialize() triggers (force re-stage)
         app._on_stage_settled({})
         app.call_service.reset_mock()
@@ -260,7 +262,7 @@ class TestPendingSwap:
             picker_value="IMG_001.jpg",
             picker_options=["IMG_001.jpg"],
         )
-        app.initialize()
+        start_app(app)
         app._paused = True  # Pause after initialize() to avoid reset
         app._on_stage_settled({})
         app.call_service.reset_mock()
@@ -284,7 +286,7 @@ class TestPendingSwap:
             picker_value="IMG_001.jpg",
             picker_options=["IMG_001.jpg", "IMG_002.jpg"],
         )
-        app.initialize()
+        start_app(app)
         app._paused = True  # Pause after initialize() to avoid reset
         app._on_stage_settled({})
         url_after_init = app._last_published_local_url
@@ -629,7 +631,7 @@ class TestPollPendingFingerprintRace:
             picker_value="IMG_001.jpg",
             picker_options=["IMG_001.jpg", "IMG_002.jpg", "IMG_003.jpg"],
         )
-        app.initialize()
+        start_app(app)
         app._on_stage_settled({})
         app.call_service.reset_mock()
         app.log.reset_mock()
@@ -723,7 +725,7 @@ class TestFilterNameRecovery:
             current_url="/local/photo-frame/live/10/IMG_001.jpg",
             sensor_attrs={"displaying_filter_name": "Hampton Beach"},
         )
-        app.initialize()
+        start_app(app)
         assert app._displaying_filter_name == "Hampton Beach"
 
     def test_recovers_empty_filter_gracefully(self):
@@ -732,7 +734,7 @@ class TestFilterNameRecovery:
             current_url="/local/photo-frame/live/10/IMG_001.jpg",
             sensor_attrs={},
         )
-        app.initialize()
+        start_app(app)
         # Should be empty (no filter to recover) — not crash
         assert app._displaying_filter_name == ""
 
@@ -743,7 +745,7 @@ class TestFilterNameRecovery:
             current_url="/local/photo-frame/live/10/IMG_001.jpg",
             sensor_attrs={"displaying_filter_name": "Robot"},
         )
-        app.initialize()
+        start_app(app)
         assert app._displaying_filter_name == "Robot"
 
         # Startup forces a re-stage. Settle produces a pending gen with
@@ -763,7 +765,7 @@ class TestFilterNameRecovery:
             current_url="/local/photo-frame/live/3/IMG_001.jpg",
             sensor_attrs={"displaying_filter_name": ""},
         )
-        app.initialize()
+        start_app(app)
         # Let the startup re-stage finish first.  Until it does, the staging
         # latch is held and a batch_ready cannot stage anything — and the
         # in-flight generation predates the "Theme Park" files, so it must not
@@ -806,7 +808,7 @@ class TestFilterNameRecovery:
             current_url="",  # No sensor to recover gen from
             extra_args={"state_dir": td},
         )
-        app.initialize()
+        start_app(app)
         assert app._displaying_filter_name == "Florida"
 
 
@@ -824,7 +826,7 @@ class TestInstanceOwnership:
             picker_value="IMG_001.jpg",
             picker_options=["IMG_001.jpg", "IMG_002.jpg", "IMG_003.jpg"],
         )
-        app1.initialize()
+        start_app(app1)
         assert app1._is_active_owner() is True
 
         # Simulate an AppDaemon reload: brand-new instance, same prefix.
@@ -832,7 +834,7 @@ class TestInstanceOwnership:
             picker_value="IMG_001.jpg",
             picker_options=["IMG_001.jpg", "IMG_002.jpg", "IMG_003.jpg"],
         )
-        app2.initialize()
+        start_app(app2)
 
         assert app2._instance_seq > app1._instance_seq
         assert app2._is_active_owner() is True
@@ -844,13 +846,13 @@ class TestInstanceOwnership:
             picker_value="IMG_002.jpg",
             picker_options=["IMG_001.jpg", "IMG_002.jpg", "IMG_003.jpg"],
         )
-        app1.initialize()
+        start_app(app1)
         # New instance takes over ownership (the reload).
         app2 = _make_app(
             picker_value="IMG_002.jpg",
             picker_options=["IMG_001.jpg", "IMG_002.jpg", "IMG_003.jpg"],
         )
-        app2.initialize()
+        start_app(app2)
 
         # Isolate the stale tick.
         app1.call_service.reset_mock()
@@ -880,7 +882,7 @@ class TestInstanceOwnership:
             picker_value="IMG_002.jpg",
             picker_options=["IMG_001.jpg", "IMG_002.jpg", "IMG_003.jpg"],
         )
-        app.initialize()
+        start_app(app)
         app._pending_gen_id = None  # ensure the normal advance path
         app.call_service.reset_mock()
 
@@ -894,16 +896,16 @@ class TestInstanceOwnership:
 
     def test_distinct_prefixes_are_both_owners(self):
         app_a = _make_app(extra_args={"entity_prefix": "display_a"})
-        app_a.initialize()
+        start_app(app_a)
         app_b = _make_app(extra_args={"entity_prefix": "display_b"})
-        app_b.initialize()
+        start_app(app_b)
         # Different prefixes => independent displays => both remain owners.
         assert app_a._is_active_owner() is True
         assert app_b._is_active_owner() is True
 
     def test_terminate_cancels_timers(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._timer_handle = "t1"
         app._poll_handle = "p1"
         app.timer_running = MagicMock(return_value=True)

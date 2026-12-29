@@ -13,12 +13,15 @@ Periodically fetches photos from an [Immich](https://immich.app/) photo library 
 
 `output_dir` is on a network share. Photos are written outside AppDaemon's event loop, for two minutes at the most. When the share does not answer by then, the app logs one warning, publishes the status `error` and keeps the filter's turn. No other fetch starts until that write has come back. The first fetch after that works as usual. If the share stops after the last photo is written, while they replace the old ones, the new photos still appear when it answers, but `immich_fetcher_batch_ready` comes only with the next fetch.
 
+When the share does not answer at a restart of AppDaemon, the app logs one warning, waits, and starts by itself with the saved config when it answers. Until then it publishes no sensor. A config saved from the card in that time is stored afterwards. A "fetch now" or a switch to another filter is carried out only when it is younger than two minutes. A config file that is there and cannot be understood is kept as `config.json.damaged`, and the app starts with the defaults from `apps.yaml`.
+
 ## Dependencies
 
 - `providers.photo_providers.ImmichDataProvider` — photo source abstraction
 - `providers.ha_provisioner.HAProvisioner` — HA entity provisioning
 - `providers.secrets.resolve_secret()` — credential resolution
 - `providers.file_worker.FileWorker` — writes the photos off AppDaemon's event loop, with a time limit
+- `providers.late_start.LateStart` — reads the saved config without holding up the other apps
 
 ## Self-provisioned entities
 

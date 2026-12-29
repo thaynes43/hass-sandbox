@@ -55,8 +55,10 @@ class AiStore:
             self._data = data
         except FileNotFoundError:
             return
+        except OSError:
+            raise  # the share does not answer yet, so whoever opens the store tries again
         except Exception as exc:
-            # Never write over ideas that only could not be read.
+            # Never write over ideas that somebody can still repair.
             self._writable = False
             self._log(f"Cannot read {self._path}, so nothing is saved until it is repaired: {exc!r}", "ERROR")
 

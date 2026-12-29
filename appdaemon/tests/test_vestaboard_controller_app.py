@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
+from conftest import start_app
+
 import pytest
 
 # Mock hassapi before importing the app
@@ -173,7 +175,7 @@ def _make_mock_automation(
 def _setup_app_with_queue() -> VestaboardControllerApp:
     """Create app with initialize() called and _registered_automations ready."""
     app = _make_app()
-    app.initialize()
+    start_app(app)
     app._queue = FrameQueue(log_fn=app.log)
     app._registered_automations = {}
     app._last_write_ok = None
@@ -263,25 +265,20 @@ class TestRemoteAutomationProxy:
 # ---------------------------------------------------------------------------
 
 class TestInitialization:
-    def test_initialize_schedules_async_startup(self):
-        app = _make_app()
-        app.initialize()
-        assert app.run_in.call_count == 1
-
     def test_initialize_sets_ip_and_key(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         assert app._vb_ip == "192.168.1.50"
         assert app._vb_api_key == "test-api-key-fake"
 
     def test_initialize_sets_tick_interval(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         assert app._tick_interval_s == 15
 
     def test_initialize_creates_registered_automations_dict(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         assert hasattr(app, "_registered_automations")
         assert isinstance(app._registered_automations, dict)
         assert len(app._registered_automations) == 0
@@ -298,7 +295,7 @@ class TestInitialization:
                 "vestaboard_ip": "",
                 "vestaboard_api_key": "",
             })
-            app.initialize()
+            start_app(app)
             assert app._vb_ip == "10.0.0.99"
             assert app._vb_api_key == "secret-key-env"
         finally:
@@ -329,7 +326,7 @@ class TestAsyncStartup:
 
     def test_async_startup_registers_event_listener(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         self._run_startup(app)
 
         assert app.listen_event.call_count >= 1
@@ -339,13 +336,13 @@ class TestAsyncStartup:
 
     def test_async_startup_registers_tick_timer(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         self._run_startup(app)
         assert app.run_every.call_count >= 1
 
     def test_async_startup_provisions_relay_script(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         mock_prov = MagicMock()
         mock_prov.ensure_script = AsyncMock(return_value=True)
@@ -365,7 +362,7 @@ class TestAsyncStartup:
 
     def test_async_startup_publishes_status(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         self._run_startup(app)
 
         app.set_state.assert_called()
@@ -374,7 +371,7 @@ class TestAsyncStartup:
 
     def test_async_startup_fires_ready_event(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         self._run_startup(app)
 
         app.fire_event.assert_called()
@@ -384,7 +381,7 @@ class TestAsyncStartup:
 
     def test_async_startup_skips_provisioning_without_ha_url(self):
         app = _make_app({"ha_url": "", "ha_token_env": ""})
-        app.initialize()
+        start_app(app)
 
         mock_client = MagicMock()
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -1002,8 +999,8 @@ class TestCommandRouting:
             {"command": "push_frame", "payload": json.dumps(payload)},
             {},
         )
-        # Board write is scheduled via run_in for thread safety
-        assert app.run_in.call_count >= 1
+        # The board write is scheduled, so no write holds up the commands
+        assert app.create_task.called
 
     def test_push_frame_missing_characters_logs_warning(self):
         app = self._setup_app()
@@ -1047,8 +1044,7 @@ class TestCommandRouting:
             {"command": "push_frame", "payload": payload},
             {},
         )
-        # Board write scheduled via run_in
-        assert app.run_in.call_count >= 1
+        assert app.create_task.called
 
     def test_malformed_payload_logs_warning(self):
         app = self._setup_app()
@@ -1292,7 +1288,7 @@ class TestFindAutomationByType:
 class TestTick:
     def _setup_app_for_tick(self) -> VestaboardControllerApp:
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._queue = FrameQueue(log_fn=app.log)
         app._registered_automations = {}
         app._last_write_ok = None
@@ -1345,7 +1341,7 @@ class TestTick:
 
     def test_tick_wrapper_calls_create_task(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._queue = FrameQueue(log_fn=app.log)
         app._registered_automations = {}
         app._last_write_ok = None
@@ -1361,7 +1357,7 @@ class TestTick:
 class TestStatusPublishing:
     def _setup_app(self) -> VestaboardControllerApp:
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._queue = FrameQueue(log_fn=app.log)
         app._registered_automations = {}
         app._last_write_ok = None
@@ -1622,7 +1618,7 @@ class TestStatusPublishing:
 class TestBoardWrite:
     def test_write_skipped_when_ip_not_configured(self):
         app = _make_app({"vestaboard_ip": "", "vestaboard_api_key": ""})
-        app.initialize()
+        start_app(app)
         app._sleep_enabled = False
         app._vb_ip = ""
         app._vb_api_key = ""
@@ -1635,7 +1631,7 @@ class TestBoardWrite:
 
     def test_write_calls_client(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._sleep_enabled = False
         app._vb_ip = "192.168.1.50"
         app._vb_api_key = "test-api-key-fake"
@@ -1657,7 +1653,7 @@ class TestBoardWrite:
 
     def test_write_sets_last_write_ok_false_on_failure(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._sleep_enabled = False
         app._vb_ip = "192.168.1.50"
         app._vb_api_key = "test-api-key-fake"
@@ -1810,7 +1806,7 @@ class TestJSONSerializedFrameData:
 
     def _setup_app(self) -> VestaboardControllerApp:
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._queue = FrameQueue(log_fn=app.log)
         app._registered_automations = {}
         app._last_write_ok = None
@@ -1866,12 +1862,12 @@ class TestSleepWindow:
         app = _make_app({
             "sleep_window": {"enabled": True, "start": start, "end": end},
         })
-        app.initialize()
+        start_app(app)
         return app
 
     def test_sleep_disabled_never_sleeping(self):
         app = _make_app({"sleep_window": {"enabled": False, "start": "01:00:00", "end": "07:00:00"}})
-        app.initialize()
+        start_app(app)
         assert app._sleep_enabled is False
         assert app._is_sleeping() is False
 

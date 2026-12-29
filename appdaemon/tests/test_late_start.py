@@ -1,0 +1,789 @@
+"""``/media`` that does not answer stops only the apps that need it, and only until it answers (OP1518).
+
+``House`` starts apps as AppDaemon does, with their configuration from ``apps-prod.yaml``. ``share`` is the folder
+that stops answering.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import json
+import sys
+import threading
+import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Callable, Optional
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+import yaml
+
+_ROOT = Path(__file__).resolve().parent.parent
+for _path in (str(_ROOT), str(_ROOT / "apps")):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+if "hassapi" not in sys.modules:
+    sys.modules["hassapi"] = MagicMock(Hass=type("_MockHass", (), {"__init__": lambda self, *a, **kw: None}))
+
+from calendar_from_schedule_app.sync_state import SyncState, load_sync_state, save_sync_state
+from providers.late_start import LateStart, read_saved
+from vestaboard_apps.vestaboard_configuration.frame_library import FrameLibrary, LibraryFrame
+
+GRID = [[0] * 22 for _ in range(6)]
+
+
+# ------------------------------------------------------------- AppDaemon
+
+
+class House:
+    """The start of AppDaemon 4.5.16: it waits for each ``initialize()``, and has no time limit for it.
+
+    Afterwards every app has one thread for its callbacks, and the coroutines of all share one event loop.
+    """
+
+    def __init__(self) -> None:
+        self.loop = asyncio.new_event_loop()
+        self.pool = ThreadPoolExecutor(10)  # threadpool_workers
+        self.apps: dict[str, Any] = {}
+        self.started: list[str] = []
+        self.states: dict[str, dict] = {}
+        self.services: list[tuple[str, dict]] = []
+        self.events: list[tuple[str, dict]] = []
+        self.timers: list[tuple[Any, Callable, dict]] = []
+        self.logs: list[tuple[str, str, str]] = []
+        self.watched: list[tuple[str, Any]] = []
+        self._listeners: dict[str, list] = defaultdict(list)
+        self._own: dict[str, ThreadPoolExecutor] = {}
+        threading.Thread(target=self.loop.run_forever, daemon=True).start()
+
+    def close(self) -> None:
+        async def cancel() -> None:
+            others = [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+            for task in others:
+                task.cancel()
+            await asyncio.gather(*others, return_exceptions=True)
+
+        for pool in (self.pool, *self._own.values()):
+            pool.shutdown()
+        asyncio.run_coroutine_threadsafe(cancel(), self.loop).result(5)
+        self.loop.call_soon_threadsafe(self.loop.stop)
+
+    def add(self, cls: type, name: str, args: dict, soon: float = 0) -> Any:
+        """An app that has not been started yet. What it wants to run within *soon* seconds runs at once."""
+        app = type(cls.__name__, (cls,), {"__init__": lambda self: None})()
+        self._own[name] = own = ThreadPoolExecutor(1)
+        self.apps[name] = app
+        app.name, app.args = name, args
+
+        def on_the_loop() -> bool:
+            try:
+                asyncio.get_running_loop()
+                return True
+            except RuntimeError:
+                return False
+
+        def answer(value: Any) -> Any:
+            if not on_the_loop():
+                return value
+            future = self.loop.create_future()
+            future.set_result(value)
+            return future
+
+        def in_turn(callback: Callable, *a: Any) -> None:
+            def carry_out() -> None:
+                try:
+                    callback(*a)
+                except Exception as exc:
+                    self.logs.append((name, "ERROR", f"{callback} failed: {exc!r}"))
+
+            own.submit(carry_out)
+
+        def run_in(callback: Callable, delay: float, *a: Any, **kw: Any) -> Any:
+            late = isinstance(getattr(callback, "__self__", None), LateStart)
+            if late or delay <= soon:
+                in_turn(callback, kw)
+            else:
+                self.timers.append((app, callback, kw))
+            return answer(f"timer {len(self.timers)}")
+
+        def timer(callback: Callable, *a: Any, **kw: Any) -> Any:
+            self.timers.append((app, callback, kw))
+            return answer(f"timer {len(self.timers)}")
+
+        def create_task(coroutine: Any, *a: Any, **kw: Any) -> Any:
+            if on_the_loop():
+                return self.loop.create_task(coroutine)
+            return asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+
+        def listen_event(callback: Callable, event: str, **kw: Any) -> str:
+            self._listeners[event].append(lambda data: in_turn(callback, event, dict(data), kw))
+            return event
+
+        def log(text: str, *a: Any, level: str = "INFO", **kw: Any) -> None:
+            self.logs.append((name, level, text % a if a else text))
+
+        def set_state(entity: str, state: Any = None, attributes: Optional[dict] = None, **kw: Any) -> Any:
+            self.states[entity] = {"state": state, "attributes": attributes or {}}
+            return answer(None)
+
+        def get_state(entity: Any = None, attribute: Any = None, **kw: Any) -> Any:
+            found = self.states.get(entity)
+            if found is None or attribute == "all":
+                return answer(found)
+            return answer(found["attributes"].get(attribute) if attribute else found["state"])
+
+        def call_service(service: str, **kw: Any) -> Any:
+            self.services.append((service, kw))
+            return answer(None)
+
+        app.run_in, app.create_task, app.listen_event, app.log = run_in, create_task, listen_event, log
+        app.run_every = app.run_daily = app.run_at = app.run_once = app.run_minutely = app.run_hourly = timer
+        app.set_state, app.get_state, app.call_service = set_state, get_state, call_service
+        app.fire_event = lambda event, **data: answer(self.fire(event, **data))
+        app.listen_state = lambda callback, entity=None, **kw: self.watched.append((name, entity)) or "a handle"
+        app.timer_running = lambda handle: False
+        app.datetime, app.date = datetime.now, date.today
+        app.cancel_timer = app.cancel_listen_event = app.cancel_listen_state = MagicMock()
+        app.register_service = app.get_app = app.error = MagicMock()
+        return app
+
+    def start(self, *names: str) -> None:
+        """Begin to start the apps, one after the other. ``started`` tells how far it has come."""
+
+        async def one_by_one() -> None:
+            for name in names or self.apps:
+                try:
+                    await self.loop.run_in_executor(self.pool, self.apps[name].initialize)
+                except Exception as exc:
+                    self.logs.append((name, "ERROR", f"initialize() failed: {exc!r}"))
+                self.started.append(name)
+
+        asyncio.run_coroutine_threadsafe(one_by_one(), self.loop)
+
+    def fire(self, event: str, **data: Any) -> None:
+        self.events.append((event, data))
+        for listener in self._listeners[event]:
+            listener(data)
+
+    def command(self, event: str, command: str, **payload: Any) -> None:
+        self.fire(event, command=command, payload=json.dumps(payload))
+
+    def told(self, name: str, *levels: str) -> list[str]:
+        return [text for app, level, text in self.logs if app == name and level in levels]
+
+    def turn_over(self, name: str) -> None:
+        """Wait until the app has done what it was given so far."""
+        self._own[name].submit(lambda: None).result(5)
+
+
+def wait_for(true: Callable[[], Any], seconds: float = 8.0) -> None:
+    end = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < end, "it never came to that"
+        threading.Event().wait(0.002)
+
+
+class Neighbour:
+    """An app that needs no file. It is started last."""
+
+    def initialize(self) -> None:
+        self.heard: list[str] = []
+        self.listen_event(lambda event, data, kwargs: self.heard.append(event), "a_door_opened")
+
+
+@pytest.fixture
+def house(share, monkeypatch):
+    share.HANGS_S = 30.0
+    monkeypatch.setattr(LateStart, "ANSWER_S", 0.2)
+    monkeypatch.setattr(LateStart, "PAUSES_S", (0.01,))
+    made = House()
+    yield made
+    share.answers()
+    made.close()
+
+
+# ----------------------------------------------- the apps, as they are installed
+
+
+class _Loader(yaml.SafeLoader):
+    pass
+
+
+_Loader.add_multi_constructor("!", lambda loader, tag, node: "x")
+PROD = yaml.load((_ROOT / "apps" / "apps-prod.yaml").read_text(encoding="utf-8"), _Loader)
+
+
+def _here(entry: dict, folder: Path) -> dict:
+    """The configuration with *folder* in place of ``/media``."""
+
+    def moved(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: moved(part) for key, part in value.items()}
+        if isinstance(value, list):
+            return [moved(part) for part in value]
+        return str(folder) + value[len("/media"):] if isinstance(value, str) and value.startswith("/media") else value
+
+    return {key: value for key, value in moved(entry).items() if key != "media_fs_root_env"} | {"media_fs_root": str(folder)}
+
+
+def _class_of(entry: dict) -> type:
+    return getattr(importlib.import_module(entry["module"]), entry["class"])
+
+
+def _secrets(entry: Any, monkeypatch) -> None:
+    for key, value in entry.items() if isinstance(entry, dict) else ():
+        if key.endswith("_env") and isinstance(value, str):
+            monkeypatch.setenv(value, "http://192.0.2.1" if "url" in key.lower() else "x")
+        for part in value if isinstance(value, list) else [value]:
+            _secrets(part, monkeypatch)
+
+
+def _entry_of(cls: str) -> str:
+    return next(name for name, entry in PROD.items() if entry["class"] == cls)
+
+
+class Case:
+    """One app that needs a file: what is saved, and how to see that the app works with it."""
+
+    entry: str  # in apps-prod.yaml
+    file = ""  # below the media folder
+    saved: Any = None
+    soon = 0
+
+    def __init__(self, house: House, folder: Path, monkeypatch) -> None:
+        self.house, self.path = house, folder / self.file
+        entry = PROD[self.entry]
+        _secrets(entry, monkeypatch)
+        args = _here(entry, folder)
+        # Without them nothing is asked of Home Assistant.
+        args.pop("ha_url_env", None), args.pop("ha_token_env", None)
+        self.prepare(args, monkeypatch)
+        self.app = house.add(_class_of(entry), self.entry, args, self.soon)
+
+    def prepare(self, args: dict, monkeypatch) -> None:
+        pass
+
+    def save(self) -> None:
+        if self.file:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(self.text(), encoding="utf-8")
+
+    def text(self) -> str:
+        return json.dumps(self.saved)
+
+    def works(self) -> bool:
+        """With what is saved."""
+        raise NotImplementedError
+
+    def begins(self) -> bool:
+        """Also without anything saved."""
+        return self.app._late._state == "runs"
+
+    def says_it_waits(self) -> list[str]:
+        return [text for text in self.house.told(self.entry, "WARNING") if "It waits" in text]
+
+    def attributes(self, entity: str) -> dict:
+        return self.house.states.get(entity, {}).get("attributes", {})
+
+    def fired(self, event: str) -> list[dict]:
+        return [data for name, data in self.house.events if name == event]
+
+
+class Photos(Case):
+    entry = _entry_of("ImmichFetcherApp")
+    file = "immich-fetcher/config.json"
+    saved = {"filters": [{"name": "Saved", "selection": "all_photos"}], "num_photos": 7, "update_interval_minutes": 45}
+
+    def prepare(self, args: dict, monkeypatch) -> None:
+        monkeypatch.setattr(_class_of(args), "_refresh_caches_if_stale", AsyncMock())
+
+    def works(self) -> bool:
+        attributes = self.attributes("sensor.immich_fetcher_status")
+        return attributes.get("num_photos") == 7 and [f["name"] for f in json.loads(attributes["filters"])] == ["Saved"]
+
+
+class PhotoFrame(Case):
+    entry = _entry_of("PhotoFrameViewerApp")
+    saved = {"interval_seconds": 42.0, "pause_auto_resume_s": 7.0, "displaying_filter_name": "Saved", "next_gen": 12}
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.file = "photo-frame-viewer/state.json"
+        self.path = Path(self.app.args["state_dir"]) / "state.json"
+
+    def prepare(self, args: dict, monkeypatch) -> None:
+        args["state_dir"] = str(self.path.parent / "photo-frame-viewer")
+        args["entity_prefix"] = "frame"
+
+    def works(self) -> bool:
+        attributes = self.attributes("sensor.frame_photo_frame_status")
+        return (attributes.get("interval_seconds"), attributes.get("displaying_filter_name")) == (42.0, "Saved")
+
+
+class Countdown(Case):
+    entry = _entry_of("CountdownApp")
+    file = "countdown-app/countdowns.json"
+    saved = {"countdowns": [{"id": "c1", "name": "Saved", "target_datetime": "2199-01-01T00:00:00"}],
+             "active_index": 0, "rotation_interval_s": 33}
+
+    def works(self) -> bool:
+        attributes = self.attributes("sensor.countdown_status")
+        return attributes.get("rotation_interval_s") == 33 and [c["id"] for c in attributes["countdowns"]] == ["c1"]
+
+
+class Films(Case):
+    entry = _entry_of("MediaDashboardApp")
+    file = "media-dashboard/preferences.json"
+    saved = {"hidden": ["a"], "liked": ["b"], "hidden_at": {"a": "2199-01-01T00:00:00"}, "liked_at": {"b": "2199-01-01T00:00:00"}}
+
+    def prepare(self, args: dict, monkeypatch) -> None:
+        monkeypatch.setattr(_class_of(args), "_refresh_all", AsyncMock())
+
+    def works(self) -> bool:
+        return self.app._preferences["liked"] == ["b"] and any(app is self.app for app, _, _ in self.house.timers)
+
+
+class Notices(Case):
+    entry = _entry_of("DashboardNotify")
+
+    def works(self) -> bool:
+        return "sensor.dashboard_notify_status" in self.house.states
+
+
+class Detection(Case):
+    entry = _entry_of("DetectionSummary")
+
+    def works(self) -> bool:
+        return (self.entry, self.app.trigger_entity_id) in self.house.watched
+
+
+class DetectionViewer(Case):
+    entry = _entry_of("DetectionSummaryViewer")
+
+    def works(self) -> bool:
+        return (self.entry, self.app.run_picker_entity_id) in self.house.watched
+
+
+class Board(Case):
+    entry = _entry_of("VestaboardControllerApp")
+    saved = {"clock": {"enabled": False, "ttl_minutes": 9}}
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.file = "config"
+        self.path = Path(self.app.args["automation_config_path"])
+        for name in ("_read_board_state", "_write_to_board"):
+            setattr(self.app, name, AsyncMock(return_value=True))
+
+    def text(self) -> str:
+        return yaml.dump(self.saved)
+
+    def works(self) -> bool:
+        """The clock registers, and gets its saved settings back. The file does not get the clock's defaults."""
+        if not self.fired("vestaboard_controller_ready"):
+            return False
+        if not self.fired("vb_auto_config"):
+            self.house.command("vestaboard_controller_command", "register_automation", automation_id="clock",
+                               automation_type="clock", DEFAULT_UI_CONFIG={"enabled": True, "ttl_minutes": 5})
+            self.house.turn_over(self.entry)
+        return self.fired("vb_auto_config")[-1]["config"] == self.saved["clock"]
+
+
+class BoardLibrary(Case):
+    entry = _entry_of("VestaboardConfigurationApp")
+    file = "vestaboard/frame-library.json"
+    saved = [{"frame_id": "f1", "characters": GRID, "creator": "x", "created_at": 1.0, "rating": 3, "name": "Saved",
+              "category": "message", "template": None, "refresh_interval_minutes": None}]
+
+    def works(self) -> bool:
+        library = self.attributes("sensor.vestaboard_configuration_status").get("library")
+        return library is not None and "Saved" in str(library) and "Hello World" not in str(library)
+
+
+class Ai(Case):
+    entry = _entry_of("AiMessageGeneratorApp")
+    saved = {"ideas": [{"text": "Saved", "by_itself": True}]}
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.file = "state"
+        self.path = Path(self.app.args["ai_state_path"])
+
+    def works(self) -> bool:
+        desks = [json.loads(data["payload"]) for data in self.fired("vestaboard_controller_command")
+                 if data["command"] == "ai_desk"]
+        return bool(desks) and [idea["text"] for idea in desks[-1]["ideas"]] == ["Saved"]
+
+
+class AiPictures(Ai):
+    entry = _entry_of("AiArtGeneratorApp")
+
+
+class Plan(Case):
+    """Its file is written by hand, so what must survive is what it remembers of the calendar."""
+
+    entry = _entry_of("CalendarScheduleApp")
+    soon = 2
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.file = "plan"
+        self.path = Path(self.app.args["schedule_dir"]) / self.app.args["schedule_file"]
+        self.house.states[self.app.args["calendar_entity_id"]] = {"state": "off", "attributes": {}}
+
+    def prepare(self, args: dict, monkeypatch) -> None:
+        args.update(ha_url="http://ha.test", ha_token_env="TOKEN")
+        monkeypatch.setenv("TOKEN", "x")
+        client = MagicMock(__aenter__=AsyncMock(), __aexit__=AsyncMock(return_value=False))
+        client.__aenter__.return_value.get = AsyncMock(return_value=[])
+        monkeypatch.setattr("providers.ha_provisioner.ha_rest_client.HaRestClient", lambda *a: client)
+        monkeypatch.setattr("calendar_from_schedule_app.calendar_sync.asyncio", MagicMock(sleep=AsyncMock()))
+
+    def text(self) -> str:
+        return (f"schedule: {{name: Plan, plan_start: {date.today()}}}\n"
+                f"tasks: [{{id: filter, title: Clean the filter, frequency_days: 30, first_due: {date.today()}}}]\n")
+
+    def works(self) -> bool:
+        return any(service == "calendar/create_event" for service, _ in self.house.services) and any(
+            app is self.app for app, _, _ in self.house.timers)
+
+    def begins(self) -> bool:
+        return any("not found" in text for text in self.house.told(self.entry, "ERROR"))
+
+
+CASES = [Photos, PhotoFrame, Countdown, Films, Notices, Detection, DetectionViewer, Board, BoardLibrary, Ai, AiPictures, Plan]
+
+
+@pytest.fixture(params=CASES, ids=lambda case: case.__name__)
+def case(request, house, share, tmp_path, monkeypatch):
+    return request.param(house, tmp_path / "media", monkeypatch)
+
+
+@pytest.fixture
+def neighbour(house):
+    return house.add(Neighbour, "neighbour", {})
+
+
+def _workers() -> int:
+    return sum(thread.name == "file-worker" for thread in threading.enumerate())
+
+
+# ------------------------------------------------------------ every app that needs a file
+
+
+def test_an_app_that_waits_for_its_files_stops_no_other_one(case, neighbour, house, share):
+    case.save()
+    share.stops()
+    house.start()
+    wait_for(lambda: len(house.started) == 2)
+    house.fire("a_door_opened")
+    wait_for(lambda: neighbour.heard)
+    assert share.on_the_loop == []
+
+    wait_for(case.says_it_waits)
+    share.calls.clear()
+    house.fire("a_door_opened")
+    wait_for(lambda: len(neighbour.heard) == 2)
+    assert len(case.says_it_waits()) == 1 and _workers() == 1, "it says so once, and one thread waits"
+    assert share.calls == [], "the call that hangs is not joined by another one"
+    assert not [entity for entity in house.states if entity.startswith("sensor.")], "nothing is shown without the settings"
+
+
+@pytest.mark.parametrize("trouble", ["stops", "fails"])
+def test_it_starts_by_itself_with_what_was_saved(case, neighbour, house, share, trouble):
+    case.save()
+    getattr(share, trouble)()
+    house.start()
+    wait_for(lambda: len(house.started) == 2)
+    wait_for(lambda: share.waiting or share.refused)
+    share.answers()
+    wait_for(case.works, 5)
+    if case.file:
+        assert case.path.read_text(encoding="utf-8") == case.text(), "what was saved is still there"
+    assert share.on_the_loop == [] and house.told(case.entry, "ERROR") == []
+
+
+def test_a_share_that_answers_makes_no_difference(case, neighbour, house, share):
+    case.save()
+    house.start()
+    wait_for(lambda: house.started == [case.entry, "neighbour"])
+    wait_for(case.works, 5)
+    assert case.says_it_waits() == house.told(case.entry, "ERROR") == []
+
+
+def test_only_a_file_that_is_not_there_leads_to_defaults(case, neighbour, house, share):
+    share.stops()
+    house.start()
+    wait_for(lambda: len(house.started) == 2)
+    share.answers()
+    wait_for(case.begins, 5)
+
+
+# ------------------------------------------------- the whole house, as it is installed
+
+
+def test_no_app_of_the_house_waits_for_the_share_and_the_z_wave_check_goes_on(house, share, tmp_path, monkeypatch):
+    for name, entry in PROD.items():
+        _secrets(entry, monkeypatch)
+        house.add(_class_of(entry), name, _here(entry, tmp_path), soon=-1)
+    share.stops()
+    house.start()
+    wait_for(lambda: len(house.started) == len(PROD))
+    assert [text for name, level, text in house.logs if "initialize() failed" in text] == []
+
+    waiting = [name for name, app in house.apps.items() if getattr(app, "_late", None)]
+    assert len(waiting) == 24
+    wait_for(lambda: _workers() == 24)
+    # They are threads of their own. All ten of the pool, which every other app needs, are free.
+    assert len(list(house.pool.map(lambda _: threading.current_thread(), range(10), timeout=8))) == 10
+
+    ping = AsyncMock(return_value={"status": "ok", "detail": "1 ms"})
+    checks = "health_checks.checker_apps.network_protocol_checker.network_protocol_checker"
+    monkeypatch.setattr(f"{checks}.ping_check", ping)
+    monkeypatch.setattr(f"{checks}.http_check", AsyncMock(return_value={"status": "ok", "detail": "200"}))
+    asyncio.run_coroutine_threadsafe(house.apps["zwave_health_checker"]._run_checks(), house.loop).result(1)
+    ping.assert_awaited_once()
+    assert [data["command"] for event, data in house.events if event == "health_check_command"] == ["report_status"]
+    assert _workers() == 24
+
+
+# ---------------------------------------------------- what people ask for in the meantime
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """What time it is for ``LateStart``, moved by hand."""
+    now = MagicMock(return_value=1000.0)
+    monkeypatch.setattr("providers.late_start.time", MagicMock(monotonic=now))
+    return now
+
+
+def _waits(case, house, share) -> None:
+    case.save()
+    share.stops()
+    house.start(case.entry)
+    wait_for(lambda: share.waiting and house.started)
+
+
+def test_a_setting_from_the_card_is_added_to_the_saved_ones(house, share, tmp_path, monkeypatch, clock):
+    case = Countdown(house, tmp_path / "media", monkeypatch)
+    _waits(case, house, share)
+    house.command("countdown_command", "set_rotation_interval", seconds=50)
+    house.command("countdown_command", "set_rotation_interval", seconds=60)
+    house.turn_over(case.entry)
+    clock.return_value += 3 * 3600
+    share.answers()
+    wait_for(case.begins, 5)
+    house.turn_over(case.entry)
+    saved = json.loads(case.path.read_text(encoding="utf-8"))
+    assert saved == case.saved | {"rotation_interval_s": 60}
+
+
+def test_a_like_is_added_to_the_saved_ones_and_an_old_wish_for_details_is_dropped(house, share, tmp_path, monkeypatch, clock):
+    case = Films(house, tmp_path / "media", monkeypatch)
+    case.app._handle_get_detail = AsyncMock()
+    _waits(case, house, share)
+    for item in ("c", "d"):
+        house.command("media_dashboard_command", "like", id=item)
+    house.command("media_dashboard_command", "get_detail", id="c")
+    house.turn_over(case.entry)
+    clock.return_value += 121
+    share.answers()
+    wait_for(case.begins, 5)
+    house.turn_over(case.entry)
+    assert json.loads(case.path.read_text(encoding="utf-8"))["liked"] == ["b", "c", "d"]
+    case.app._handle_get_detail.assert_not_called()
+    assert [text for text in house.told(case.entry, "WARNING") if "Too old" in text and "get_detail" in text]
+
+
+@pytest.mark.parametrize("age, shown", [(119, True), (121, False)])
+def test_the_board_shows_only_what_was_asked_for_a_moment_ago(house, share, tmp_path, monkeypatch, clock, age, shown):
+    case = Board(house, tmp_path / "media", monkeypatch)
+    _waits(case, house, share)
+    house.command("vestaboard_controller_command", "register_automation", automation_id="clock", automation_type="clock",
+                  DEFAULT_UI_CONFIG={"enabled": True, "ttl_minutes": 5})
+    house.command("vestaboard_controller_command", "push_frame", characters=GRID, source="first")
+    house.command("vestaboard_controller_command", "push_frame", characters=GRID, source="second")
+    house.command("vestaboard_controller_command", "activate_automation", automation_id="clock")
+    house.turn_over(case.entry)
+    assert case.app._registered_automations == {} and house.states == {}
+
+    clock.return_value += age
+    share.answers()
+    wait_for(case.begins, 5)
+    house.turn_over(case.entry)
+    displayed = case.app._queue.get_state(time.time()).displayed
+    assert (displayed.source if displayed else None) == ("second" if shown else None)
+    # The switch was meant for good, and only that changes in the file.
+    assert yaml.safe_load(case.path.read_text(encoding="utf-8")) == {"clock": {"enabled": True, "ttl_minutes": 9}}
+
+
+def test_each_automation_keeps_its_own_last_frame(house, share, tmp_path, monkeypatch):
+    case = Board(house, tmp_path / "media", monkeypatch)
+    _waits(case, house, share)
+    for owner, source in (("clock", "older"), ("art", "art"), ("clock", "newer")):
+        house.command("vestaboard_controller_command", "push_frame", characters=GRID, automation_id=owner, source=source)
+    house.turn_over(case.entry)
+    share.answers()
+    wait_for(case.begins)
+    house.turn_over(case.entry)
+    carried_out = " ".join(text for text in house.told(case.entry, "INFO") if "push_frame" in text)
+    assert "art" in carried_out and "newer" in carried_out and "older" not in carried_out
+
+
+def test_an_error_is_no_empty_list_of_the_events_in_the_calendar(tmp_path, share):
+    """With an empty one, the sync would create every event a second time."""
+    path = tmp_path / "plan.state.json"
+    save_sync_state(SyncState(file_hash="x", events={"key": "uid"}), path)
+    share.fails()
+    with pytest.raises(OSError):
+        load_sync_state(path)
+    share.answers()
+    assert load_sync_state(path).events == {"key": "uid"}
+
+
+def test_a_motion_from_before_the_wait_makes_no_picture_of_what_is_there_now(house, share, tmp_path, monkeypatch):
+    case = Detection(house, tmp_path / "media", monkeypatch)
+    _waits(case, house, share)
+    assert house.watched == [], "the camera is not asked before the pictures can be saved"
+
+
+def test_one_command_that_fails_does_not_take_the_others_with_it():
+    app = MagicMock()
+    app.apply.side_effect = [ValueError("bad"), None, None]
+    late = LateStart(app)
+    held = late.holds(app.apply, settings={"set"})
+    held("event", {"command": "set", "value": 1}, {})
+    held("event", {"command": "set", "value": 2}, {})
+    app.apply.assert_not_called()
+    late._release()
+    assert [call.args[1]["value"] for call in app.apply.call_args_list] == [1, 2]
+    assert app.log.call_args.kwargs["level"] == "ERROR"
+    held("event", {"command": "set", "value": 3}, {})
+    assert app.apply.call_args.args[1]["value"] == 3
+
+
+# --------------------------------------------------------------------- the wait itself
+
+
+def test_the_pauses_grow_to_a_minute_and_a_mistake_in_the_app_ends_the_wait(monkeypatch):
+    app, pauses = MagicMock(), []
+
+    async def pause(seconds: float) -> None:
+        pauses.append(seconds)
+
+    monkeypatch.setattr("providers.late_start.asyncio", MagicMock(sleep=pause))
+    then = MagicMock()
+    late = LateStart(app)
+    late._then = then
+    asyncio.run(late._wait(MagicMock(side_effect=[OSError(5, "Input/output error")] * 8 + [ValueError("a mistake")])))
+    assert pauses == [5, 10, 20, 40, 60, 60, 60, 60]
+    assert [call.kwargs["level"] for call in app.log.call_args_list] == ["WARNING", "ERROR"]
+    assert "a mistake" in app.log.call_args.args[0]
+    app.run_in.assert_not_called()
+    late.holds(then)("event", {}, {})
+    assert late._kept == {}
+
+
+def test_a_damaged_file_is_kept_before_the_defaults_take_its_place(tmp_path):
+    file, said = tmp_path / "saved.json", []
+    assert read_saved(str(file), said.append) is None and said == []
+    file.write_text('{"half": ', encoding="utf-8")
+    assert read_saved(str(file), said.append) is None
+    assert (tmp_path / "saved.json.damaged").read_text(encoding="utf-8") == '{"half": '
+    assert len(said) == 1 and "damaged" in said[0]
+
+
+@pytest.mark.parametrize("case", [Photos, PhotoFrame, Countdown, Films], ids=lambda case: case.__name__)
+def test_an_app_with_half_a_file_starts_and_keeps_it(case, house, share, tmp_path, monkeypatch):
+    app = case(house, tmp_path / "media", monkeypatch)
+    app.save()
+    half = app.text()[:-5]
+    app.path.write_text(half, encoding="utf-8")
+    house.start(app.entry)
+    wait_for(lambda: Path(f"{app.path}.damaged").exists() and house.told(app.entry, "ERROR"), 5)
+    assert Path(f"{app.path}.damaged").read_text(encoding="utf-8") == half
+
+
+# -------------------------------------------------------------------- the frame library
+
+
+def _library(folder: Path) -> tuple[FrameLibrary, Path, list[str]]:
+    said: list[str] = []
+    path = folder / "frame-library.json"
+    return FrameLibrary(storage_path=str(path), log_fn=said.append), path, said
+
+
+OLD, NEW = (json.dumps([BoardLibrary.saved[0] | {"name": name}]) for name in ("Old", "New"))
+
+
+def _names(library: FrameLibrary) -> list[str]:
+    return [frame.name for frame in library.list_frames()]
+
+
+@pytest.mark.parametrize("errors", range(1, 8))
+def test_a_share_that_recovers_in_the_middle_of_the_start_costs_no_frames(house, share, tmp_path, monkeypatch, errors):
+    case = BoardLibrary(house, tmp_path / "media", monkeypatch)
+    case.save()
+    share.fails(errors)
+    house.start(case.entry)
+    wait_for(lambda: share.refused == errors and house.started)
+    house.turn_over(case.entry)
+    wait_for(case.works)
+    assert case.path.read_text(encoding="utf-8") == case.text()
+
+
+def test_an_error_says_nothing_about_the_library(tmp_path, share):
+    library, path, _ = _library(tmp_path)
+    path.write_text(NEW, encoding="utf-8")
+    Path(f"{path}.bak").write_text(OLD, encoding="utf-8")
+    share.fails()
+    with pytest.raises(OSError):
+        library.load()
+    share.answers()
+    library.save()
+    assert path.read_text(encoding="utf-8") == NEW, "nothing is saved before the library was read"
+    library.load()
+    assert _names(library) == ["New"]
+
+
+def test_an_error_does_not_bring_back_the_older_copy(tmp_path, monkeypatch):
+    """``exists`` still works, and only the read of the newer file fails."""
+    library, path, _ = _library(tmp_path)
+    path.write_text(NEW, encoding="utf-8")
+    Path(f"{path}.bak").write_text(OLD, encoding="utf-8")
+    real = open
+
+    def broken(name, *args, **kwargs):
+        if str(name) == str(path):
+            raise OSError(5, "Input/output error")
+        return real(name, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr("builtins.open", broken)
+        with pytest.raises(OSError):
+            library.load()
+    assert path.read_text(encoding="utf-8") == NEW
+
+
+def test_half_a_library_is_replaced_by_its_copy_and_kept(tmp_path):
+    library, path, _ = _library(tmp_path)
+    path.write_text(NEW[:-9], encoding="utf-8")
+    Path(f"{path}.bak").write_text(OLD, encoding="utf-8")
+    library.load()
+    assert _names(library) == ["Old"] and path.read_text(encoding="utf-8") == OLD
+    assert Path(f"{path}.damaged").read_text(encoding="utf-8") == NEW[:-9]
+
+
+@pytest.mark.parametrize("damaged", ["frame-library.json", "frame-library.json.bak"])
+def test_half_a_library_without_another_copy_is_never_written_over(tmp_path, damaged):
+    library, path, said = _library(tmp_path)
+    (tmp_path / damaged).write_text(NEW[:-9], encoding="utf-8")
+    library.load()
+    library.add_frame(LibraryFrame(**BoardLibrary.saved[0]))
+    assert (tmp_path / damaged).read_text(encoding="utf-8") == NEW[:-9]
+    assert any("CRITICAL" in text for text in said)

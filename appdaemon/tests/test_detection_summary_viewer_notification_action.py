@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from conftest import start_app
+
 
 # Mock hassapi before importing viewer (tests run without AppDaemon)
 class _MockHass:
@@ -43,7 +45,7 @@ def _make_viewer(tmp_media_root: Path) -> DetectionSummaryViewer:
         "media_fs_root": str(tmp_media_root),
         "notification_action_prefix": "GARAGE_DS_VIEW",
     }
-    app.initialize()
+    start_app(app)
     return app
 
 
@@ -136,7 +138,7 @@ def test_notification_action_ignored_when_no_prefix_configured(tmp_path: Path):
         "media_fs_root": str(tmp_media_root),
         # No notification_action_prefix
     }
-    app.initialize()
+    start_app(app)
     app._sync_run_picker_periodic = MagicMock()
 
     # With no prefix, parse returns None for any action

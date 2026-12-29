@@ -38,6 +38,10 @@ Because the path includes `run_id`, the browser sees a new URL on every selectio
 
 ---
 
+When `/media` does not answer at a restart of AppDaemon, the viewer logs one warning, waits, and starts by itself when it answers. Runs published in between are in the picker then, because it is filled from the folder. A tap on a notification action is carried out only when it is younger than two minutes.
+
+---
+
 ## Self-provisioned entities
 
 On startup, `DetectionSummaryViewer` automatically creates (idempotent):

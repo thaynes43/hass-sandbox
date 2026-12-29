@@ -136,6 +136,7 @@ appdaemon/tests/
 | `providers.ha_provisioner.HAProvisioner` | Creates relay script and sensors on startup |
 | `providers.secrets.resolve_arg_secret` | Resolves `_env`-suffix config keys to actual values at runtime |
 | `providers.file_worker.FileWorker` | Reads and writes posters and the showtime cache off AppDaemon's event loop, with a time limit |
+| `providers.late_start.LateStart` | Reads the saved preferences without holding up the other apps |
 
 ## Upstream / Downstream Dependencies
 
@@ -370,6 +371,8 @@ Preferences are persisted to `{media_fs_root}/{preferences_file_subdir}/preferen
 ```
 
 Preferences are loaded on startup and written back on each `dismiss`, `like`, `unlike`, or `undo_dismiss` command. Timestamps enable future cleanup of stale preferences (items dismissed more than 90 days ago).
+
+When `/media` does not answer at a restart of AppDaemon, the app logs one warning, waits, and starts by itself with the saved preferences when it answers. These four commands are kept in that time and carried out afterwards; `refresh` and `get_detail` only when they are younger than two minutes. A file that cannot be understood is kept as `preferences.json.damaged`.
 
 ## Failure Modes
 

@@ -27,6 +27,7 @@ sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 import hassapi as hass
 
+from providers.late_start import LateStart, read_saved
 from providers.secrets import resolve_arg_secret
 
 logger = logging.getLogger(__name__)
@@ -94,37 +95,29 @@ class CountdownApp(hass.Hass):
         self._rotation_interval_s: int = int(cfg.get("rotation_interval_s", 15))
         self._countdown_refresh_s: int = int(cfg.get("countdown_refresh_s", 60))
 
-        # --- Ensure media directory exists ---
-        os.makedirs(self._media_dir, exist_ok=True)
-
-        # --- Load persisted state ---
-        self._load_state()
-
         self.log(
             f"CountdownApp initializing — media_dir={self._media_dir!r} "
             f"www_subdir={self._www_subdir!r} "
             f"rotation_interval_s={self._rotation_interval_s} "
-            f"countdown_refresh_s={self._countdown_refresh_s} "
-            f"countdowns_loaded={len(self._countdowns)}",
+            f"countdown_refresh_s={self._countdown_refresh_s}",
             level="INFO",
         )
 
-        self.run_in(self._on_startup, 0)
+        # What only changes the saved list is carried out however late. A picture, which costs money, is not.
+        self._late = LateStart(self)
+        settings = {"save_countdown", "delete_countdown", "update_style", "set_rotation_interval"}
+        self.listen_event(self._late.holds(self._on_command, settings), COMMAND_EVENT)
+        self._late.when_read(self._load_state, startup=self._async_startup)
 
     # ------------------------------------------------------------------
     # Startup
     # ------------------------------------------------------------------
 
-    def _on_startup(self, kwargs: Any) -> None:
-        """run_in callback — launches the async startup coroutine."""
-        self.create_task(self._async_startup())
-
     async def _async_startup(self) -> None:
-        """Provision relay, publish initial sensor, register listeners and timers."""
+        """Provision relay, publish initial sensor, register timers."""
         await self._provision_relay()
         # In the app's own thread: it reads the times of the images on /media, which may not answer.
         self.run_in(self._on_countdown_tick, 0)
-        self.listen_event(self._on_command, COMMAND_EVENT)
         self.run_every(self._on_countdown_tick, "now", self._countdown_refresh_s)
         # From a callback of its own: only there does run_every return the handle to cancel it by.
         self.run_in(self._start_rotation, 0)
@@ -200,34 +193,30 @@ class CountdownApp(hass.Hass):
 
     def _load_state(self) -> None:
         """Load countdowns from JSON file; initialise empty state if missing."""
+        os.makedirs(self._media_dir, exist_ok=True)
         state_file = self._state_file_path()
-        try:
-            with open(state_file, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-            self._countdowns: List[Dict[str, Any]] = list(data.get("countdowns", []))
-            self._active_index: int = int(data.get("active_index", 0))
-            saved_interval = data.get("rotation_interval_s")
-            if saved_interval is not None:
-                self._rotation_interval_s = int(saved_interval)
-            self.log(
-                f"State loaded from {state_file!r}: "
-                f"{len(self._countdowns)} countdowns, active_index={self._active_index}",
-                level="INFO",
+
+        def parse(text: str) -> tuple[List[Dict[str, Any]], int, int]:
+            data = json.loads(text)
+            interval = data.get("rotation_interval_s")
+            return (
+                list(data.get("countdowns", [])),
+                int(data.get("active_index", 0)),
+                self._rotation_interval_s if interval is None else int(interval),
             )
-        except FileNotFoundError:
-            self._countdowns = []
-            self._active_index = 0
-            self.log(
-                f"No state file found at {state_file!r} — starting fresh",
-                level="INFO",
-            )
-        except Exception as exc:
-            self._countdowns = []
-            self._active_index = 0
-            self.log(
-                f"Failed to load state from {state_file!r}: {exc!r} — starting fresh",
-                level="ERROR",
-            )
+
+        saved = read_saved(state_file, lambda text: self.log(text, level="ERROR"), parse)
+        self._countdowns: List[Dict[str, Any]] = []
+        self._active_index: int = 0
+        if saved is None:
+            self.log(f"No countdowns in {state_file!r} — starting fresh", level="INFO")
+            return
+        self._countdowns, self._active_index, self._rotation_interval_s = saved
+        self.log(
+            f"State loaded from {state_file!r}: "
+            f"{len(self._countdowns)} countdowns, active_index={self._active_index}",
+            level="INFO",
+        )
 
     def _save_state(self) -> None:
         """Atomically write countdowns state to JSON file."""
