@@ -34,7 +34,7 @@ _LATE = r"DELAY|\bLATE (?:START|OPENING|ARRIVAL)|\bOPENS? LATE"
 #: "Holiday Dinner" are no day off.
 _NOTICE = rf"{_NO_DISH}|{_LATE}" + (
     r"|SCHOOL(?:'?S| IS)? OUT\b|CANCEL|VACATION|SNOW DAY|DAY OFF|WORK ?DAY|IN-?SERVICE|(?:REMOTE|VIRTUAL) (?:LEARNING|SCHOOL|DAY)"
-    r"|^(?!.*\b(?:HAPPY|MERRY|NICE|GREAT|GOOD|SAFE|ENJOY|HAVE|BEFORE|AFTER|UNTIL)\b)(?:.* )?HOLIDAYS?(?: TODAY)?[ .!]*$|^HOLIDAY ?[-:(].*\bDAY\b[ ).!]*$")
+    r"|^(?!.*\b(?:HAPPY|MERRY|NICE|GREAT|SAFE|ENJOY|HAVE|THE)\b)(?:.* )?HOLIDAYS?(?: OBSERVED)?(?: TODAY)?[ .!]*$|^HOLIDAY ?[-:(](?!.*\b(?:DINNER|LUNCH|MEAL)\b)")
 #: The same for a whole day in the calendar of the family.
 _DOUBT = rf"{_NOTICE}|HOLIDAY"
 #: A kitchen that has nothing else than this is closed for certain. A "closed star sandwich" is a dish.

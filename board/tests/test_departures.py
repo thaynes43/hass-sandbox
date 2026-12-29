@@ -426,14 +426,14 @@ def test_if_the_calendar_gives_the_reason_the_menu_need_not() -> None:
         assert ("THE MENU SAYS:" in told(source.offer(EVENING, {}))) is menu_too  # in the evening the card is about both
 
 
-@pytest.mark.parametrize("notice", ["Happy Holidays!", "Holiday Dinner", "Holiday dinner on Friday", "Have a nice holiday", "Enjoy the holidays", "Last lunch before the holidays!"])
+@pytest.mark.parametrize("notice", ["Happy Holidays!", "Holiday Dinner", "Holiday dinner on Friday", "Have a nice holiday", "Enjoy the holidays", "Last lunch before the holidays!", "Holiday: star dinner"])
 def test_a_greeting_or_a_dinner_takes_no_time_away(notice: str) -> None:
     source = two(OPEN, hill=menu("Star Puffs", notice=notice), lake=menu("Moon Rings", notice=notice))
     assert said(source.offer(NOW, {})) == ["v.ROBO......LEAVE.7:30", "v" * 22, "g.LUNCH.....STAR.PUFFS"]
     assert said(source.offer(THEN, {})) == ["w.NOODLE......BUS.8:10", "w" * 22, "g.LUNCH.....MOON.RINGS"]
 
 
-@pytest.mark.parametrize("notice", ["Holiday", "HOLIDAY!", "Holidays", "School holiday", "Public holiday today", "Winter Holiday", "Star Day Holiday!", "Holiday - Founders Day", "Holiday (Star Day)", "Happy Holidays! No school"])
+@pytest.mark.parametrize("notice", ["Holiday", "HOLIDAY!", "Holidays", "School holiday", "Public holiday today", "Winter Holiday", "Star Day Holiday!", "Holiday - Founders Day", "Holiday (Star Day)", "Holiday: Good Friday", "Good Friday Holiday", "Star Day Holiday Observed", "Happy Holidays! No school"])
 def test_a_holiday_takes_the_times_away_with_and_without_a_name(notice: str) -> None:
     source = two(OPEN, hill=menu("Star Puffs", notice=notice))
     assert [told(source.offer(at, {}))[0] for at in (NOW, THEN)] == ["v ROBO", "w NOODLE"]
