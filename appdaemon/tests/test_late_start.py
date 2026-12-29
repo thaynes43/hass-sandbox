@@ -1107,6 +1107,16 @@ def test_a_backup_that_cannot_be_put_back_is_shown_and_can_be_saved(tmp_path, no
     assert _names(library) == ["Old"] and path.read_text(encoding="utf-8")
 
 
+def test_a_library_that_can_no_longer_be_read_is_not_saved_either(tmp_path):
+    library, path, _ = _library(tmp_path)
+    path.write_text(NEW, encoding="utf-8")
+    library.load()
+    path.write_text(NEW[:-5], encoding="utf-8")
+    library.load()
+    library.add_frame(LibraryFrame(**BoardLibrary.saved[0]))
+    assert path.read_text(encoding="utf-8") == NEW[:-5]
+
+
 def test_a_library_that_was_never_read_is_not_saved(tmp_path):
     library, path, _ = _library(tmp_path)
     path.write_text(NEW, encoding="utf-8")
