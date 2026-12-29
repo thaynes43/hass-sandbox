@@ -14,7 +14,7 @@ Every app directory must have a README.md covering:
 2. **How it works** — high-level flow (numbered steps)
 3. **Dependencies** — providers and other shared libraries used
 4. **Self-provisioned entities** — table of HA entities created on startup (entity ID pattern, type, purpose)
-5. **Associated card** — JS card filename if the app has a Lovelace card, and whether the wall panel shows it too
+5. **Associated card** — JS card filename if the app has a Lovelace card. What the wall panel shows of it is in `dashboards.md` §3
 6. **Config reference** — required and optional config keys with defaults (from apps.yaml)
 7. **Manual setup required** — anything the provisioner cannot create (shell commands, `local_file` cameras, directories, Lovelace resources)
 8. **Upstream/downstream dependencies** — other apps this app depends on or that depend on it

@@ -84,7 +84,7 @@ Keep under 70 characters. Use the commit prefix convention: `appdaemon: <descrip
 
 ### What triggers CI
 
-All workflows trigger on every PR but skip expensive work when irrelevant files aren't changed. This ensures required checks always report a status to GitHub.
+The workflows with a required check, and Panel CI, trigger on every PR but skip expensive work when irrelevant files aren't changed. This ensures required checks always report a status to GitHub. Panel Image, Board CI and Board Image start only when their files change.
 
 | Workflow | Runs on | Skips if no changes to | Gate |
 |----------|---------|----------------------|------|
@@ -94,7 +94,7 @@ All workflows trigger on every PR but skip expensive work when irrelevant files 
 | Docs Site Audit | Every PR push (same four types) | `appdaemon/`, `home-assistant/`, `docs/` | Optional, advisory |
 | Code Review | Every PR push (same four types) | — | Optional, advisory |
 | Build AppDaemon | PR push (build+push dev tags) + push to `main` (build+push semver tags) | `appdaemon/`, `docker/`, `VERSION` | Required to pass |
-| Panel CI (`panel`) | Every PR push + push to `main` | `panel/`, `board/boardkeeper/`, `board/preview/` and three AppDaemon files (`paths` in the workflow) | **Not required by GitHub.** Do not merge while it is red |
+| Panel CI (`panel`) | Every PR push + push to `main` | `panel/`, `board/boardkeeper/`, `board/preview/` and three AppDaemon files (the `changes` job of the workflow) | **Not required by GitHub.** Do not merge while it is red |
 | Panel Image | PR push (build and try) + push to `main` (publish) | `panel/` | Not required by GitHub, same rule |
 | Board CI, Board Image | PR push + push to `main` | `board/` | Not required by GitHub, same rule |
 | CI Auto-Fix | Unit Tests workflow fails on PR | — | Auto-creates fix commit |
@@ -104,9 +104,10 @@ All workflows trigger on every PR but skip expensive work when irrelevant files 
 
 The `VERSION` file at the repo root controls the Docker image tags of **AppDaemon**. The panel has `panel/VERSION`, and its rollout is in `.agents/playbooks/panel-feature.md` step 8. A change to `panel/` or `board/` alone does not touch the root `VERSION`.
 
-- Agents must bump `VERSION` on the feature branch before creating or updating a PR, unless the user explicitly says not to.
-- A PR is not ready to open if the branch changes AppDaemon code, Docker build inputs, or deployment behavior and `VERSION` has not been updated.
+- If a branch changes AppDaemon, agents must bump the root `VERSION` on it before creating or updating the PR, unless the user explicitly says not to.
+- That PR is not ready to open if the branch changes AppDaemon code, the inputs of its image (`appdaemon/`, `docker/`), or its deployment behavior and `VERSION` has not been updated.
 - The merge to `main` then automatically produces the new semver tag.
+- This holds for a README or a card JS in `appdaemon/apps/` and `appdaemon/providers/` too. A merge there always builds the image, and without a new version it overwrites the tag that production runs.
 
 | Change type | Version bump | Example |
 |---|---|---|
@@ -129,7 +130,7 @@ On PRs, dev tags include the version + branch name (e.g. `0.2.0-my-feature.abc12
 Agents (Claude Code, Cursor, etc.) creating PRs from local sessions must:
 1. Create a feature branch (never commit to `main`)
 2. Run tests locally before pushing
-3. Bump `VERSION` using semver before opening the PR, unless the user explicitly opts out
+3. If the branch changes AppDaemon, bump the root `VERSION` using semver before opening the PR, unless the user explicitly opts out
 4. Create the PR **ready for review** (`gh pr create`, never `--draft`)
 5. Include a test plan in the PR body: what was verified live and how, plus a **Not verified** line for anything that could not be
 6. Reference the issue/story if one exists

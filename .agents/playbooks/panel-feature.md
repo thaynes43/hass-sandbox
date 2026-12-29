@@ -9,7 +9,8 @@ You add or change something on the wall panel (`panel/`): a value on a card, a s
 
 Most cards show what an AppDaemon app publishes, and the Lovelace card of the same name shows it too. A fault in the value is
 repaired in the app. If you repair it in the panel, the other dashboards stay wrong. The original card is also the measure: the panel does
-all that it does. Read its JS and the README of its app before you plan.
+all that it does. Read its JS and the README of its app before you plan. Cards are not built in `panel/features/`: that is a template and a
+comparison tool without any effect on the running panel.
 
 ### What you may not do
 
@@ -32,12 +33,13 @@ all that it does. Read its JS and the README of its app before you plan.
 
 **Step 2. Gateway (`panel/gateway/panel_gateway/`).**
 
-- Read only named attributes, limit their length and number, and leave out what has the wrong form. Never pass a raw attribute on.
+- Name a new attribute in `KEYS` (`summaries.py`) or in `connected.py`, otherwise it never arrives. Limit its length and number, and leave out
+  what has the wrong form. Never pass a raw attribute on.
 - Decide and word things here. The displays are slow and their code is counted in bytes, so the gateway sends finished words, places
   and flags, and the view draws them.
 - Never send an entity ID, a URL, a path or a file name to a display. Give it an opaque key, as the neighbouring modules do.
-- A new module file goes into **both** lists: `panel/docker/Dockerfile` and `panel/docker/Dockerfile.dockerignore`. Without that the tests
-  are green and the image does not start.
+- A new file goes into **both** lists: `panel/docker/Dockerfile` and `panel/docker/Dockerfile.dockerignore`. For a module
+  `tests/test_image_modules.py` checks that. A data file such as `board_drawings.json` is missed only by `build-and-smoke`.
 
 **Step 3. A button.** Three ways exist. Take the one that the card already has.
 
@@ -45,7 +47,7 @@ all that it does. Read its JS and the README of its app before you plan.
 |---|---|---|
 | a card or its sheet | `POST /assets/card-actions` with `{name, body}` | one `*_actions.py` module with `SERVICES`, `TARGETS`, `FIELDS` and `handle`, in the list in `panel/runtime/serve.py`. Client: `src/core/card-actions.ts` |
 | a device: light, shade, lock, door | `command` on the WebSocket with a granted action | `room_power.py`, `room_levels.py`, `device_controls.py`, `access_commands.py`. Client: `src/core/commands.ts` |
-| Photos settings | `POST /assets/photo-settings` | `photo_settings.py`, `photo_http.py` |
+| Photos: stepping, pause and settings | `POST /assets/photo-settings` | `photo_settings.py`, `photo_http.py`, and the list of commands in `photo_relay` in `upstream.py`. Client: `src/core/photo-play.ts`, `photo-settings.ts` |
 
 - The request says what a person wants, never a service, a command or an entity. The gateway chooses these from fixed tables.
 - It names what the person saw (a key, a revision). If that has changed, answer `conflict` and send nothing.
@@ -82,7 +84,8 @@ Then use it in a browser against the pretended house, at 1920 x 1080:
 
 A new sheet or button needs its scene there. Run one suite at a time, with `nice -n 19`.
 
-**Step 6. Private files, only if needed.** Three encrypted files in haynes-ops, `kubernetes/main/apps/flux-system/panel-private-config/app/`:
+**Step 6. Private files, only if needed.** Three encrypted files belong to the panel, in haynes-ops
+`kubernetes/main/apps/flux-system/panel-private-config/app/`:
 
 | File | Says |
 |---|---|
@@ -91,7 +94,12 @@ A new sheet or button needs its scene there. Run one suite at a time, with `nice
 | `addresses.sops.yaml` | which address is which display |
 
 A session can encrypt but has no key to read them, and may not read the Secrets in the cluster. So a change here needs the whole new content
-from the owner's side. A grant that fits no binding stops the gateway at start.
+from the owner's side. A grant that fits no binding stops the gateway at start, and every change here starts the gateway anew, so point 3 of
+step 8 holds as well.
+
+Example, a dimmer for one more light in a room: no code, but both files. In `display.sops.yaml` the light stands in the group `lights` of that
+view with the attribute `brightness` (a fan in `fans` with `percentage`). In `controls.sops.yaml` it gets a row in `level_grants` with `view`,
+`key` and `entity`, where the key is `item_key(view, entity)` from `room_power.py`. Prepare the exact entries for the owner.
 
 **Step 7. Pull request.** One side only, title `Panel: …`. Wait for `panel`, `gateway`, `client`, the three `fixture` jobs and `build-and-smoke`.
 GitHub does not require them on `main`, so look yourself. Have it read by an agent that did not write it.
@@ -99,7 +107,8 @@ GitHub does not require them on `main`, so look yourself. Have it read by an age
 **Step 8. Rollout.** Merging installs nothing.
 
 1. The run "Panel Image" on `main` publishes `ghcr.io/thaynes43/panel-runtime:<panel/VERSION>-<commit>` and names the digest in its summary.
-   The commit identifies the release. `panel/VERSION` has stayed at 0.2.0.
+   The commit identifies the release. Leave `panel/VERSION` at 0.2.0. Another number also needs `gatus.yaml` beside the helmrelease, which
+   checks for it.
 2. Pull request in haynes-ops that changes only the `tag:` line, with commit and digest, in
    `kubernetes/main/apps/home-automation/panel-gateway/app/helmrelease.yaml`.
 3. Before the merge make sure that no garage door is moving and no kitchen timer runs: both displays reload. Read it with
@@ -121,16 +130,17 @@ GitHub does not require them on `main`, so look yourself. Have it read by an age
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Tests green, `build-and-smoke` red or the pod does not start | a new gateway module is missing in the image | both lists of step 2 |
-| `test_the_table_matches_the_production_app_configuration` fails, and you did not touch it | a health checker was added or renamed in AppDaemon | add its row to `checker_rows.py` |
+| `test_the_image_lists_every_module_the_server_imports` fails, or `build-and-smoke` is red | a new module or data file is missing in the image | both lists of step 2 |
+| `test_the_table_matches_the_production_app_configuration` fails, and you did not touch it | a health checker was added or renamed in AppDaemon | `dashboards.md` §5, first point |
 | `check:controls` is over by a few bytes | the package is full | find what is there twice, or move words into the gateway. Not the limit |
-| The value is right in Home Assistant and missing on the panel | the attribute has a form the gateway refuses, or the entity is not bound in that view | the reader of that card, then step 6 |
+| The value is right in Home Assistant and missing on the panel | the attribute is not asked for, has a form or a value the gateway refuses, or the entity is not bound in that view | step 2, the reader of that card, then step 6 |
 | A picture is missing on the panel only | the app writes it to another path than `art_reference.py` or `photo_reference.py` allows | allow the new exact shape |
 | The button says "not confirmed" though it worked | the app published nothing new | let the app publish the result |
 | Works in a normal browser, sticks on the wall | hardware, or a request per tap | measure as in `panel/runtime/README.md` and send less |
 
 ### After it runs on the wall
 
-- Correct the page that describes the card (`panel/client/README.md`, `panel/gateway/README.md`) in the same pull request as the code.
+- Correct what `panel/client/README.md` or `panel/gateway/README.md` says about the card in the same pull request as the code. Both are over 1,000
+  lines: search them for the name of the card or module.
 - If a source, a sensor, a relay script or a card file changed: the tables in `.agents/rules/dashboards.md` §3.
 - Record source, tested, installed and accepted separately in the tracker. Only the owner accepts.

@@ -54,8 +54,8 @@ and the wall panel are two front ends on the same sensors and the same scripts. 
 - Anything a dashboard shows or does (`panel/`, `board/`, card JS, card YAML, or an app that feeds a card):
   - `.agents/rules/dashboards.md` — the two front ends, what feeds each card, where a change belongs, how to change a sensor or relay command without breaking the other side
 - `panel/`:
-  - `panel/README.md`, `panel/docs/architecture.md` — the parts and their contracts
   - `.agents/playbooks/panel-feature.md` — from the idea to the verified rollout
+  - `panel/README.md` — the parts and the checks. `panel/docs/architecture.md` only for a question of contract
 - `board/`:
   - `board/README.md` — how it decides, how to write a source, what may not get into this repository
 - Custom Lovelace cards or frontend JS:
@@ -135,10 +135,11 @@ appdaemon/
 
 ## Panel
 
-- Start with `.agents/rules/dashboards.md`, then `panel/README.md` and the architecture decision it links to. To build something:
-  `.agents/playbooks/panel-feature.md`.
+- Start with `.agents/rules/dashboards.md`, then `.agents/playbooks/panel-feature.md` and `panel/README.md`.
 - The client never talks to Home Assistant. The gateway reads the sensors of the AppDaemon apps and calls their relay scripts.
-- Use `panel/VERSION` for Panel releases. The root `VERSION` belongs to AppDaemon.
+- The commit identifies a Panel release. Leave `panel/VERSION` alone. The root `VERSION` belongs to AppDaemon.
+- A new or renamed health checker in AppDaemon needs its row in `panel/gateway/panel_gateway/checker_rows.py`, in a Panel pull request right
+  after the AppDaemon rollout.
 - Keep one side per pull request. Keep Panel changes out of `appdaemon/`.
 - Size limits are fixed. Do not raise one to get a change through.
 - Panel CI and Board CI are not required checks on `main`. Do not merge while they are red.

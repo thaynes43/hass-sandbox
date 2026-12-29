@@ -10,11 +10,11 @@ Read this before you change a card, or an AppDaemon app that feeds one. To build
 | | Wall panel | Home Assistant dashboards |
 |---|---|---|
 | Source | `panel/` (Svelte client, Python gateway) | card JS beside its app in `appdaemon/apps/<app>/`, card YAML in `home-assistant/cards/`, dashboards in `home-assistant/dashboards/` |
-| Who uses it | both UniFi Connect wall displays, since 24 December 2026; any browser on the home LAN can watch | phones, tablets and desktops. `unifi-connect`, the former wall dashboard, is the way back for the displays |
+| Who uses it | both UniFi Connect wall displays, since 24 December 2026; any browser on the home LAN can watch | phones, tablets and desktops. `unifi-connect`, the former wall dashboard, is the way back for the displays. The repo has copies of `wall-display` and `tom-mobile` only, so read the live one with `ha_config_get_dashboard` |
 | Runs in | Chromium 134 on slow Android hardware, 1920 x 1080 | every browser and the Companion apps |
 | Talks to | its gateway, over one WebSocket per display and a few HTTP routes. Never to Home Assistant itself | Home Assistant, as a non-admin user |
-| Reaches the house by | an image and a haynes-ops pull request | copying the file into the HA pod and raising `?v=N`, or an edit in the HA UI |
-| Rules | `panel/README.md`, `panel/docs/architecture.md` | `custom-card-guidelines.md`, `.agents/playbooks/ha-dashboard.md` |
+| Reaches the house by | an image and a haynes-ops pull request | card JS: copied to `/config/www/…` in the HA pod, then `?v=N` raised (`.agents/playbooks/cache-busting-playbook.md`), together with the rollout of its app. Card YAML: an edit in the HA UI or through the HA MCP server |
+| Rules | `panel/README.md`. For a question of contract `panel/docs/architecture.md` | `custom-card-guidelines.md`, `.agents/playbooks/ha-dashboard.md` |
 
 The panel was built to replace the `unifi-connect` dashboard on the wall displays. It has to do everything that dashboard does.
 The other dashboards stay in use, so a card that exists on both sides has to keep working on both.
@@ -34,31 +34,37 @@ Home Assistant:   sensor + attributes      script.<app>_relay ──► event <a
 
 - **State:** an app publishes a sensor with attributes. The Lovelace card and the panel gateway read the same sensor.
 - **Commands:** both call the same relay script with `command` and a JSON `payload`. The script fires `<app>_command`, and the app
-  acts (`appdaemon-architecture.md` §3). The panel has no way of its own into AppDaemon.
+  acts (`appdaemon-architecture.md` §3). The panel has no way of its own into AppDaemon. One exception: the Lovelace photo cards step
+  through the photos by calling `input_select.select_next`, `select_previous` and `select_option` themselves. The panel sends the relay
+  commands `next`, `previous` and `select` for that. A new photo command goes through the relay on both sides.
 - **Pictures:** apps put files where Home Assistant serves them under `/local/…`. The gateway fetches them there and gives a display
   an opaque address. It accepts only the exact path shapes in `art_reference.py` and `photo_reference.py`, so a new folder or file
   name in an app also needs a change there.
-- **One writer.** AppDaemon owns these resources. Neither front end writes a published sensor, a library or a picture itself.
+- **One writer.** AppDaemon owns the published sensors, its libraries and its pictures. Neither front end writes them.
 
 So a sensor, its attributes, a relay command and its payload are an **interface with two consumers**. Section 4 says how to change one.
 
 ## 3) What feeds each card
 
-Paths: apps under `appdaemon/apps/`, gateway modules under `panel/gateway/panel_gateway/`, views under `panel/client/src/views/`.
+Paths: apps under `appdaemon/apps/`, card JS in the folder of its app (some in its `cards/`), gateway modules under
+`panel/gateway/panel_gateway/`, views under `panel/client/src/views/`. The logic of a view is in `panel/client/src/core/` under a similar name.
 
 ### Cards with AppDaemon behind them
 
 | Card | App | Sensor | Relay script | Lovelace card | Gateway reads / acts | Views |
 |---|---|---|---|---|---|---|
-| Countdown | `countdown_app` | `sensor.countdown_status` | `countdown_relay` | `countdown-card`, `countdown-config-card` | `countdown_rows.py`, `countdown_style.py` / `countdown_actions.py` | `Countdown*.svelte` |
-| Notifications | `dashboard_notify` | `sensor.dashboard_notify_status` | `dashboard_notify_relay` | `dashboard-notify-card` | `connected.py`, `summaries.py` / `notice_actions.py` | `Notice*.svelte` |
+| Countdown | `countdown_app` | `sensor.countdown_status` | `countdown_relay` | `countdown-card`, `countdown-config-card` | `summaries.py`, `countdown_rows.py`, `countdown_style.py`, `art_reference.py` / `countdown_actions.py` | `Countdown*.svelte` |
+| Notifications | `dashboard_notify` | `sensor.dashboard_notify_status` | `dashboard_notify_relay` | `dashboard-notify-card` | `summaries.py`, `art_reference.py` / `notice_actions.py` | `Notice*.svelte` |
 | Health | `health_checks` | `sensor.health_check_status`, `input_datetime.appdaemon_heartbeat` | `health_check_relay` | `health-check-card`, `health-check-detail-card` | `checker_rows.py`, `health_words.py` / `health_actions.py` | `Health*.svelte` |
-| Lunch | `school_lunch_app` | `sensor.school_lunch_menu`, `input_text.school_lunch_selected_schools` | `school_lunch_relay` | `school-lunch-card`, `school-lunch-detail-card` | `lunch_week.py`, `school_card.py` / `lunch_actions.py` | `Lunch*.svelte` |
-| Schedule | `school_schedule_app` | `sensor.school_schedule` | none | `school-schedule-card`, `school-schedule-detail-card` | `schedule_glance.py`, `schedule_week.py`, `schedule_cycle.py`, `school_card.py` | `ScheduleGlance.svelte`, `SchoolDetail.svelte` |
+| Lunch | `school_lunch_app` | `sensor.school_lunch_menu`, `input_text.school_lunch_selected_schools`, and `binary_sensor.school_lunch_in_season`, a helper of Home Assistant | `school_lunch_relay` | `school-lunch-card`, `school-lunch-detail-card` | `summaries.py`, `lunch_week.py`, `school_card.py` / `lunch_actions.py` | `Lunch*.svelte` |
+| Schedule | `school_schedule_app` | `sensor.school_schedule`, and the same season helper | none | `school-schedule-card`, `school-schedule-detail-card` | `summaries.py`, `schedule_glance.py`, `schedule_week.py`, `schedule_cycle.py`, `school_card.py` | `ScheduleGlance.svelte`, `SchoolDetail.svelte` |
 | Movies | `media_dashboard_app` | `sensor.media_dashboard_status`, `sensor.media_dashboard_detail` | `media_dashboard_relay` | `media-dashboard-card`, `media-dashboard-detail-card` | `movie_rows.py`, `rating_logos.py` / `movie_actions.py` | `Movie*.svelte`, `Poster.svelte` |
-| Photos: which photo shows | `photo_frame_viewer` | `sensor.wall_display_photo_frame_status`, `input_select.wall_display_photo_frame_image` | `wall_display_photo_frame_relay` | `photo-frame-viewer-card`, `photo-display-card` | `photo_reference.py`, `photo_frame.py` / `photo_settings.py` | `PhotoGlance.svelte`, `Photo.svelte` |
-| Photos: what is fetched | `immich_fetcher` | `sensor.immich_fetcher_status` | `immich_fetcher_relay` | `immich-fetcher-card` | `photo_config.py`, `photo_form.py` / `photo_settings.py` | `PhotoSettings.svelte`, `PhotoForm.svelte` |
-| Board (Vestaboard) | `vestaboard_apps` | `sensor.vestaboard_configuration_status` | `vestaboard_configuration_relay` | `vestaboard-configuration-card` | `board_status.py`, `board_frame.py`, `board_ideas.py`, `board_readings.py` / `board_actions.py` | `Board*.svelte` |
+| Photos: which photo shows | `photo_frame_viewer` | `sensor.wall_display_photo_frame_status`, `input_select.wall_display_photo_frame_image` | `wall_display_photo_frame_relay` | `photo-frame-viewer-card`, `photo-display-card` | `photo_reference.py`, `photo_frame.py` / `photo_settings.py`, `photo_relay` in `upstream.py` | `PhotoGlance.svelte`, `Photo.svelte` |
+| Photos: what is fetched | `immich_fetcher` | `sensor.immich_fetcher_status` | `immich_fetcher_relay` | `immich-fetcher-card` | `photo_config.py`, `photo_form.py` / the same two | `PhotoSettings.svelte`, `PhotoForm.svelte` |
+| Board (Vestaboard) | `vestaboard_apps` | `sensor.vestaboard_configuration_status`. What hangs now: `sensor.vestaboard_message` of the HA integration | `vestaboard_configuration_relay` | `vestaboard-configuration-card` | `board_status.py`, `board_frame.py`, `board_ideas.py`, `board_readings.py`, `board_shown.py` / `board_actions.py` | `Board*.svelte` |
+
+**The gateway hears only the attributes it asks for.** Their names are in `KEYS` in `summaries.py`, and in `ATTRIBUTE_KEYS` and the additions
+for each group in `connected.py`. A new top-level attribute reaches no module before it is named there.
 
 The panel has no card for the other apps: `detection_summary_app` and `detection_summary_viewer` (cards on the HA dashboards only),
 `door_notify`, `laundry_notify`, `zigbee_ota`, `ha_update_metrics` and `assist_exposure_guard`.
@@ -83,8 +89,12 @@ Both front ends take these straight from Home Assistant.
 `board/` is a program of its own that is to take over the Vestaboard from `vestaboard_apps`. As of 29 December 2026 it runs beside
 AppDaemon as a silent test: it reads Home Assistant, decides what it would show, and writes to no real board. **AppDaemon stays the only
 writer until the owner approves the switch** (OP1512). The panel already has the second way (`board_keeper.py`, `board_orders.py`,
-`board_told.py`). It is off as long as `PANEL_BOARD_URL` is not set. Until the switch, a new Vestaboard function for people belongs into
-`vestaboard_apps`, and one about what hangs when belongs into `board/`.
+`board_told.py`). It is off as long as `PANEL_BOARD_URL` is not set.
+
+**Until the switch, everything that is to change the real board belongs in `vestaboard_apps`**, also what hangs when: the times in `apps-prod.yaml`
+(`weather_schedule`, `sleep_window` of the controller), and the settings of each automation, which the Board card changes through
+`vestaboard_configuration_relay` without a release. Start with `vestaboard_controller/README.md` and `automations/NEW-AUTOMATION-PLAYBOOK.md`.
+A change in `board/` changes only the silent test. Say so in the pull request.
 
 ## 4) Where a change belongs
 
@@ -100,7 +110,9 @@ writer until the owner approves the switch** (OP1512). The panel already has the
 **Changing a sensor or a relay command.** AppDaemon, the gateway and the card files are installed at different times, and each can go
 back alone. So every pair of versions has to work:
 
-1. Add, do not rename. A new attribute or command comes beside the old one.
+1. Add, do not rename. A new attribute or command comes beside the old one. Do not put a new **value** into a field with fixed values, such
+   as the `role` of a lunch item or a status: the gateway refuses what it does not know, and the day or the card stays empty until the panel
+   is installed. Give it a key of its own. If it has to be a new value, the consumers come first.
 2. Install the publisher first. Consumers treat a missing attribute as "not known" and not as an error.
 3. Remove the old one only after both front ends have been installed without it.
 4. Search both sides before you call a change safe: `git grep -n '<sensor or attribute>' -- appdaemon panel board home-assistant`.
@@ -111,20 +123,23 @@ ends have to wait for that before they say "done".
 ## 5) Traps between the two sides
 
 - **A new or renamed health checker breaks the panel's tests.** The panel knows the checkers from a fixed table
-  (`checker_rows.py`), and a test compares it with `apps-prod.yaml`. Panel CI does not run for that file. The next panel pull request
-  fails instead. Follow the AppDaemon change with the row in the panel at once.
+  (`checker_rows.py`), and a test compares it with `apps-prod.yaml`. Panel CI skips its tests when only that file changes, so the next panel
+  pull request fails instead. Follow the AppDaemon rollout with a panel pull request at once: the row in the order of `apps-prod.yaml`, the
+  number of checkers in `tests/test_checker_rows.py`, a new kind of dependency in `_SIGNS`, and for a repair button `REPAIRS` in
+  `health_actions.py`.
 - **More panel tests read files of the other side:** `apps-prod.yaml`, the checkers in `health_checks/checker_apps/`,
   `school_schedule_app.py`, `countdown_app.py`, most of `vestaboard_apps/`, `kitchen-timer-card.js`, and card YAML in
-  `home-assistant/cards/unifi-connect/` and `wall-display/`. Panel CI starts only for some of them (`paths` in
-  `.github/workflows/panel-ci.yml`). If you change one, run the panel's tests yourself:
+  `home-assistant/cards/unifi-connect/` and `wall-display/`. Panel CI tests a pull request only if it changes one of the paths in its `changes`
+  job (`.github/workflows/panel-ci.yml`), and only few of these files are there. If you change one, run the panel's tests yourself, from
+  the repo root:
 
   ```bash
-  cd panel/gateway && uv sync --locked && uv run --locked pytest -q
-  cd panel/client && npm ci --no-audit --no-fund && npm test
+  (cd panel/gateway && uv sync --locked && nice -n 19 uv run --locked pytest -q)
+  (cd panel/client && npm ci --no-audit --no-fund && nice -n 19 npm test)
   ```
 
 - **`panel` is not a required check on `main`.** GitHub lets you merge while Panel CI or Board CI is red. Look at them yourself.
-- **One side per pull request.** AppDaemon has the root `VERSION`, the panel has `panel/VERSION`. A feature on both sides is an AppDaemon
+- **One side per pull request.** AppDaemon has the root `VERSION`, the panel is released by its commit. A feature on both sides is an AppDaemon
   pull request, its rollout, then a panel pull request.
 - **An AppDaemon restart is visible on the walls.** The Vestaboard queue starts empty, and the overall health state reads `unknown` for 30 to
   35 minutes by design. A restart of Home Assistant starts every app anew as well, and the published sensors are gone until then.
@@ -132,7 +147,9 @@ ends have to wait for that before they say "done".
 
 ## 6) What stays out of this repository
 
-It is public. Which entity stands in which room, which display may control what, the addresses of the displays and the plan of the
-board program are encrypted in haynes-ops (`kubernetes/main/apps/flux-system/panel-private-config/`). Never put these, names of people,
-calendar entries, school names, camera pictures or screenshots of the live dashboards into code, tests, pull requests or the tracker.
-Tests use invented names.
+It is public. Four things are encrypted in haynes-ops (`kubernetes/main/apps/flux-system/panel-private-config/`): which entity stands in which
+view, what the wall displays may control, which address is which display, and the plan of the board program. Do not repeat them here. Some code
+and pages already name single entities, rooms or addresses. Do not add more than a module needs.
+
+Never put names of family members, calendar entries, school names, camera pictures or screenshots of the live dashboards into code, tests,
+pull requests or the tracker. Tests use invented names.
