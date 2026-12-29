@@ -36,6 +36,9 @@ FIRST = 30.0
 #: After a power cut everything starts at once, and the house needs some minutes. For so long after the start, what gave no answer is asked
 #: again soon.
 EARLY, SOON = 900.0, 10.0
+#: Later it is asked again after so long. Who gives an answer again is then heard within five minutes, also if each question before waited in
+#: vain. A new start of the program would bring nothing: each question is a new connection anyway.
+AGAIN = 120.0
 #: If no step was taken for so long, something is wrong and the program should be started again.
 STUCK = 120.0
 #: If somebody who reads has waited for so long, the board says so and goes on with what it knows.
@@ -75,19 +78,20 @@ class Service:
         self.keeper.tick()
         self._stepped = monotonic()
 
-    def read_house(self) -> None:
-        """What gives no answer keeps what was known. Too old weather is thrown away by the house itself."""
+    def read_house(self) -> bool:
+        """What gives no answer keeps what was known. Too old weather is thrown away by the house itself. No if something gave none."""
         missing = dict(what.split(": ", 1) for what in self.reader.read(self.house, self.clock()))
         for name in {*missing, *(who.removeprefix("read ") for who in self.keeper.broken() if who.startswith("read "))}:
             self.keeper.fault(f"read {name}", missing.get(name, ""))
+        return not missing
 
     def _look(self) -> bool:
-        """No if there is something that nobody has read since the start."""
+        """No if something gave no answer, or if there is something that nobody has read since the start."""
         try:
-            self.read_house()
+            all_told = self.read_house()
         finally:
             self._looked.set()
-        return not self.house.unread
+        return all_told and not self.house.unread
 
     def read_old(self) -> None:
         told, now = self.reader.about(self.plan.old), self.clock()
@@ -135,8 +139,8 @@ class Service:
 
     def _again(self, who: str, does: Callable[[], bool | None], seconds: float) -> None:
         while not self.stop.is_set():
-            soon = not self._try(who, does) and monotonic() - self._started < EARLY
-            self.stop.wait(min(seconds, SOON) if soon else seconds)
+            well = self._try(who, does)
+            self.stop.wait(seconds if well else min(seconds, SOON if monotonic() - self._started < EARLY else AGAIN))
 
     def _try(self, who: str, does: Callable[[], bool | None]) -> bool:
         """No if it failed, or says so itself."""

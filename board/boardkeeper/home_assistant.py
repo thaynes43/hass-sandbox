@@ -8,6 +8,7 @@ from http.client import HTTPException
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from boardkeeper.errors import kind
 from boardkeeper.house import WET, Event, House, Menu, SchoolDay, Weather
 from boardkeeper.web import ask
 
@@ -43,33 +44,33 @@ class HomeAssistant:
             if weather := self._weather(now, missing):
                 house.weather, house.unread = weather, house.unread - {"weather"}
         except _BROKEN as error:
-            missing.append(f"weather: {type(error).__name__}")
+            missing.append(f"weather: {kind(error)}")
         if self.school:
             try:
                 if (days := self._school()) is not None:
                     house.school, house.unread = days or house.school, house.unread - {"school"}
             except _BROKEN as error:
-                missing.append(f"school: {type(error).__name__}")
+                missing.append(f"school: {kind(error)}")
         if self.menus:
             try:
                 if (menus := self._menus()) is not None:
                     house.menus, house.unread = menus or house.menus, house.unread - {"menus"}
             except _BROKEN as error:
-                missing.append(f"menus: {type(error).__name__}")
+                missing.append(f"menus: {kind(error)}")
         values = dict[str, str]()
         for name, entity in self.values.items():
             try:
                 if value := self._value(entity):
                     values[name] = value
             except _BROKEN as error:
-                missing.append(f"{name}: {type(error).__name__}")
+                missing.append(f"{name}: {kind(error)}")
         house.values = values  # an old value is a wrong one
         for name, entity in self.calendars.items():
             try:
                 house.calendars = {**house.calendars, name: self._events(entity, now)}
                 house.unread -= {name}
             except _BROKEN as error:
-                missing.append(f"{name}: {type(error).__name__}")
+                missing.append(f"{name}: {kind(error)}")
         return missing
 
     def about(self, entity: str) -> Mapping[str, Any]:
@@ -88,7 +89,7 @@ class HomeAssistant:
             try:
                 hours = [(at.astimezone(now.tzinfo), _sky(hour.get("condition") or "")) for at, hour in self._forecast("hourly", now)]
             except _BROKEN as error:
-                missing.append(f"weather by the hour: {type(error).__name__}")  # what is known of the day is still worth something
+                missing.append(f"weather by the hour: {kind(error)}")  # what is known of the day is still worth something
         wet = next(((at, sky) for at, sky in hours if now < at and at.date() == now.date() and sky in WET), None)
         return Weather(
             _sky(sky), _whole(about.get("temperature")), _whole(today.get("temperature")), _whole(today.get("templow")),

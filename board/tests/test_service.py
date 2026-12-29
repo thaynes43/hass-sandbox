@@ -54,6 +54,8 @@ gives = ["agenda", "reminder"]
 class Fake(HTTPServer):
     asked: list[tuple[str, str]]
     answers: dict[str, Any]
+    #: It says no with this number, whatever it knows.
+    no: int | None
 
     @property
     def address(self) -> str:
@@ -70,7 +72,7 @@ def home() -> Iterator[Fake]:
             self.server.asked.append((self.command, self.path.split("?")[0]))
             found = next((answer for path, answer in self.server.answers.items() if self.path.startswith(path)), None)
             known = found is not None and self.headers["Authorization"] == f"Bearer {HOME_TOKEN}"
-            self.send_response(200 if known else 401)
+            self.send_response(self.server.no or (200 if known else 401))
             self.end_headers()
             self.wfile.write(json.dumps(found if known else {}).encode())
 
@@ -80,7 +82,7 @@ def home() -> Iterator[Fake]:
             pass
 
     server = Fake(("127.0.0.1", 0), Answer)
-    server.asked = []
+    server.asked, server.no = [], None
     server.answers = {
         "/api/states/weather.home": STATE, "/api/services/weather/get_forecasts": FORECAST, "/api/calendars/calendar.family": [],
         "/api/states/sensor.old": {"attributes": shows("a")}, "/api/states/sensor.library": {"attributes": saved("kind")}}
@@ -102,10 +104,23 @@ def failed(program: Service) -> dict[str, str]:
 def test_what_gives_no_answer_is_a_fault_until_it_does(home: Fake, tmp_path: Path) -> None:
     program, calendar = made(home, tmp_path), home.answers.pop("/api/calendars/calendar.family")
     program.read_house()
-    assert program.keeper.broken() == {"read family": "HTTPError"} and program.house.weather
+    assert program.keeper.broken() == {"read family": "HTTPError 401"} and program.house.weather
     home.answers["/api/calendars/calendar.family"] = calendar
     program.read_house()
     assert program.keeper.broken() == {}
+
+
+def test_the_log_has_the_number_of_a_no_and_nothing_of_what_is_private(home: Fake, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Also if the answer that says no has a calendar in it."""
+    home.answers["/api/calendars/calendar.family"] = [CHESS]
+    program, home.no = made(home, tmp_path), 503
+    for who, does in (("house", program._look), ("old", program.read_old), ("library", program.read_library)):
+        assert not program._try(who, does)
+    said = sorted(record.getMessage().split(" in ")[0] for record in caplog.records)
+    assert said == ["library: HTTPError 503", "old: HTTPError 503", "read family: HTTPError 503", "read weather: HTTPError 503"]
+    assert said == sorted(f"{who}: {what.split(' in ')[0]}" for who, what in failed(program).items())  # the panel shows the same
+    for private in (home.address, "127.0.0.1", str(home.server_port), "http://", "/api/", "weather.home", "calendar.family", "sensor.", "Chess", HOME_TOKEN):
+        assert private not in caplog.text
 
 
 def test_a_time_without_the_old_one_is_said_to_be_one(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

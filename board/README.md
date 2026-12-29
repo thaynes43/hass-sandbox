@@ -158,7 +158,8 @@ because nobody sees what it would pay for.
 
 `python -m boardkeeper` (`boardkeeper/service.py`) keeps the board, reads the house every five minutes and answers the panel. Each of these
 goes on if another one fails, and what fails is said once in the log and stands in the answer of `/v1/board`. The log has sources and
-reasons, but no titles, because these may be from a calendar.
+reasons, but no titles, because these may be from a calendar. If Home Assistant, or something in front of it, says no, the reason has its number:
+`HTTPError 503`.
 
 | From the environment | What it is |
 |---|---|
@@ -179,7 +180,8 @@ folder of another machine. Only a look at the past waits for the disk, and it gi
 
 **After a power cut** the house may need some minutes longer than the board. Until something was read once nobody knows whether a card about it is
 still true, so such a card is taken down, waits, and comes back with the rest of its time. For a quarter of an hour what gave no answer is asked
-again every ten seconds.
+again every ten seconds, and later every two minutes, however long it takes. So all is read again within five minutes after Home Assistant
+knows it again. The program is not started again for that: it would lose time and gain nothing, because each question is a new connection anyway.
 
 **In the shadow** it also writes down what the old program shows (`old` in the plan), so that a day of both can be laid side by side. The
 saved messages of the old one are taken over again and again (`old_library`), and the old one is not changed. Of these only messages with
