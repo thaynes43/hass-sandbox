@@ -63,6 +63,16 @@ def write_saved(path: str, text: str) -> None:
 _READERS: dict[str, FileWorker] = {}
 
 
+#: The apps that have not started: since when, and whether they gave up.
+_NOT_STARTED: dict[str, tuple[float, bool]] = {}
+
+
+def not_started() -> dict[str, tuple[float, bool]]:
+    """The apps that wait for their files, or gave up: for how many seconds, and whether they gave up."""
+    now = time.monotonic()
+    return {name: (now - since, gave_up) for name, (since, gave_up) in _NOT_STARTED.copy().items()}
+
+
 def by_command(data: dict) -> Hashable:
     return data.get("command")
 
@@ -108,6 +118,8 @@ class LateStart:
         start, comes after it, and last the requests that came in between.
         """
         self._then, self._startup = then, startup
+        if _NOT_STARTED.get(self._app.name, (0, True))[1]:  # one that is started again waits since the first time
+            _NOT_STARTED[self._app.name] = (time.monotonic(), False)
         self._app.create_task(self._wait(read))
 
     def holds(
@@ -194,11 +206,13 @@ class LateStart:
 
     def _fail(self) -> None:
         self._state = "failed"
+        _NOT_STARTED[self._app.name] = (time.monotonic(), True)
         self._kept.clear()
         self._app.log(f"This app does not start:\n{traceback.format_exc()}", level="ERROR")
 
     def _release(self, kwargs: Any = None) -> None:
         self._state = "runs"
+        _NOT_STARTED.pop(self._app.name, None)
         kept, self._kept = self._kept, {}
         dropped = []
         for came, lasting, name, carry_out in kept.values():

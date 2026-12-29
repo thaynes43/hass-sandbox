@@ -131,6 +131,10 @@ Adding a new protocol (e.g. Thread) requires only a new `apps.yaml` entry — no
 
 `ImageGenHealthChecker` watches the ComfyUI image-generation service by polling `GET /prompt` (`exec_info.queue_remaining`) via `ComfyUIStatusClient`. Two checks: **API Reachable** is a warning while the endpoint is unreachable, escalating to critical after `unreachable_after_s`; **Queue Progress** goes critical when the queue counter stays > 0 without any movement for `queue_stuck_after_s`. A wedged ComfyUI is the canonical symptom of the GPU falling off the PCI bus on the Proxmox host — only a host reboot fixes that — so this checker is **page-only**: no repair support. The 30-minute stuck threshold sits safely above the ~10.5-minute cold-start generation, and ComfyUI's in-memory queue resets to 0 on restart, which simply reads as healthy.
 
+### App Start Checker
+
+`AppStartChecker` names the apps that have waited for a file on `/media` for 10 minutes (warning) and those that gave up (critical). It reads a list that `providers/late_start.py` keeps in memory and makes no file call, so it runs while `/media` hangs. It repairs nothing: an app that waits starts by itself.
+
 ### Proxmox Host Checker
 
 `ProxmoxHostChecker` watches one server of the Proxmox cluster by what Proxmox itself says (`pve_up` in Prometheus), and cuts its power for 30 seconds when it has been offline for 15 minutes. The repair hits a real server that holds copies of our data, so it has rules the other power cycles do not have: missing or old data never cuts the power, all other servers and the storage must be fine, there is one attempt per outage, and the outlet comes back on even if AppDaemon dies in between. The only instance is `pve04`. Read `checker_apps/proxmox_host_checker/README.md` before you change anything in it.
@@ -591,6 +595,10 @@ health_checks/
 │   │   ├── __init__.py
 │   │   ├── battery_checker.py
 │   │   ├── ups_checker.py
+│   │   └── README.md
+│   ├── app_start_checker/
+│   │   ├── __init__.py
+│   │   ├── app_start_checker.py
 │   │   └── README.md
 │   ├── cloud_checker/
 │   │   ├── __init__.py

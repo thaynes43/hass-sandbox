@@ -215,6 +215,7 @@ def house(share, monkeypatch):
     share.HANGS_S = 30.0
     monkeypatch.setattr(LateStart, "ANSWER_S", 0.2)
     monkeypatch.setattr("providers.late_start._READERS", {})
+    monkeypatch.setattr("providers.late_start._NOT_STARTED", {})
     monkeypatch.setattr(LateStart, "PAUSES_S", (0.01,))
     made = House()
     yield made
@@ -571,7 +572,8 @@ def test_no_app_of_the_house_waits_for_the_share_and_the_z_wave_check_goes_on(ho
     monkeypatch.setattr(f"{checks}.http_check", AsyncMock(return_value={"status": "ok", "detail": "200"}))
     asyncio.run_coroutine_threadsafe(house.apps["zwave_health_checker"]._run_checks(), house.loop).result(1)
     ping.assert_awaited_once()
-    assert [data["command"] for event, data in house.events if event == "health_check_command"] == ["report_status"]
+    told = [data for event, data in house.events if event == "health_check_command"]
+    assert [data["command"] for data in told if json.loads(data["payload"])["checker_id"] == "zwave"] == ["report_status"]
     assert _workers() == 24
 
 
@@ -1186,3 +1188,77 @@ def test_half_a_library_without_another_copy_is_never_written_over(tmp_path, dam
     library.add_frame(LibraryFrame(**BoardLibrary.saved[0]))
     assert (tmp_path / damaged).read_text(encoding="utf-8") == NEW[:-9]
     assert any("CRITICAL" in text for text in said)
+
+
+# --------------------------------------------------------------------- the health check
+
+
+class Health:
+    """The checker of ``apps-prod.yaml``, and what it tells the health check controller."""
+
+    name = _entry_of("AppStartChecker")
+
+    def __init__(self, house: House) -> None:
+        self.house = house
+        house.add(_class_of(PROD[self.name]), self.name, PROD[self.name])
+
+    def told(self, command: str) -> list[dict]:
+        return [json.loads(data["payload"]) for event, data in self.house.events
+                if event == "health_check_command" and data["command"] == command]
+
+    def now(self) -> tuple[str, str]:
+        self.house.fire("health_check_recheck")
+        self.house.turn_over(self.name)
+        report = self.told("report_status")[-1]
+        assert report["checker_id"] == "app_start"
+        (result,) = report["results"]
+        return result["status"], result["detail"]
+
+
+def test_a_person_learns_which_apps_wait_and_that_they_run_again(house, share, tmp_path, monkeypatch, clock):
+    countdown, films = (case(house, tmp_path / "media", monkeypatch) for case in (Countdown, Films))
+    health = Health(house)
+    countdown.save()
+    films.save()
+    share.stops()
+    house.start()
+    wait_for(lambda: len(house.started) == 3 and countdown.says_it_waits() and films.says_it_waits())
+    assert health.told("register_checker")[0] == {
+        "checker_id": "app_start", "checker_name": "App Start", "check_names": ["Apps Started"]}
+    clock.return_value += 599
+    assert health.now() == ("ok", "Apps that wait for their files, less than 10 min so far: 2")
+    clock.return_value += 1
+    status, detail = health.now()
+    assert status == "warning" and "for 10 min" in detail and countdown.entry in detail and films.entry in detail
+    share.answers()
+    wait_for(lambda: countdown.begins() and films.begins())
+    assert health.now() == ("ok", "No app waits for its files")
+
+
+def test_an_app_that_is_started_again_has_waited_since_the_first_time(house, share, tmp_path, monkeypatch, clock):
+    case, health = Countdown(house, tmp_path / "media", monkeypatch), Health(house)
+    _waits(case, house, share)
+    house.start(health.name)
+    clock.return_value += 590
+    house.start(case.entry)
+    wait_for(lambda: len(house.started) == 3)
+    clock.return_value += 10
+    assert health.now()[0] == "warning"
+
+
+def test_an_app_that_gave_up_is_critical_until_it_starts_again(house, share, tmp_path, monkeypatch, clock):
+    case, health = Board(house, tmp_path / "media", monkeypatch), Health(house)
+    case.path.parent.mkdir(parents=True)
+    case.path.write_text("clock: [", encoding="utf-8")
+    house.start()
+    wait_for(lambda: len(house.started) == 2 and [text for text in house.told(case.entry, "ERROR") if "does not start" in text])
+    status, detail = health.now()
+    assert status == "critical" and case.entry in detail
+    case.save()
+    share.stops()
+    house.start(case.entry)
+    wait_for(lambda: case.says_it_waits())
+    assert health.now()[0] == "ok", "it waits, and not for long yet"
+    share.answers()
+    wait_for(case.begins)
+    assert health.now()[0] == "ok"

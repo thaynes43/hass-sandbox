@@ -212,6 +212,7 @@ health_check_controller (listens for health_check_command events from all checke
   │      confirm it reports on; proxmox_host_checker uses its second half, turn_on_and_confirm
   ├─ cloud_checker/cloud (root dependency)
   │    └─ depended on by: cielo, lock_batteries
+  ├─ app_start_checker/app_start (reads the list of waiting apps in providers/late_start, no file call)
   ├─ mqtt_broker_checker/mqtt_broker (root dependency)
   │    └─ depended on by: zigbee, basement_lights, downstairs_lights, upstairs_lights, exterior_lights
   ├─ network_protocol_checker/zigbee (depends on: mqtt_broker)

@@ -721,6 +721,8 @@ health_check_controller:
       warning: 0
     shade_gateway:  # the checker itself enforces the auto-restart grace
       critical: 0   # period internally — page immediately once it goes critical
+    app_start:      # the checker itself waits 10 minutes before it warns
+      warning: 0
     protect_batteries:
       # Longer than protect's outage confirmation (outage_grace 180s +
       # one 300s poll): a Protect outage flips protect critical first,
@@ -734,7 +736,7 @@ health_check_controller:
   # published as a critical checker (HealthCheckerNotRegistered) — through
   # the default critical for-gate above (alert_for_overrides do not apply),
   # so a restart that heals it in time never pages.
-  # Normal start-up registers all 26 checkers within seconds; the lights'
+  # Normal start-up registers all 27 checkers within seconds; the lights'
   # warm-up is a status after registration, not a missing registration.
   registration_watchdog_enabled: true
   registration_restart_after_s: 120
@@ -1617,6 +1619,16 @@ imagegen_health_checker:
       API Reachable: ImageGenUnreachable
     labels:
       namespace: ai
+
+# Which apps still wait for /media, or did not start (OP1518). It repairs nothing.
+app_start_checker:
+  module: health_checks.checker_apps.app_start_checker.app_start_checker
+  class: AppStartChecker
+  disable: true
+  checker_id: app_start
+  checker_name: App Start
+  check_interval_s: 60
+  warn_after_s: 600
 
 media_dashboard_app:
   module: media_dashboard_app.media_dashboard_app

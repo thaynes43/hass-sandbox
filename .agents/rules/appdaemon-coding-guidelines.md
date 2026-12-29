@@ -79,6 +79,7 @@ def initialize(self) -> None:
 - **Only `FileNotFoundError` means that nothing was saved.** Every other `OSError` means that the share does not answer yet, and has to reach `LateStart`. `os.path.exists` answers "no" to both, so do not use it to decide on defaults. `read_saved` does this, and keeps a damaged file as `<path>.damaged` before the app saves over it. When no copy can be made, the app starts too, but `write_saved` refuses to save (`LateStart.may_save` checks it, for an app that writes in its own way). `write_saved` never leaves half a file.
 - Write nothing before the saved file was read once.
 - `holds(...)` keeps the events that come in between. Commands in `settings` only change what is saved: all of them are carried out, however old, so one that was sent twice is carried out twice. `when_old` takes out of an old one what nobody wants any more, such as a picture that costs money. Of the others only the last one per `target` is, and only when it is younger than two minutes. Leave an event out when it means something only at that moment (a motion, a tap on what is shown now).
+- An app that waits for 10 minutes, or gives up, is named by the health check `app_start`. Nothing has to be done for that.
 - `holds` takes a sync callback, not an `async def`.
 - `appdaemon/tests/test_late_start.py` starts every app of `apps-prod.yaml` with a share that does not answer. A new app that reads a file first gets a `Case` there. In other tests, `start_app(app)` from `conftest.py` takes the place of `app.initialize()`.
 
