@@ -793,6 +793,33 @@ zwave_health_checker:
   repair_recovery_wait_s: 300
   auto_repair_enabled_default: true
   auto_repair_delay_min_default: 5  # dwell before the first restart
+  # When the controller reads "jammed": ping a mains-powered node.
+  # zwave-js can wait for itself after a jam (2026-12-28: 66 min, 2026-12-29:
+  # 15 min). The radio and the board are fine then, and one ordinary message
+  # ends it. A ping is no restart and has no part in the cap above. It delays
+  # no restart and no page either: the pings are over before the first of them.
+  jam_state: jammed
+  # The driver recovered by itself within 9 s in the seven other jams of December,
+  # and the longest burst of the node that sets them off was 51 s.
+  jam_grace_s: 60
+  # An answered ping ended the jam within 60 ms. The longest transmission that
+  # nobody answered took 20 s.
+  jam_ping_interval_s: 30
+  jam_ping_max_per_hour: 6
+  # Range extenders: powered from the wall, nothing connected, nothing switches.
+  jam_ping_nodes:
+    - name: basement rumpus range extender
+      button: button.basement_rumpus_range_extender_ping
+      status_entity: sensor.basement_rumpus_range_extender_node_status
+    - name: upstairs laundry range extender
+      button: button.upstairs_laundry_range_extender_ping
+      status_entity: sensor.upstairs_laundry_range_extender_node_status
+    # Last: its "AC mains disconnected" sensor has read "on" for at least 30
+    # days. Its battery stayed at 100 % all that time, so it most likely has
+    # power and only the "re-connected" message was lost.
+    - name: garage range extender
+      button: button.garage_range_extender_ping
+      status_entity: sensor.garage_range_extender_node_status
 
 cielo_health_checker:
   module: health_checks.checker_apps.device_group_checker.device_group_checker
