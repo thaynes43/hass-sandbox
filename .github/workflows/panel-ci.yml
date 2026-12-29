@@ -8,6 +8,8 @@ on:
     paths:
       - "panel/**"
       - "appdaemon/apps/countdown_app/countdown_app.py"
+      # The panel has a row for each health checker in it.
+      - "appdaemon/apps/apps-prod.yaml"
       # The Board's live values: the panel's tests run them through the controller's own code.
       - "appdaemon/apps/vestaboard_apps/_shared/template_resolver.py"
       - "appdaemon/providers/vestaboard/character_encoding.py"
@@ -43,8 +45,9 @@ jobs:
         run: |
           set -euo pipefail
           publisher=appdaemon/apps/countdown_app/countdown_app.py
+          checkers=appdaemon/apps/apps-prod.yaml
           board=(appdaemon/apps/vestaboard_apps/_shared/template_resolver.py appdaemon/providers/vestaboard/character_encoding.py board/boardkeeper/ board/preview/)
-          paths=(panel/ .github/workflows/panel-ci.yml "$publisher" "${board[@]}")
+          paths=(panel/ .github/workflows/panel-ci.yml "$publisher" "$checkers" "${board[@]}")
           case "$EVENT_NAME" in
             pull_request)
               : "${BASE_REF:?Missing pull request base ref}"
@@ -72,7 +75,8 @@ jobs:
               ;;
           esac
 
-          if [[ "$changed" == "$publisher" ]]; then
+          # Only the gateway's tests read these two.
+          if [[ -n "$changed" && -z "$(grep -vxF -e "$publisher" -e "$checkers" <<< "$changed")" ]]; then
             echo "should_run=publisher" >> "$GITHUB_OUTPUT"
           elif [[ -n "$changed" ]]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"

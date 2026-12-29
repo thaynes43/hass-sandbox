@@ -229,7 +229,7 @@ work stays outside `appdaemon/`, root `docker/`, root `docs/` and
 `home-assistant/`. OP1023 adds `panel/` to `.dockerignore` for AppDaemon.
 
 OP1023 owns `.github/workflows/panel-ci.yml`. Run on every PR to main, on main
-pushes touching `panel/**`, the countdown publisher or the workflow, on
+pushes touching `panel/**`, the countdown publisher, `apps-prod.yaml` or the workflow, on
 `merge_group`, and on manual dispatch. The `changes` job uses the PR merge-base
 diff, the previous tip on push, the merge-group base SHA, or forced execution on manual dispatch. Run
 `client` (lint, types, unit and bundle size) and `gateway` (lint, types and
@@ -242,7 +242,8 @@ merge queue. Image publishing is a separate OP1029 workflow using `panel/VERSION
 The existing `test`, `docs-build` and `build-and-push` conclude green by skip
 for a panel-only PR. AppDaemon-only changes keep their existing checks.
 A change to `appdaemon/apps/countdown_app/countdown_app.py` also triggers
-the gateway job to compare countdown behavior against the publisher. Other
+the gateway job to compare countdown behavior against the publisher, and one to
+`appdaemon/apps/apps-prod.yaml` to compare the table of health checkers. Other
 AppDaemon-only changes skip panel jobs. Mixed paths run both sets. A workflow-only change runs its
 own jobs. `docs/**` changes run the docs build. An edit to root `README.md`
 alone skips all four workloads. Neither docs case triggers an image build.

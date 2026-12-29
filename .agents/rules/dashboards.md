@@ -127,10 +127,9 @@ ends have to wait for that before they say "done".
 ## 5) Traps between the two sides
 
 - **A new or renamed health checker breaks the panel's tests.** The panel knows the checkers from a fixed table
-  (`checker_rows.py`), and a test compares it with `apps-prod.yaml`. Panel CI skips its tests when only that file changes, so the next panel
-  pull request fails instead. Follow the AppDaemon rollout with a panel pull request at once: the row in the order of `apps-prod.yaml`, the
-  number of checkers in `tests/test_checker_rows.py`, a new kind of dependency in `_SIGNS`, and for a repair button `REPAIRS` in
-  `health_actions.py`.
+  (`checker_rows.py`), and a test compares it with `apps-prod.yaml`. Panel CI runs that test when the file changes. Add to the same pull
+  request: the row in the order of `apps-prod.yaml`, the number of checkers in `tests/test_checker_rows.py`, a new kind of dependency in
+  `_SIGNS`, and for a repair button `REPAIRS` in `health_actions.py`. The card has room for 24 checkers that are no dependency.
 - **More panel tests read files of the other side:** `apps-prod.yaml`, the checkers in `health_checks/checker_apps/`,
   `school_schedule_app.py`, `countdown_app.py`, most of `vestaboard_apps/`, `kitchen-timer-card.js`, and card YAML in
   `home-assistant/cards/unifi-connect/` and `wall-display/`. Panel CI tests a pull request only if it changes one of the paths in its `changes`
