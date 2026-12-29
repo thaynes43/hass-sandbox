@@ -4,16 +4,45 @@ Monitors the Z-Wave stack. Checks: `Integration Status`
 (`sensor.800_series_long_range_gpio_module_status`, healthy = `ready`),
 `Radio Ping` (`tubeszb-zwave01.haynesnetwork`), and `Web UI`
 (`https://zwave.haynesops.com`). `check_interval_s: 180`.
-`supports_repair: yes` — ESPHome **software** restart of the TubesZB board,
-auto-repair defaults **on**. Root dependency (`zwave_batteries` depends on it).
+`supports_repair: yes` — auto-repair defaults **on**: an ESPHome **software**
+restart of the TubesZB board, and beside it pings of a range extender while the
+controller reads `jammed`. Root dependency (`zwave_batteries` depends on it).
 
 > 🚫 **HARD STOP — never power-cycle this board.** Not through UniFi PoE port
 > cycling, not through any switch or plug, not "just once". The previous
 > TubesZB dongle was destroyed by repeated PoE restarts. The **only**
-> sanctioned action is `button.restart_the_esp32_device_2` (the ESPHome
+> sanctioned restart is `button.restart_the_esp32_device_2` (the ESPHome
 > software restart), and you should reach it through `start_repair` rather
 > than pressing it directly, so the rate limits and recovery verification
 > apply.
+
+## First question: does it say `jammed`?
+
+Read `Integration Status`. The words `Controller is jammed since …` (before
+v1.37.0: `got 'jammed'`) mean a different fault from the rest of this page, and
+the board is not the cause:
+
+- **What happens.** After a short radio jam the driver (zwave-js 15.34.2) can
+  wait for itself: the message it wants to repeat sits in a queue that sends
+  nothing while the controller counts as jammed, and it counts as jammed until
+  something was sent. Devices still report, no command goes out. A restart of
+  the ESP32 does not change that: the driver keeps its queue and its status.
+- **What ends it.** Any ordinary message. The checker pings a range extender
+  after 60 s, up to three of them 30 s apart. This is not a restart and costs no
+  budget. On 2026-12-29 a ping ended a 15-minute jam within 60 ms. Only `ready`
+  is a recovery. An accepted press, `unknown`, `unavailable` or `unresponsive`
+  is not.
+- **What you do.** Wait for the pings: they are over 150 s after the jam began,
+  before any restart and any page. Do not send `start_repair`: it restarts the
+  board, which does not end a jam and costs one of three restarts. If the detail
+  says `Auto-repair is off, so no ping goes out`, escalate with the button it
+  names.
+- **All pings without success** (`Pinged without success: …`): the ladder below
+  applies. Say in the escalation which nodes were pinged. A person can still
+  look for a device that sends without a pause in the driver log (haynes-ops
+  `.agents/runbooks/zwave-jammed-controller.md`).
+- **`limit of 6 pings an hour`**: the controller leaves `jammed` and jams again,
+  over and over. Something disturbs the radio. Escalate with that sentence.
 
 ## Why this checker pages at all
 
@@ -49,6 +78,7 @@ up** or was never applicable. Do not expect to fix it with another restart.
 
 ## Diagnosis
 
+0. `Integration Status` says `jammed` → the section above, not this one.
 1. Read `checkers.zwave.checks[]`:
    - `Integration Status` red, `Radio Ping` **green** → the stale-client wedge.
      The board is alive and holding a dead TCP session.
