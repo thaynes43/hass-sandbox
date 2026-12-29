@@ -736,7 +736,7 @@ health_check_controller:
   # published as a critical checker (HealthCheckerNotRegistered) — through
   # the default critical for-gate above (alert_for_overrides do not apply),
   # so a restart that heals it in time never pages.
-  # Normal start-up registers all 27 checkers within seconds; the lights'
+  # Normal start-up registers all 28 checkers within seconds; the lights'
   # warm-up is a status after registration, not a missing registration.
   registration_watchdog_enabled: true
   registration_restart_after_s: 120
@@ -1620,7 +1620,7 @@ imagegen_health_checker:
     labels:
       namespace: ai
 
-# Which apps still wait for /media, or did not start (OP1518). It repairs nothing.
+# Which apps have not finished starting, mostly because /media does not answer, or gave up (OP1518). It repairs nothing.
 app_start_checker:
   module: health_checks.checker_apps.app_start_checker.app_start_checker
   class: AppStartChecker

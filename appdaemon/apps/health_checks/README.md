@@ -133,7 +133,7 @@ Adding a new protocol (e.g. Thread) requires only a new `apps.yaml` entry — no
 
 ### App Start Checker
 
-`AppStartChecker` names the apps that have waited for a file on `/media` for 10 minutes (warning) and those that gave up (critical). It reads a list that `providers/late_start.py` keeps in memory and makes no file call, so it runs while `/media` hangs. It repairs nothing: an app that waits starts by itself.
+`AppStartChecker` names the apps that have not finished starting after 10 minutes (warning), mostly because `/media` does not answer, and those that gave up (critical). It reads a list that `providers/late_start.py` keeps in memory and makes no file call, so it runs while `/media` hangs. It repairs nothing: an app that waits starts by itself.
 
 ### Proxmox Host Checker
 

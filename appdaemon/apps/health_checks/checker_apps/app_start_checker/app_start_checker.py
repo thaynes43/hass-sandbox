@@ -1,9 +1,9 @@
-"""App Start Checker — tells which apps still wait for their files, or did not start.
+"""App Start Checker — tells which apps have not finished starting, or gave up.
 
 An app that needs a file from ``/media`` waits for it with ``providers.late_start.LateStart`` and then
 starts by itself. Until then it does nothing, and only its own log says so. This checker reads the list
-that ``LateStart`` keeps in memory. It makes no file call, so it runs while ``/media`` hangs, and it
-repairs nothing.
+that ``LateStart`` keeps in memory, and asks AppDaemon which of these apps were stopped. It makes no file
+call, so it runs while ``/media`` hangs, and it repairs nothing.
 
 Communication with the controller is event-only (never ``get_app``).
 """
@@ -28,7 +28,7 @@ START_CHECK = "Apps Started"
 
 
 class AppStartChecker(hass.Hass):
-    """Warns about apps that wait too long for their files; critical for one that gave up."""
+    """Warns about apps that take too long to start; critical for one that gave up."""
 
     def initialize(self) -> None:
         args = self.args or {}
@@ -56,7 +56,7 @@ class AppStartChecker(hass.Hass):
         self._tell("report_status", results=[self._result()])
 
     def _result(self) -> Dict[str, str]:
-        apps = not_started()
+        apps = {name: told for name, told in not_started().items() if not self._is_stopped(name)}
         failed = sorted(name for name, (_, gave_up) in apps.items() if gave_up)
         long = {name: s for name, (s, gave_up) in apps.items() if not gave_up and s >= self._warn_after_s}
         details = [] if apps else ["No app waits for its files"]
@@ -64,16 +64,20 @@ class AppStartChecker(hass.Hass):
             details.append(f"Did not start, the AppDaemon log says why: {', '.join(failed)}")
         if long:
             details.append(
-                f"No answer from /media for {max(long.values()) / 60:.0f} min. "
-                f"These apps start by themselves when it answers: {', '.join(sorted(long))}"
+                f"Not finished starting for {max(long.values()) / 60:.0f} min; mostly the network folder /media does "
+                f"not answer, and they go on by themselves when it does: {', '.join(sorted(long))}"
             )
         if apps and not details:
-            details.append(f"Apps that wait for their files, less than {self._warn_after_s / 60:.0f} min so far: {len(apps)}")
+            details.append(f"Not finished starting, less than {self._warn_after_s / 60:.0f} min so far: {len(apps)} app(s)")
         return {
             "name": START_CHECK,
             "status": "critical" if failed else "warning" if long else "ok",
             "detail": ". ".join(details),
         }
+
+    def _is_stopped(self, name: str) -> bool:
+        """Whether a person stopped the app. AppDaemon also stops every app before it starts them all again."""
+        return self.get_state(f"app.{name}", namespace="admin") == "terminated"
 
     def _tell(self, command: str, **payload: Any) -> None:
         self.fire_event(

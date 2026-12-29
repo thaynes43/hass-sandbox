@@ -40,7 +40,7 @@ The library is saved in `frame_library_path`, with the version before as `.bak`.
 | `/media` does not answer, or answers with an error | Logs one warning, waits, and starts by itself with the saved library. It writes nothing before. Changes from the card are kept and saved afterwards, each of them: "save art" pressed three times makes three frames. A frame is pushed only when the request is younger than two minutes. |
 | Neither file | Starts a new library with one example frame |
 | No library, but a `.bak` | Restores the library from it |
-| A library that cannot be understood, and a good `.bak` | Restores the library from it and keeps the other file as `.damaged`. If it cannot make that copy, it shows the frames of the `.bak` and saves nothing until somebody repairs the file |
+| A library that cannot be understood, and a good `.bak` | Restores the library from it and keeps the other file as `.damaged`. If nothing can be written there (read-only, no permission, full), it shows the frames of the `.bak` and saves nothing until somebody repairs the file. After any other error it tries again |
 | A file that cannot be understood, and no good one | Shows only the example frame and saves nothing until somebody repairs the file |
 
 ## Associated card

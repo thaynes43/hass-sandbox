@@ -356,7 +356,7 @@ The shared `check_utils` module provides reusable building blocks like `ping_che
 | Shade Batteries | `BatteryChecker` | PowerView shade battery levels; downgrades implausible drops to warning (disconnect-aware) so a gateway blip isn't a low-battery page | No |
 | Shade Gateway | `ShadeGatewayChecker` | Gateway RF-disconnect detection across all PowerView shades (implausible 0% flaps), gateway-wide episode tracking | Yes — PoE port 32 power-cycle |
 | Cloud | `CloudChecker` | HTTPS reachability of Google, Cloudflare and Apple — the internet connection the cloud integrations need | No |
-| App Start | `AppStartChecker` | Apps that wait for a file on `/media` (warning after 10 minutes) or gave up (critical) | No — a waiting app starts by itself |
+| App Start | `AppStartChecker` | Apps that have not finished starting after 10 minutes, mostly because `/media` does not answer (warning), or gave up (critical) | No — a waiting app starts by itself |
 | UPS | `UpsChecker` | Battery charge and load of each UPS; pages straight away, never debounced | No |
 | Z-Wave Batteries | `BatteryChecker` | Z-Wave device battery levels, leak sensors included; shown grey while Z-Wave itself is down | No |
 | Zigbee Batteries | `BatteryChecker` | Zigbee sensor battery levels; shown grey while Zigbee is down | No |

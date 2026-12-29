@@ -9,6 +9,7 @@ a :class:`LateStart` and returns.
 from __future__ import annotations
 
 import asyncio
+import errno
 import functools
 import json
 import os
@@ -24,12 +25,20 @@ from providers.file_worker import FileWorker
 _NOT_KEPT: set[str] = set()
 
 
+def cannot_be_written(exc: OSError) -> bool:
+    """Whether the share answered, and lets nothing be written: read-only, no permission, or full.
+
+    That does not pass while an app waits. After any other error the next try may work.
+    """
+    return exc.errno in (errno.EROFS, errno.EACCES, errno.EPERM, errno.ENOSPC, errno.EDQUOT)
+
+
 def read_saved(path: str, log: Callable[[str], None], parse: Callable[[str], Any] = json.loads) -> Any:
     """What the app saved in *path*, or None when there is no such file.
 
     Only that leads to defaults. Any other ``OSError`` goes up: the share has not answered yet. A file
-    that is there and makes no sense is kept as ``<path>.damaged``, for the app saves over it. When that
-    is not possible, as on a read-only share, the app starts too, but :meth:`LateStart.may_save` forbids to save.
+    that is there and makes no sense is kept as ``<path>.damaged``, for the app saves over it. When nothing
+    can be written there, as on a read-only share, the app starts too, but :meth:`LateStart.may_save` forbids to save.
     """
     _NOT_KEPT.discard(path)
     try:
@@ -42,6 +51,8 @@ def read_saved(path: str, log: Callable[[str], None], parse: Callable[[str], Any
             shutil.copyfile(path, f"{path}.damaged")
             kept = f"A copy is kept as {path}.damaged"
         except OSError as why:
+            if not cannot_be_written(why):
+                raise
             _NOT_KEPT.add(path)
             kept = f"No copy of it could be kept ({why!r}), so NOTHING IS SAVED until it is repaired and the app restarted"
         log(f"{path} is damaged ({exc!r}). {kept}. The app starts with its defaults")
@@ -68,7 +79,10 @@ _NOT_STARTED: dict[str, tuple[float, bool]] = {}
 
 
 def not_started() -> dict[str, tuple[float, bool]]:
-    """The apps that wait for their files, or gave up: for how many seconds, and whether they gave up."""
+    """The apps that have not finished starting, or gave up: for how many seconds, and whether they gave up.
+
+    One that was stopped is still among them, for only AppDaemon knows that.
+    """
     now = time.monotonic()
     return {name: (now - since, gave_up) for name, (since, gave_up) in _NOT_STARTED.copy().items()}
 

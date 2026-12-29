@@ -143,7 +143,8 @@ ends have to wait for that before they say "done".
 
 - **`panel` is not a required check on `main`.** GitHub lets you merge while Panel CI or Board CI is red. Look at them yourself.
 - **One side per pull request.** AppDaemon has the root `VERSION`, the panel is released by its commit. A feature on both sides is an AppDaemon
-  pull request, its rollout, then a panel pull request.
+  pull request, its rollout, then a panel pull request. The row of a new health checker is the exception (above): the panel shows it only when
+  the checker reports.
 - **An AppDaemon restart is visible on the walls.** The Vestaboard queue starts empty, and the overall health state reads `unknown` for 30 to
   35 minutes by design. A restart of Home Assistant starts every app anew as well, and the published sensors are gone until then.
 - **A panel rollout reloads both wall displays.** One of them rings the kitchen timers.

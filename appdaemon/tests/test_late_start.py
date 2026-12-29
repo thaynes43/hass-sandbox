@@ -11,6 +11,7 @@ import errno
 import importlib
 import itertools
 import json
+import shutil
 import sys
 import threading
 import time
@@ -32,7 +33,7 @@ if "hassapi" not in sys.modules:
     sys.modules["hassapi"] = MagicMock(Hass=type("_MockHass", (), {"__init__": lambda self, *a, **kw: None}))
 
 from calendar_from_schedule_app.sync_state import SyncState, load_sync_state, save_sync_state
-from providers.late_start import LateStart, read_saved, write_saved
+from providers.late_start import LateStart, not_started, read_saved, write_saved
 from vestaboard_apps.vestaboard_configuration.frame_library import FrameLibrary, LibraryFrame
 
 GRID = [[0] * 22 for _ in range(6)]
@@ -53,6 +54,8 @@ class House:
         self.apps: dict[str, Any] = {}
         self.started: list[str] = []
         self.states: dict[str, dict] = {}
+        self.admin: dict[str, str] = {}  # AppDaemon's own namespace: what it says about each app
+        self._tasks: dict[str, list] = defaultdict(list)
         self.services: list[tuple[str, dict]] = []
         self.events: list[tuple[str, dict]] = []
         self.timers: list[tuple[Any, Callable, dict]] = []
@@ -131,8 +134,11 @@ class House:
 
         def create_task(coroutine: Any, *a: Any, **kw: Any) -> Any:
             if on_the_loop():
-                return self.loop.create_task(coroutine)
-            return asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+                task: Any = self.loop.create_task(coroutine)
+            else:
+                task = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+            self._tasks[name].append(task)
+            return task
 
         def listen_event(callback: Callable, event: str, **kw: Any) -> str:
             self._listeners[event].append(lambda data: in_turn(callback, event, dict(data), kw))
@@ -145,7 +151,9 @@ class House:
             self.states[entity] = {"state": state, "attributes": attributes or {}}
             return answer(None)
 
-        def get_state(entity: Any = None, attribute: Any = None, **kw: Any) -> Any:
+        def get_state(entity: Any = None, attribute: Any = None, namespace: str = "", **kw: Any) -> Any:
+            if namespace == "admin":
+                return answer(self.admin.get(entity))
             found = self.states.get(entity)
             if found is None or attribute == "all":
                 return answer(found)
@@ -171,13 +179,21 @@ class House:
 
         async def one_by_one() -> None:
             for name in names or self.apps:
+                self.admin[f"app.{name}"] = "initializing"
                 try:
                     await self.loop.run_in_executor(self.pool, self.apps[name].initialize)
                 except Exception as exc:
                     self.logs.append((name, "ERROR", f"initialize() failed: {exc!r}"))
+                self.admin[f"app.{name}"] = "idle"
                 self.started.append(name)
 
         asyncio.run_coroutine_threadsafe(one_by_one(), self.loop)
+
+    def stop(self, name: str) -> None:
+        """What ``terminate_app`` does. The object stays, and AppDaemon can start it again."""
+        for task in self._tasks.pop(name, []):
+            self.loop.call_soon_threadsafe(task.cancel)
+        self.admin[f"app.{name}"] = "terminated"
 
     def fire(self, event: str, **data: Any) -> None:
         self.events.append((event, data))
@@ -1073,6 +1089,53 @@ def test_an_app_with_half_a_file_starts_and_keeps_it(case, house, share, tmp_pat
     assert Path(f"{app.path}.damaged").read_text(encoding="utf-8") == half
 
 
+NEVER, LATER = ("EROFS", "EACCES", "EPERM", "ENOSPC", "EDQUOT"), ("EIO", "ESTALE", "ETIMEDOUT", "ENOTCONN")
+
+
+def _copy_fails(monkeypatch, *errors: str) -> list[str]:
+    """The next copies end with these errors, and the ones after them work."""
+    left, real = list(errors), shutil.copyfile
+
+    def copy(*args: Any, **kwargs: Any) -> Any:
+        if left:
+            raise OSError(getattr(errno, left.pop(0)), "no copy")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("shutil.copyfile", copy)
+    return left
+
+
+@pytest.mark.parametrize("error", NEVER + LATER)
+def test_only_a_share_that_lets_nothing_be_written_ends_the_attempts_to_copy(tmp_path, monkeypatch, error):
+    file, said = tmp_path / "saved.json", []
+    file.write_text('{"half": ', encoding="utf-8")
+    _copy_fails(monkeypatch, error)
+    if error in NEVER:
+        assert read_saved(str(file), said.append) is None and "NOTHING IS SAVED" in said[0]
+        return
+    with pytest.raises(OSError, match="no copy"):
+        read_saved(str(file), said.append)
+    assert said == [], "nothing is decided yet"
+    assert read_saved(str(file), said.append) is None
+    assert (tmp_path / "saved.json.damaged").read_text(encoding="utf-8") == '{"half": '
+    write_saved(str(file), "{}")
+    assert file.read_text(encoding="utf-8") == "{}"
+
+
+def test_an_app_tries_again_when_the_copy_of_a_damaged_file_fails_once(house, share, tmp_path, monkeypatch):
+    case = Countdown(house, tmp_path / "media", monkeypatch)
+    case.save()
+    half = case.path.read_text(encoding="utf-8")[:-9]
+    case.path.write_text(half, encoding="utf-8")
+    left = _copy_fails(monkeypatch, "EIO")
+    house.start(case.entry)
+    wait_for(lambda: Path(f"{case.path}.damaged").exists() and house.started)
+    assert left == [] and Path(f"{case.path}.damaged").read_text(encoding="utf-8") == half
+    wait_for(lambda: case.entry not in not_started())
+    house.command(case.asked, "set_rotation_interval", seconds=50)
+    wait_for(lambda: '"rotation_interval_s": 50' in case.path.read_text(encoding="utf-8"))
+
+
 # -------------------------------------------------------------------- the frame library
 
 
@@ -1097,6 +1160,26 @@ def test_a_damaged_library_that_cannot_be_copied_is_shown_from_its_backup_and_ne
     assert _names(library) == ["Old"] and [text for text in said if "BLOCKED" in text]
     library.save()
     assert path.read_text(encoding="utf-8") == NEW[:-5]
+
+
+@pytest.mark.parametrize("copies", [0, 1], ids=["of the damaged file", "of the backup"])
+@pytest.mark.parametrize("error", LATER)
+def test_a_library_whose_copy_fails_once_is_restored_by_the_next_try(tmp_path, monkeypatch, error, copies):
+    library, path, said = _library(tmp_path)
+    path.write_text(NEW[:-5], encoding="utf-8")
+    Path(f"{path}.bak").write_text(OLD, encoding="utf-8")
+    if copies:
+        Path(path).unlink()
+    _copy_fails(monkeypatch, error)
+    with pytest.raises(OSError, match="no copy"):
+        library.load()
+    library.save()
+    assert copies or path.read_text(encoding="utf-8") == NEW[:-5], "nothing is saved until a try has worked"
+    library.load()
+    assert _names(library) == ["Old"] and path.read_text(encoding="utf-8") == OLD
+    assert copies or Path(f"{path}.damaged").read_text(encoding="utf-8") == NEW[:-5]
+    library.add_frame(LibraryFrame(**BoardLibrary.saved[0] | {"name": "Next"}))
+    assert "Next" in path.read_text(encoding="utf-8")
 
 
 def test_a_backup_that_cannot_be_put_back_is_shown_and_can_be_saved(tmp_path, no_copies):
@@ -1206,8 +1289,8 @@ class Health:
         return [json.loads(data["payload"]) for event, data in self.house.events
                 if event == "health_check_command" and data["command"] == command]
 
-    def now(self) -> tuple[str, str]:
-        self.house.fire("health_check_recheck")
+    def now(self, event: str = "health_check_recheck") -> tuple[str, str]:
+        self.house.fire(event)
         self.house.turn_over(self.name)
         report = self.told("report_status")[-1]
         assert report["checker_id"] == "app_start"
@@ -1226,10 +1309,11 @@ def test_a_person_learns_which_apps_wait_and_that_they_run_again(house, share, t
     assert health.told("register_checker")[0] == {
         "checker_id": "app_start", "checker_name": "App Start", "check_names": ["Apps Started"]}
     clock.return_value += 599
-    assert health.now() == ("ok", "Apps that wait for their files, less than 10 min so far: 2")
+    assert health.now() == ("ok", "Not finished starting, less than 10 min so far: 2 app(s)")
     clock.return_value += 1
     status, detail = health.now()
-    assert status == "warning" and "for 10 min" in detail and countdown.entry in detail and films.entry in detail
+    assert status == "warning" and countdown.entry in detail and films.entry in detail
+    assert detail.startswith("Not finished starting for 10 min; mostly the network folder /media does not answer")
     share.answers()
     wait_for(lambda: countdown.begins() and films.begins())
     assert health.now() == ("ok", "No app waits for its files")
@@ -1246,6 +1330,36 @@ def test_an_app_that_is_started_again_has_waited_since_the_first_time(house, sha
     assert health.now()[0] == "warning"
 
 
+def test_the_check_runs_every_minute_and_registers_with_a_controller_that_starts_again(house, clock):
+    health = Health(house)
+    house.apps[health.name].run_every = run_every = MagicMock()
+    house.start()
+    wait_for(lambda: house.started)
+    ((check, *when),) = [call.args for call in run_every.call_args_list]
+    assert when == ["now+5", 60]
+    assert health.told("report_status") == []
+    check({})
+    assert len(health.told("report_status")) == 1
+    assert len(health.told("register_checker")) == 1
+    assert health.now("health_check_controller_ready")[0] == "ok"
+    first, second = health.told("register_checker")
+    assert first == second and len(health.told("report_status")) == 2
+
+
+def test_an_app_that_a_person_stops_while_it_waits_is_not_on_the_list(house, share, tmp_path, monkeypatch, clock):
+    case, health = Countdown(house, tmp_path / "media", monkeypatch), Health(house)
+    _waits(case, house, share)
+    house.start(health.name)
+    wait_for(lambda: len(house.started) == 2)
+    clock.return_value += 600
+    assert health.now()[0] == "warning"
+    house.stop(case.entry)
+    assert health.now() == ("ok", "No app waits for its files")
+    house.start(case.entry)
+    wait_for(lambda: len(house.started) == 3)
+    assert health.now()[0] == "warning", "it waits again, since the first time"
+
+
 def test_an_app_that_gave_up_is_critical_until_it_starts_again(house, share, tmp_path, monkeypatch, clock):
     case, health = Board(house, tmp_path / "media", monkeypatch), Health(house)
     case.path.parent.mkdir(parents=True)
@@ -1254,6 +1368,8 @@ def test_an_app_that_gave_up_is_critical_until_it_starts_again(house, share, tmp
     wait_for(lambda: len(house.started) == 2 and [text for text in house.told(case.entry, "ERROR") if "does not start" in text])
     status, detail = health.now()
     assert status == "critical" and case.entry in detail
+    house.stop(case.entry)
+    assert health.now()[0] == "ok", "somebody knows, and has stopped it"
     case.save()
     share.stops()
     house.start(case.entry)

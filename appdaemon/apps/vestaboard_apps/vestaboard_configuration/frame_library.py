@@ -23,6 +23,8 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional
 
+from providers.late_start import cannot_be_written
+
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -139,7 +141,8 @@ class FrameLibrary:
     def _restore_backup(self, damaged: bool) -> bool:
         """Make the backup the primary again. A damaged primary may hold newer frames, so it is kept aside.
 
-        Returns whether the library may be saved: not over a damaged file that could not be replaced.
+        Returns whether the library may be saved: not over a damaged file that could not be replaced, because
+        nothing can be written there. Any other ``OSError`` goes up, as in ``load()``.
         """
         self._log("[FrameLibrary] primary file missing/corrupt — restoring it from the backup")
         try:
@@ -150,6 +153,8 @@ class FrameLibrary:
             os.replace(temporary, self._path)
             return True
         except OSError as exc:
+            if not cannot_be_written(exc):
+                raise
             self._log(
                 f"[FrameLibrary] WARNING: failed to restore backup: {exc}"
                 + (" — saves are BLOCKED to prevent data loss. Manually inspect the file." if damaged else "")
