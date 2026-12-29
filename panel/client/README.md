@@ -657,12 +657,13 @@ a meaning belongs into that rule; `tests/home-return.test.ts` says so when it is
 
 The Theme button loads the picker on demand. The saved palette and mode
 apply immediately at startup. It offers
-six palettes and three modes, and a choice applies at once, with no reload.
+seven palettes and three modes, and a choice applies at once, with no reload.
 
 | Palette | Look |
 | --- | --- |
 | Liquid Glass (`glass`) | Translucent panels over a shaded blue canvas, with static highlights. |
 | Christmas (`christmas`) | Evergreen, cranberry and gold with a static string of lights. |
+| Princess (`princess`) | Rose, violet and gold, with the panel's own drawings. |
 | Noctis (`noctis`) | Navy, after the Noctis theme of the Movies and Vestaboard pages, with tighter corners. The default. |
 | Home Assistant (`ha`) | Neutral grays with the cyan-blue and amber of the original Home dashboard. |
 | Graphite (`graphite`) | Charcoal and paper grays with a quiet steel accent. |
@@ -675,7 +676,7 @@ saved choice starts on Noctis in Dark, whatever the device prefers.
 
 How it works:
 
-- `src/styles/app.css`, `glass.css` and `christmas.css` hold one block per palette. A block gives each role
+- `src/styles/app.css`, `glass.css`, `christmas.css` and `princess.css` hold one block per palette. A block gives each role
   token (`--canvas`, `--surface`, `--high`, `--ink`, `--muted`, `--line`,
   `--primary`, `--selected`, `--attention`, `--error` and their `--on-` text
   colors) a light and a dark color with `light-dark()`, plus the two corner

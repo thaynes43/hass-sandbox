@@ -4,6 +4,11 @@ Agent-facing reference for the two UniFi Connect wall displays and the kitchen t
 (hass-sandbox #260 spike, #262 single oven timer, #266 up to three named timers, 2026-10-18). Live HA wins over this
 file.
 
+**Since 24 December 2026 both displays show the wall panel (`panel/`), not the `unifi-connect` dashboard.** The panel has its own Timers card on the
+same helpers and the same `script.kitchen_timer_relay`, and the kitchen display chimes from there (`PANEL_CHIME_ADDRESSES`,
+`panel/runtime/README.md`). What is written below about the `unifi-connect` view and `kitchen-timer-card` holds for that dashboard, which is the
+way back. Helpers, relay script, automation and voice are the same for both.
+
 ## The two screens
 
 | | Kitchen | Other display |
@@ -11,7 +16,7 @@ file.
 | IP | **192.168.0.105** (DHCP reservation, checked 2026-12-23) | 192.168.0.67 |
 | Switch port | Pro Max 48 port 29 | port 42 |
 | UniFi tracker | `device_tracker.uc_display_se_21` (MAC 28:70:4e:47:bb:f9) | `device_tracker.uc_display_se_21_2` |
-| Dashboard | `unifi-connect`, Home view | `unifi-connect`, Home view (seen 2026-10-18 from the card's load line after Tom restarted both) |
+| Dashboard before the panel | `unifi-connect`, Home view | `unifi-connect`, Home view (seen 2026-10-18 from the card's load line after Tom restarted both) |
 | Timer chime | **yes** | no (shows the same rows, silent) |
 
 - Both are UniFi Connect Display SE 21 units in Connect **web mode**: the HA frontend in the system

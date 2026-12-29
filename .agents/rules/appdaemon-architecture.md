@@ -55,6 +55,9 @@ This ruleset captures major architectural decisions for AppDaemon apps in this p
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+The picture shows a Lovelace card. The wall panel (`panel/`) is a second front end: its gateway reads the same sensors and calls the same relay
+scripts. Which app feeds which card, and how to change a sensor or a command without breaking the other side, is in `dashboards.md`.
+
 ### Data flow summary
 
 1. **Card → HA → AppDaemon (commands):** Card calls `hass.callService("script", "<app>_relay", {command, payload})`. The relay script fires an `<app>_command` event. AppDaemon's `listen_event` picks it up and routes to the handler.

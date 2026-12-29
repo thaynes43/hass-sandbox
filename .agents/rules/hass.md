@@ -6,6 +6,8 @@ This project is a subset of Home Assistant scripts and automations as well as Ap
 
 The home-assistant YAML has been copy pasted from the Home Assistant web based YAML editor into text files here to make them eaiser to edit as well as provide context when creating new automations what existing ones will be doing. The AppDeamon python has been written in this repo from the beginning. 
 
+The repository also has the wall panel (`panel/`) and the new Vestaboard program (`board/`). `AGENTS.md` has the map of all parts, and `dashboards.md` says how the dashboards depend on AppDaemon.
+
 The inovelli folder contains automations mainly driving inovelli smart presence detecting switches. The parameters for these switches may be found at https://help.inovelli.com/en/articles/12820312-blue-series-mmwave-presence-dimmer-switch-parameters.
 
 ## Development Environment

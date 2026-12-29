@@ -2,8 +2,9 @@
 
 The FastAPI gateway between wall-panel displays and Home Assistant (HA).
 It implements the [architecture decision](../docs/architecture.md). This
-directory holds source and tests only: there is no deployment, live
-credential or live HA connection.
+directory holds source and tests only, with no live credential. The
+[runtime](../runtime/README.md) starts it, and haynes-ops
+(`home-automation/panel-gateway`) runs the image.
 
 ## Inert by default
 

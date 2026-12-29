@@ -4,7 +4,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-A Home Assistant YAML sandbox + AppDaemon Python apps. HA YAML (automations, scripts, cards, helpers) is copy-pasted into/from the HA UI editor. AppDaemon apps run in Kubernetes; this repo is the dev environment.
+One repository with everything of our own that runs around Home Assistant: the backend apps, the wall panel, the Vestaboard program and
+copies of the HA configuration.
+
+| Path | What it is | Tests, from the repo root | How it gets into the house |
+|---|---|---|---|
+| `appdaemon/` | Python apps: the backend of **every** dashboard, plus notifications, AI and health checks. The card JS of an app is beside it | `cd appdaemon && python -m pytest tests/ -v --tb=short` in `.venv` | root `VERSION` → image `appdaemon` → `tag:` in haynes-ops `home-automation/appdaemon` |
+| `panel/` | the wall panel on both UniFi Connect displays: Svelte client and Python gateway | `panel/README.md`, "Local CI checks" | image `panel-runtime:<panel/VERSION>-<commit>` → `tag:` in haynes-ops `home-automation/panel-gateway` |
+| `board/` | the new Vestaboard program. A silent test beside AppDaemon, it writes to no real board yet | `cd board && uv sync --locked && uv run --locked pytest` (`board/README.md`) | image `boardkeeper:<version>-<commit>` → `tag:` in haynes-ops `home-automation/boardkeeper` |
+| `home-assistant/` | copies of HA YAML: automations, scripts, cards, dashboards, blueprints. For reference, Home Assistant itself is what counts | none for most. `scripts/automation-tests/`, `scripts/seasonal-lighting-tests/` | pasted in the HA UI, or set through the HA MCP server |
+| `docs/`, `mkdocs.yml` | the public documentation site, for people | `mkdocs build --strict` | GitHub Pages, by itself on `main` |
+| `agent-docs/` | reference for agents: displays, button mappings, runbooks | none | nothing to install |
+| `backlog/`, `scripts/`, `tools/`, `docker/` | parked work, helper scripts, the AppDaemon image | | |
+
+No merge installs anything except the docs site. Each image needs its own haynes-ops pull request, in the same session.
 
 ## Agent file structure
 
@@ -61,11 +74,17 @@ pip install -r appdaemon/requirements.txt
 
 ## Architecture
 
-### Two distinct areas
+### Two front ends, one backend
 
-**`home-assistant/`** — HA YAML configs (automations, scripts, cards, helpers, blueprints). No CI; changes are copy-pasted into the HA UI. This is reference/backup, not source of truth for HA.
+AppDaemon apps publish sensors in Home Assistant and take commands through relay scripts. The Lovelace cards and the wall panel (`panel/`) are
+two front ends on the **same** sensors and the **same** scripts:
 
-**`appdaemon/`** — Python AppDaemon apps. Dev here, production deploys via Docker image build on merge to `main`. Tests live in `appdaemon/tests/`.
+- Lovelace card → `hass.states` and `callService("script", "<app>_relay")`.
+- Panel client → panel gateway → `subscribe_entities` and the same `script.<app>_relay`. The client never talks to Home Assistant.
+
+So a renamed attribute or relay command breaks the other side. Rooms, climate, locks, cameras, music, weather, calendar and the kitchen timers
+do not go through AppDaemon. Read `.agents/rules/dashboards.md` before you change a card or an app that feeds one: it has the table of what
+feeds each card, the order for changing an interface, and the traps between the two sides.
 
 ### AppDaemon folder layout
 
@@ -229,6 +248,7 @@ When starting a task that matches one of these, read the playbook first:
 | `.agents/playbooks/ha-automations-scripts.md` | Creating/updating HA automations or scripts via MCP |
 | `.agents/playbooks/ha-helpers.md` | Creating/updating HA helpers via MCP |
 | `.agents/playbooks/ha-dashboard.md` | Editing HA dashboard views/cards via MCP |
+| `.agents/playbooks/panel-feature.md` | Building something on the wall panel, from the source of the value to the verified rollout |
 | `.agents/playbooks/occupancy-based-lighting.md` | Adding/updating occupancy-based lighting zones; tuning an mmWave detection zone that misses people |
 | `.agents/playbooks/cache-busting-playbook.md` | Bumping `?v=N` on a Lovelace JS resource after card updates (MCP workflow) |
 | `.agents/playbooks/multi-agent-plan.md` | Structuring large tasks across multiple agent sessions |

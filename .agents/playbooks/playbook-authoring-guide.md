@@ -83,6 +83,7 @@ Every playbook follows this skeleton:
 | `appdaemon-deploy.md` | Deploy AppDaemon apps from dev to production |
 | `security-audit.md` | Audit AppDaemon apps for security policy violations |
 | `ha-dashboard.md` | Edit HA dashboard views/cards via MCP (config_hash, python_transform, pitfalls) |
+| `panel-feature.md` | Build something on the wall panel (`panel/`) and roll it out |
 | `detection-app.md` | Build/extend the detection summary AppDaemon app |
 | `multi-agent-plan.md` | Structure multi-agent plans (Planner → Implementation → Validation) |
 | `appdaemon-ai-provider.md` | Add a new AI provider to `providers/ai_providers/` |
