@@ -217,7 +217,7 @@ unavailable. Restore the variable and reload the affected app to resume the prob
 
 ### Alertmanager Bridge
 
-When `alertmanager_url_env` is configured on the controller, checker health is mirrored into the cluster's Prometheus Alertmanager. Most checkers produce one alert per unhealthy checker. A checker with physical and technical conditions produces independent alert streams while keeping its original checker ID and its single dashboard tile. The decision logic lives in `shared/alertmanager_bridge.py` (pure, no HTTP); `providers/alertmanager` does the actual `POST /api/v2/alerts`.
+When `alertmanager_url_env` is configured on the controller, checker health is mirrored into the cluster's Prometheus Alertmanager. Most checkers produce one alert per unhealthy checker. A checker with physical and technical conditions, or with `check_alertnames`, produces independent alert streams while keeping its original checker ID and its single dashboard tile. The decision logic lives in `shared/alertmanager_bridge.py` (pure, no HTTP); `providers/alertmanager` does the actual `POST /api/v2/alerts`.
 
 Severity mapping (the cluster's Alertmanager routes only `severity=critical` to Pushover):
 
@@ -233,7 +233,7 @@ Mechanics:
 - **Escalation gate** — a *severity escalation* of an already-firing alert (warning → critical) goes through the same for-duration gate instead of paging immediately: the firing warning stays up while the critical escalation is held *pending*, and only after the checker has stayed critical for `>= for(critical)` seconds is the warning resolved and the critical raised. If the checker de-escalates — or falls back to the severity already firing — while the escalation is pending, the pending escalation is dropped silently and the warning keeps firing, so a warning↔critical flapper can never page. Everything raises immediately when `for=0`. A de-escalation (critical → warning) of an already-*firing* alert applies immediately only while `alert_improve_hold_s=0` — otherwise it goes through the improvement hold below.
 - **Improvement hold (resolve/de-escalation hysteresis)** — the mirror image of the for-duration gate. Once an alert is firing, any *improvement* — the checker going `ok`/`unknown` (resolve) or de-escalating critical → warning — must be sustained for `alert_improve_hold_s` seconds before the bridge acts on it. Meanwhile the firing alert stays up unchanged (annotations still refreshed, so the UI shows what is failing right now). If the checker deteriorates again inside the window the improvement is discarded and nothing was ever posted, so an oscillating condition produces exactly one `[FIRING]` and one `[RESOLVED]` page instead of a pair per flap — the cluster's Pushover receiver sets `send_resolved: true`, which is what turns unheld flapping into a page storm (a Wi-Fi ceiling fan flapping for five hours sent 18 notifications on 2026-08-31). *Escalations are never held*: anything at or above the firing severity cancels the hold on the spot. `alert_improve_hold_s=0` (the default) restores act-immediately behaviour.
 - **Repair hold** — while a repair-capable checker's auto-repair is scheduled or running (`repair_state.status` of `pending`/`in_progress`, and `success` — held to bridge the gap before a successful repair's recovery reaches the controller, which is why `RepairableDeviceChecker` turns a relapse after `success` into `failed`), a *due* critical promotion is withheld so auto-repair gets a chance to fix the problem before anyone is paged — up to `alert_repair_hold_cap_s` total pending time (default 1800s) so a stuck repair can never permanently silence a real outage. A failed repair releases the hold on the next report. Checkers with `for=0` (explicit "page now" overrides) never enter the pending gate and are therefore never held.
-- **Label-set identity** — `alertname` + `severity` + `source=appdaemon-health-check` + `checker=<id>` identify the alert. If the labels change, the old alert is resolved and a new one raised; if only the failing-check details change, annotations are refreshed in place. A severity change that *escalates* (warning → critical) is held by the escalation gate above first; a de-escalation swaps once the improvement hold has elapsed (immediately when `alert_improve_hold_s=0`). Split streams use different alert names and therefore resolve independently, while their `checker` label remains the original ID.
+- **Label-set identity** — `alertname` + `severity` + `source=appdaemon-health-check` + `checker=<id>`, plus any [extra labels](#extra-alert-labels), identify the alert. If the labels change, the old alert is resolved and a new one raised; if only the failing-check details change, annotations are refreshed in place. A severity change that *escalates* (warning → critical) is held by the escalation gate above first; a de-escalation swaps once the improvement hold has elapsed (immediately when `alert_improve_hold_s=0`). Split streams use different alert names and therefore resolve independently, while their `checker` label remains the original ID.
 - **Re-post keep-alive** — Alertmanager auto-resolves silent alerts after its `resolve_timeout` (5m in this cluster), so the controller re-posts all firing alerts every `alertmanager_repost_interval_s` (default 120s — must stay below the resolve_timeout).
 - **Immediate resolve** — once a recovery is applied (after the improvement hold, if any) the bridge sends one final post with `endsAt=now`, producing an immediate `[RESOLVED]` notification instead of waiting out the resolve_timeout.
 - **Fail-open** — Alertmanager being down never breaks health checking: failed posts are logged and retried by the next sync or re-post tick. An unsent raise stays in the active set so the re-post loop delivers it; an unsent resolve falls back to the resolve_timeout.
@@ -246,9 +246,29 @@ alerting:
   enabled: true                        # default true
   alertname: ProtectEventStreamFrozen  # default <CheckerName>Unhealthy (e.g. ImageGenUnhealthy)
   ignore_for_overrides: false          # true = use alert_for_seconds, never alert_for_overrides
+  labels:                              # optional extra alert labels
+    namespace: ai
+  check_alertnames:                    # optional: check name -> its own alert name
+    API Reachable: ImageGenUnreachable
 ```
 
 `ignore_for_overrides` exists for the [registration watchdog](#registration-watchdog)'s synthetic not-registered checker; a real checker has no reason to set it.
+
+A checker that sets neither `labels` nor `check_alertnames` sends exactly the alerts it sent before they existed; `TestUnchangedDefaultContract` in `tests/test_alertmanager_bridge.py` pins that byte for byte.
+
+#### Extra Alert Labels
+
+`labels` adds labels after the bridge's four (`alertname`, `severity`, `source`, `checker`); it can never replace them. Each entry is checked on its own, and a bad one is dropped with one WARNING while the rest still apply, so the alert always fires. An entry is dropped when its name is not a valid label name (`[A-Za-z_][A-Za-z0-9_]*`), is one of the four reserved labels, is `scope` (only the physical condition below may set `scope=host`, which makes the responder skip an alert), or has an empty or non-scalar value. Numbers and booleans become strings. The labels apply to every stream of the checker; on a condition stream a condition label with the same name wins. A label is part of the alert's identity, so adding or changing one resolves a firing alert and raises it again once.
+
+#### One Alert Name per Failure
+
+`check_alertnames` sends the failures of the named checks under their own alert name. Every other check stays under `alertname`. Use it when one checker watches two failures that need different handling, so the responder's per-alertname cooldown cannot mistake one for the other (Image Gen: `ImageGenQueueStuck` for a stuck queue, `ImageGenUnreachable` for an unreachable API).
+
+- Each alert name is an independent stream with its own for-gate, escalation gate, improvement hold and re-post, all with the controller's normal values; `alert_for_overrides` still apply by checker ID to every stream. The alert description lists only that stream's failing checks.
+- When a checker moves from one named failure to another, the old name resolves through the normal recovery path (after `alert_improve_hold_s`) and the new name raises through its for-gate. Both alerts can fire at once if both checks fail.
+- The default-name stream keeps the checker's legacy stream key; another name is keyed `(checker_id, alertname)`. Removing a name from the map resolves its alert on the next report.
+- A check name the checker does not report, or an entry without a check name or alert name, falls back to `alertname` with one WARNING; a typo never drops a failure. An unhealthy checker with no failing check alerts under `alertname`.
+- The map is ignored, with a WARNING, on a checker that declares `conditions`.
 
 #### Physical and Technical Conditions
 
@@ -265,7 +285,7 @@ alerting:
       alertname: CigarsTelemetryFailure
 ```
 
-`scope: host` is required on the physical condition and makes the installed responder skip the owner-action alert. The technical condition has no `scope` label, so it remains responder eligible. The bridge accepts only these two condition names and rejects labels that could change `alertname`, `severity`, `source`, or `checker`. An incomplete or invalid condition block falls back to the ordinary responder-eligible checker alert; it never drops an unhealthy result or applies a physical skip label to that fallback. Invalid condition metadata is handled as technical.
+`scope: host` is required on the physical condition and makes the installed responder skip the owner-action alert. The technical condition has no `scope` label, so it remains responder eligible. The bridge accepts only these two condition names and rejects labels that could change `alertname`, `severity`, `source`, or `checker`. Checker-level `labels` also apply to both condition streams. An incomplete or invalid condition block falls back to the ordinary responder-eligible checker alert; it never drops an unhealthy result or applies a physical skip label to that fallback. Invalid condition metadata is handled as technical.
 
 Battery readings that are missing, unreadable, or non-finite remain `unknown`, as before, and do not page; the integration's own health checker owns that connectivity failure. UPS unreadable telemetry remains critical and uses the technical condition. The production cigar checker has nine humidity sensors only; it does not monitor temperature.
 

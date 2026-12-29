@@ -4,7 +4,8 @@ Pure decision logic, no HTTP: the controller injects a
 :class:`providers.alertmanager.AlertmanagerClient` and this module decides
 when to raise, refresh, and resolve one alert per unhealthy checker stream.
 Legacy checkers use one stream. A checker that declares the fixed physical and
-technical conditions has one independent stream for each condition while
+technical conditions, or that names some of its checks' alerts with
+``check_alertnames``, has one independent stream per alert name while
 retaining its original checker ID for Alertmanager labels and gates.
 
 Behaviour:
@@ -86,6 +87,34 @@ registration payload::
       enabled: true                       # default true
       alertname: ProtectEventStreamFrozen # default <CheckerName>Unhealthy
       ignore_for_overrides: false         # true = default for-gate only
+      labels:                             # optional extra alert labels
+        namespace: ai
+      check_alertnames:                   # optional: check name -> alertname
+        API Reachable: ImageGenUnreachable
+
+Every alert carries the four bridge-owned labels ``alertname``, ``severity``,
+``source`` and ``checker``.  ``labels`` adds to them; it can never replace
+them.  An entry is ignored, with one warning, when its name is not a valid
+label name, is one of the four reserved labels, is ``scope`` (set only by the
+physical condition below, which makes the responder skip an alert), or has an
+empty or non-scalar value.  The remaining entries apply to every stream of the
+checker.  On a condition stream a condition label with the same name wins.
+
+``check_alertnames`` sends the failures of the named checks under their own
+alert name; every other check stays under ``alertname``.  Each alert name is
+an independent stream with its own for-gate, escalation gate, improvement
+hold and re-post, exactly as the condition streams are.  When a checker moves
+from one named failure to another, the old name resolves through the normal
+recovery path (after the improvement hold) and the new name raises through
+the normal for-gate.  When both fail at once both alerts fire, each for its
+own checks.  The default-name stream keeps the checker's legacy string key;
+each other name is keyed ``(checker_id, alertname)``, and ``for_overrides``
+still apply by ``checker_id`` to every stream.  An invalid entry, or a check name the checker does not report, falls back to
+``alertname`` with one warning, so a typo can never drop a failure.  The map
+is ignored, with a warning, on a checker that declares ``conditions``.
+
+A checker that declares neither ``labels`` nor ``check_alertnames`` sends
+exactly the alerts it sent before they existed.
 
 The optional condition contract is deliberately small and fixed::
 
@@ -148,6 +177,10 @@ AlertKey = Union[str, Tuple[str, str]]
 
 _CONDITION_NAMES = ("physical", "technical")
 _RESERVED_LABELS = {"alertname", "severity", "source", "checker"}
+# Labels a checker-level ``alerting.labels`` map may not set.  ``scope=host``
+# makes the responder skip an alert, so only the validated physical condition
+# may carry it (see ``_parse_conditions``).
+_CONDITION_ONLY_LABELS = {"scope"}
 _LABEL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -214,6 +247,9 @@ class AlertmanagerBridge:
         # report. A later valid registration naturally stops using the entry.
         self._invalid_conditions_logged: set[str] = set()
         self._invalid_categories_logged: set[Tuple[str, str]] = set()
+        # Same once-only rule for ``alerting.labels`` / ``check_alertnames``
+        # entries, keyed (checker_id, setting, entry).
+        self._alerting_warnings_logged: set[Tuple[str, str, str]] = set()
         # Injectable clock so tests can drive the for-duration gate.
         self._now_fn: Callable[[], datetime.datetime] = now_fn or (
             lambda: datetime.datetime.now(datetime.timezone.utc)
@@ -273,14 +309,15 @@ class AlertmanagerBridge:
         to_post: List[Dict[str, Any]] = []
         now = self._now_fn()
 
-        # A normal checker has one stream keyed by its string checker_id. The
-        # scoped checkers below may expose two streams keyed by a tuple. Build
+        # A normal checker has one stream keyed by its string checker_id.
+        # Condition and check_alertnames checkers add streams keyed by a
+        # tuple (see _alert_streams). Build
         # every stream first so a removed condition can be resolved while its
         # checker still exists in the snapshot (a missing *checker* remains
         # intentionally visible via the re-post loop).
         desired_streams: Dict[AlertKey, Tuple[str, Dict[str, Any]]] = {}
         for checker_id, checker in snapshot.items():
-            for stream_key, stream_checker in self._condition_streams(
+            for stream_key, stream_checker in self._alert_streams(
                 checker_id, checker
             ):
                 desired_streams[stream_key] = (checker_id, stream_checker)
@@ -557,10 +594,15 @@ class AlertmanagerBridge:
             return f"{key[0]} ({key[1]})"
         return key
 
-    def _condition_streams(
+    def _alert_streams(
         self, checker_id: str, checker: Dict[str, Any]
     ) -> List[Tuple[AlertKey, Dict[str, Any]]]:
-        """Return legacy or physical/technical Alertmanager streams.
+        """Return the checker's Alertmanager streams.
+
+        One legacy stream unless the checker declares ``conditions`` or
+        ``check_alertnames``.  ``alerting.labels`` applies to every stream.
+        A checker with none of the three gets its snapshot entry back
+        untouched, so its alerts are exactly what they were before.
 
         ``alerting.conditions`` deliberately supports only the two named
         conditions this health domain needs.  A complete configuration has a
@@ -571,13 +613,27 @@ class AlertmanagerBridge:
         failure or suppress a technical alert.
         """
         alerting = checker.get("alerting") or {}
-        conditions = alerting.get("conditions") if isinstance(alerting, dict) else None
-        if conditions is None:
+        if not isinstance(alerting, dict):
             return [(checker_id, checker)]
 
+        checker_labels = self._parse_checker_labels(checker_id, alerting.get("labels"))
+        conditions = alerting.get("conditions")
+        if conditions is None:
+            return self._check_alertname_streams(
+                checker_id, checker, alerting, checker_labels
+            )
+
+        if alerting.get("check_alertnames") is not None:
+            self._warn_alerting_once(
+                checker_id,
+                "check_alertnames",
+                "*",
+                "ignored — the physical/technical conditions define this "
+                "checker's alerts",
+            )
         parsed = self._parse_conditions(checker_id, conditions)
         if parsed is None:
-            return [(checker_id, checker)]
+            return [(checker_id, self._with_labels(checker, checker_labels))]
 
         categorized: Dict[str, List[Dict[str, Any]]] = {
             condition: [] for condition in _CONDITION_NAMES
@@ -616,13 +672,178 @@ class AlertmanagerBridge:
                 "status": self._worst_status(condition_checks),
                 "checks": condition_checks,
                 "alerting": stream_alerting,
-                # Validated condition labels never come from a legacy
-                # checker-level field, so an invalid config cannot carry a
-                # host-scope label into its responder-eligible fallback.
-                "_alert_labels": dict(parsed[condition]["labels"]),
+                # The host-scope label only ever comes from the validated
+                # physical condition: checker-level labels may not set
+                # ``scope``, so an invalid config cannot carry it into its
+                # responder-eligible fallback.
+                "_alert_labels": {
+                    **checker_labels,
+                    **parsed[condition]["labels"],
+                },
             }
             streams.append(((checker_id, condition), stream_checker))
         return streams
+
+    def _check_alertname_streams(
+        self,
+        checker_id: str,
+        checker: Dict[str, Any],
+        alerting: Dict[str, Any],
+        checker_labels: Dict[str, str],
+    ) -> List[Tuple[AlertKey, Dict[str, Any]]]:
+        """Split a checker into one stream per alert name.
+
+        Checks named in ``check_alertnames`` go to their alert name's stream;
+        every other check stays on the default name, which keeps the legacy
+        string key.  Every stream is returned on every sync, healthy or not,
+        so a stream whose checks recover resolves through the normal path
+        (improvement hold included) and only a removed name is resolved as
+        stale.
+        """
+        mapping = self._parse_check_alertnames(
+            checker_id, alerting.get("check_alertnames")
+        )
+        if not mapping:
+            return [(checker_id, self._with_labels(checker, checker_labels))]
+
+        default_name = alerting.get("alertname") or default_alertname(
+            checker.get("name", checker_id), checker_id
+        )
+        checks = checker.get("checks", [])
+        reported = {check.get("name") for check in checks}
+        for check_name in mapping:
+            if check_name not in reported:
+                self._warn_alerting_once(
+                    checker_id,
+                    "check_alertnames",
+                    check_name,
+                    f"names check {check_name!r}, which this checker does not "
+                    f"report — its failures stay under {default_name}",
+                )
+
+        buckets: Dict[str, List[Dict[str, Any]]] = {default_name: []}
+        for alertname in mapping.values():
+            buckets.setdefault(alertname, [])
+        for check in checks:
+            buckets[mapping.get(check.get("name"), default_name)].append(dict(check))
+
+        statuses = {name: self._worst_status(bucket) for name, bucket in buckets.items()}
+        if (
+            all(status == "ok" for status in statuses.values())
+            and checker.get("status") in SEVERITY_BY_STATUS
+        ):
+            # Fail open: an unhealthy aggregate with no failing check (a
+            # hand-built or synthetic view) still alerts, under the default
+            # name, as it would without the map.
+            statuses[default_name] = checker["status"]
+
+        streams: List[Tuple[AlertKey, Dict[str, Any]]] = []
+        for alertname, bucket in buckets.items():
+            stream_checker = {
+                **checker,
+                "status": statuses[alertname],
+                "checks": bucket,
+                "alerting": {**alerting, "alertname": alertname},
+            }
+            if checker_labels:
+                stream_checker["_alert_labels"] = dict(checker_labels)
+            key: AlertKey = (
+                checker_id if alertname == default_name else (checker_id, alertname)
+            )
+            streams.append((key, stream_checker))
+        return streams
+
+    @staticmethod
+    def _with_labels(
+        checker: Dict[str, Any], checker_labels: Dict[str, str]
+    ) -> Dict[str, Any]:
+        """The checker entry with its validated labels attached, if any.
+
+        With no labels the entry is returned unchanged, which is what keeps a
+        checker that declares none byte-identical to the pre-label bridge.
+        """
+        if not checker_labels:
+            return checker
+        return {**checker, "_alert_labels": dict(checker_labels)}
+
+    def _parse_checker_labels(self, checker_id: str, raw: Any) -> Dict[str, str]:
+        """Validate ``alerting.labels``; drop each bad entry with one warning.
+
+        Labels are additive metadata, so one bad entry is dropped and the rest
+        still apply; the alert itself always fires.  The bridge-owned labels
+        and the condition-only ``scope`` label can never be set here.
+        """
+        if raw is None:
+            return {}
+        if not isinstance(raw, dict):
+            self._warn_alerting_once(
+                checker_id, "labels", "*", "must be a mapping — ignored"
+            )
+            return {}
+
+        labels: Dict[str, str] = {}
+        for label, value in raw.items():
+            if not isinstance(label, str) or not _LABEL_NAME_RE.fullmatch(label):
+                reason = "is not a valid label name"
+            elif label in _RESERVED_LABELS:
+                reason = "is reserved for the bridge"
+            elif label in _CONDITION_ONLY_LABELS:
+                reason = "is set only by the physical condition contract"
+            elif not isinstance(value, (str, int, float, bool)) or str(value) == "":
+                reason = "needs a non-empty scalar value"
+            else:
+                labels[label] = str(value)
+                continue
+            self._warn_alerting_once(
+                checker_id, "labels", str(label), f"entry {label!r} {reason} — ignored"
+            )
+        return labels
+
+    def _parse_check_alertnames(self, checker_id: str, raw: Any) -> Dict[str, str]:
+        """Validate ``alerting.check_alertnames`` (check name → alertname).
+
+        A bad entry is dropped with one warning; its check stays on the
+        checker's default alert name, so nothing is lost.
+        """
+        if raw is None:
+            return {}
+        if not isinstance(raw, dict):
+            self._warn_alerting_once(
+                checker_id, "check_alertnames", "*", "must be a mapping — ignored"
+            )
+            return {}
+
+        mapping: Dict[str, str] = {}
+        for check_name, alertname in raw.items():
+            if (
+                isinstance(check_name, str)
+                and check_name
+                and isinstance(alertname, str)
+                and alertname.strip()
+            ):
+                mapping[check_name] = alertname.strip()
+                continue
+            self._warn_alerting_once(
+                checker_id,
+                "check_alertnames",
+                str(check_name),
+                f"entry {check_name!r} needs a check name and a non-empty "
+                "alertname — ignored",
+            )
+        return mapping
+
+    def _warn_alerting_once(
+        self, checker_id: str, setting: str, entry: str, message: str
+    ) -> None:
+        """Log one WARNING per (checker, setting, entry) for bad alerting config."""
+        key = (checker_id, setting, entry)
+        if key in self._alerting_warnings_logged:
+            return
+        self._alerting_warnings_logged.add(key)
+        self._log(
+            f"Alerting config for checker '{checker_id}': {setting} {message}",
+            level="WARNING",
+        )
 
     def _parse_conditions(
         self, checker_id: str, conditions: Any

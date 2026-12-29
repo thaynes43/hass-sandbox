@@ -158,6 +158,10 @@ The Cigars, battery, and UPS tiles remain single tiles that show every check. Th
 
 Checkers can customize their alert name in config (e.g. `ProtectEventStreamFrozen`, `ImageGenQueueStuck`) or opt out of alerting entirely.
 
+A checker that watches two different failures can give each its own alert name. The image-generation checker does: a stuck queue (jobs waiting, none finishing for 30 minutes) raises `ImageGenQueueStuck`, while ComfyUI being unreachable raises `ImageGenUnreachable` (a warning for the first 15 minutes, a page after that). Each name pages, waits and recovers on its own schedule, so when a stuck queue turns into an unreachable service, the stuck alert resolves and the unreachable one is raised as a new incident. Before this split, the automated responder took an unreachable ComfyUI for a repeat of an earlier stuck-queue alert and skipped it.
+
+A checker can also add a few labels of its own, such as the Kubernetes namespace of the service it watches (`namespace=ai` for image generation). Added labels can never replace the four the bridge sets (`alertname`, `severity`, `source`, `checker`), and a checker that adds none sends exactly the same alerts as before.
+
 ### Smarter Than a Tripwire
 
 A page that fires on every momentary blip trains you to ignore it, so the paging path is deliberately patient:

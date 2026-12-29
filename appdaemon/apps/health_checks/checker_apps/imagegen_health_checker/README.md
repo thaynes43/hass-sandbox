@@ -63,6 +63,10 @@ imagegen_health_checker:
   unreachable_after_s: 900                                 # Unreachable warning→critical escalation (default: 900 = 15m)
   alerting:
     alertname: ImageGenQueueStuck                          # Default would be ImageGenUnhealthy
+    check_alertnames:
+      API Reachable: ImageGenUnreachable                   # The unreachable failure gets its own name
+    labels:
+      namespace: ai                                        # The ComfyUI workload's namespace
 ```
 
 Set `COMFYUI_URL` to the existing ComfyUI service base URL. The provider resolves
@@ -72,11 +76,21 @@ If the ComfyUI URL is missing, API Reachable reports **critical** (`comfyui_url 
 
 ## Alerting
 
-The `alerting` block is passed through to the controller at registration and consumed by its Alertmanager bridge (`shared/alertmanager_bridge.py`):
+The `alerting` block is passed through to the controller at registration and consumed by its Alertmanager bridge (`shared/alertmanager_bridge.py`). The two failures are two different alerts, so the automated responder never treats one as a repeat of the other (on 25 Dec 2026 an unreachable ComfyUI arrived under the stuck-queue name and fell inside that alert's cooldown):
 
-- Checker **critical** (stuck queue, or unreachable past threshold) → one `ImageGenQueueStuck` alert with `severity=critical` — the cluster's Alertmanager routes only critical to Pushover, so this **pages the phone**
-- The early-unreachable **warning** phase maps to `severity=warning` — visible in Alertmanager/Grafana, no page
-- On recovery the bridge posts `endsAt=now` for an immediate `[RESOLVED]` notification
+| Failure | Check | Alert name | Severity |
+|---------|-------|------------|----------|
+| Queue stuck: jobs queued, none finishing for `queue_stuck_after_s` | Queue Progress | `ImageGenQueueStuck` | `critical` |
+| API unreachable, for less than `unreachable_after_s` | API Reachable | `ImageGenUnreachable` | `warning` |
+| API unreachable past `unreachable_after_s`, or `comfyui_url` not configured | API Reachable | `ImageGenUnreachable` | `critical` |
+
+- Both alerts carry the bridge's four labels (`alertname`, `severity`, `source=appdaemon-health-check`, `checker=imagegen`) plus `namespace=ai`.
+- **critical** pages the phone (the cluster's Alertmanager routes only critical to Pushover). **warning** is visible in Alertmanager/Grafana only.
+- Each name has its own for-gate, warning→critical escalation gate and improvement hold, with the same production values as every other checker. The cluster's inhibit rule (`equal: [alertname, namespace]`, critical over warning) still lets a critical `ImageGenUnreachable` inhibit its own warning.
+- The two cannot fire together from this checker: while the API is unreachable, Queue Progress reports `unknown`. If ComfyUI goes from a stuck queue to unreachable, `ImageGenQueueStuck` resolves after the improvement hold and `ImageGenUnreachable` raises after its own gate; the reverse works the same way. Each change of name is one `[RESOLVED]` and one new `[FIRING]`, never a stuck alert.
+- On recovery the bridge posts `endsAt=now` for an immediate `[RESOLVED]` notification.
+
+The `check_alertnames` key is the check's display name, `API Reachable`. If that check is ever renamed, the bridge warns once and sends its failures as `ImageGenQueueStuck` again; it never drops them. `test_imagegen_alert_identity.py` fails if the configured name and the checker's check name drift apart.
 
 ## Dependencies
 
