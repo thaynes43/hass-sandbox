@@ -766,24 +766,32 @@ def test_an_error_is_no_empty_list_of_the_events_in_the_calendar(tmp_path, share
 AUTOMATIONS = [name for name, entry in PROD.items() if "vestaboard_apps.automations" in entry["module"]]
 
 
+@pytest.fixture
+def automation_of(house, tmp_path, monkeypatch):
+    def running(name: str) -> Any:
+        entry = PROD[name]
+        _secrets(entry, monkeypatch)
+        app = house.add(_class_of(entry), name, _here(entry, tmp_path) | {"time_list": ["07:30:00", "15:00:00"]})
+
+        async def two_events(*_: Any) -> list[dict]:
+            await asyncio.sleep(0)
+            starts = [datetime.now(timezone.utc) + timedelta(hours=hours) for hours in (5, 9)]
+            return [{"summary": f"Event {at:%H}", "start_time_str": at.isoformat(), "is_all_day": False,
+                     "seconds_until": int((at - datetime.now(timezone.utc)).total_seconds())} for at in starts]
+
+        if hasattr(app, "_fetch_upcoming_events"):
+            app._fetch_upcoming_events = two_events
+        house.start()
+        wait_for(lambda: [data for event, data in house.events if data.get("command") == "register_automation"])
+        house.turn_over(app.name)
+        return app
+
+    return running
+
+
 @pytest.fixture(params=AUTOMATIONS)
-def automation(request, house, tmp_path, monkeypatch):
-    entry = PROD[request.param]
-    _secrets(entry, monkeypatch)
-    app = house.add(_class_of(entry), request.param, _here(entry, tmp_path) | {"time_list": ["07:30:00", "15:00:00"]})
-
-    async def two_events(*_: Any) -> list[dict]:
-        await asyncio.sleep(0)
-        starts = [datetime.now(timezone.utc) + timedelta(hours=hours) for hours in (5, 9)]
-        return [{"summary": f"Event {at:%H}", "start_time_str": at.isoformat(), "is_all_day": False,
-                 "seconds_until": int((at - datetime.now(timezone.utc)).total_seconds())} for at in starts]
-
-    if hasattr(app, "_fetch_upcoming_events"):
-        app._fetch_upcoming_events = two_events
-    house.start()
-    wait_for(lambda: [data for event, data in house.events if data.get("command") == "register_automation"])
-    house.turn_over(app.name)
-    return app
+def automation(request, automation_of):
+    return automation_of(request.param)
 
 
 def _settles(house: House) -> Counter:
@@ -819,6 +827,67 @@ def test_settings_that_come_twice_leave_nothing_behind(house, automation, switch
     assert _settles(house) == once, "also when the second comes while the first is still at work"
     switch(switched_off, False)
     assert _settles(house) == before
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["", "on again"])
+@pytest.mark.parametrize("name", [name for name in AUTOMATIONS if name.startswith("calendar_summary")][:1])
+def test_a_summary_that_is_switched_off_while_it_reads_the_calendar_stays_off(house, automation_of, name, again):
+    """After a wait, "on" from the saved settings and "off" from the card come one right after the other."""
+    app = automation_of(name)
+    before, events = _settles(house), app._fetch_upcoming_events
+    reads, goes_on = threading.Event(), threading.Event()
+
+    async def slow(*args: Any) -> list[dict]:
+        reads.set()
+        while not goes_on.is_set():
+            await asyncio.sleep(0.002)
+        return await events(*args)
+
+    def switch(on: bool) -> None:
+        house.fire("vb_auto_enabled", automation_id=name, enabled=on)
+        house.turn_over(name)
+
+    app._fetch_upcoming_events = slow
+    switch(True)
+    assert reads.wait(8)
+    switch(True)  # a second cycle, which waits for the first
+    switch(False)
+    if again:
+        switch(True)
+    goes_on.set()
+    left = _settles(house)
+    pushed = [data for _, data in house.events if data.get("command") == "push_automation_frame"]
+    if again:
+        assert left == before + Counter(["_on_interval", "_on_calendar_state_change", "_on_rotation_timer",
+                                         "_on_countdown_timer", "_on_cooldown_timer"]) and len(pushed) == 1
+    else:
+        assert left == before and pushed == []
+
+
+def test_a_summary_that_is_switched_off_while_it_starts_its_timers_has_none(house, automation_of):
+    app = automation_of("calendar_summary_family")
+    before = _settles(house)
+    app.push_frame = MagicMock(side_effect=lambda *_, **__: app.set_enabled(False))  # and the timers come after it
+    app.set_enabled(True)
+    left = _settles(house)
+    app.push_frame.assert_called_once()
+    assert left == before
+
+
+def test_the_preview_shows_a_summary_that_is_off_and_does_not_switch_it_on(house, automation_of):
+    app = automation_of("calendar_summary_family")
+    app.set_enabled(False)
+
+    def pushes() -> int:
+        return len([data for _, data in house.events if data.get("command") == "push_automation_frame"])
+
+    asyncio.run_coroutine_threadsafe(app.generate_frame(), house.loop).result(8)
+    assert pushes() == 1
+    app._cancel_rotation_timer()  # the round is over, and later the pause after it
+    app._cancel_countdown_timer()
+    app._on_cooldown_timer({})
+    _settles(house)
+    assert pushes() == 1
 
 
 def test_a_motion_from_before_the_wait_makes_no_picture_of_what_is_there_now(house, share, tmp_path, monkeypatch):
