@@ -94,8 +94,8 @@ Something on the board that is not true is a fault here. So the card rather says
 
 - **When to leave** stands there only if the calendar of the school has the day as a school day and nobody has doubts: no menu and
   no all-day event of the family says "no school", "holiday", "break", "closed", "canceled", "delay" or the like. Without lunch, weather and events it stands there too.
-  A closed kitchen ("Kitchen closed", "No school lunch") says nothing about the school. If there is a doubt, the card shows the whole event, and if there is no event,
-  THE MENU SAYS: and the words of the menu.
+  A closed kitchen ("Kitchen closed", "No school lunch") says nothing about the school, and neither does a greeting in the menu ("Happy Holidays!", "Holiday Dinner").
+  If there is a doubt, the card shows the whole event, or THE MENU SAYS: and the words of the menu if only that casts it.
 - **Children who leave one after the other** (`[[school.departures]]`) have a card each. The first is there from half an hour before (`before`)
   until this child leaves, the next from then until the next one leaves, with no quote and no clock in between. The last ten minutes before each belong to its card. In the first line are the name of the child, its
   colour and its time, so nobody takes the second time for the first. `leave` and `bus` are two different times: a bus comes at its time, and one

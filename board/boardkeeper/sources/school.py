@@ -28,17 +28,20 @@ _WEAR = {
 }  # fmt: skip
 _COLD = 35
 #: One of these among the dishes, and nobody is told to leave. A "holiday dinner" is a dish.
-_NO_DISH = r"\bNO[ -](?:SCHOOL|CLASS)|\bCLOSED\b|\bBREAK\b|\bRECESS\b"
+_NO_DISH = r"\bNO[ -](?:SCHOOL|CLASS)|\bCLOSED\b|\bBREAK\b|\bRECESS\b|(?:\bNOT|N'T) (?:BE )?IN SESSION\b"
 _LATE = r"DELAY|\bLATE (?:START|OPENING|ARRIVAL)|\bOPENS? LATE"
-#: The same for what a kitchen writes beside its dishes, and for a whole day in the calendar of the family. It may also be about the morning.
-_DOUBT = rf"{_NO_DISH}|{_LATE}" + (
-    r"|SCHOOL(?:'?S| IS)? OUT\b|CANCEL|HOLIDAY|VACATION|SNOW DAY|DAY OFF|WORK ?DAY|IN-?SERVICE|(?:REMOTE|VIRTUAL) (?:LEARNING|SCHOOL|DAY)")
+#: The same for what a kitchen writes beside its dishes. It may also be about the morning. "Happy Holidays!" and "Holiday Dinner" are no day off.
+_NOTICE = rf"{_NO_DISH}|{_LATE}" + (
+    r"|SCHOOL(?:'?S| IS)? OUT\b|CANCEL|VACATION|SNOW DAY|DAY OFF|WORK ?DAY|IN-?SERVICE|(?:REMOTE|VIRTUAL) (?:LEARNING|SCHOOL|DAY)"
+    r"|^(?:(?:SCHOOL|PUBLIC|STATE|FEDERAL|NATIONAL|BANK) )?HOLIDAYS?(?: TODAY)?[ .!]*$")
+#: The same for a whole day in the calendar of the family.
+_DOUBT = rf"{_NOTICE}|HOLIDAY"
 #: A kitchen that has nothing else than this is closed for certain. A "closed star sandwich" is a dish.
-_CLOSED = r"\bNO[ -]SCHOOL|\bCLOSED\W*$"
+_CLOSED = r"\bNO[ -]SCHOOL|\bCLOSED\W*$|(?:\bNOT|N'T) (?:BE )?IN SESSION\b"
 #: The same when it is about one child or one school only. Then the card of this child goes, so it must say this and nothing more: "no school for
 #: Robo's friend", "swim school closed" and "no school - canceled" mean something else.
-_NONE = r"NO[ -]SCHOOL|(?:SCHOOLS? (?:IS |ARE )?)?CLOSED"
-_BARE = re.compile(r"(?:NO[ -]SCHOOL(?: DAY)?|SCHOOLS? (?:(?:IS|ARE) )?CLOSED)(?: TODAY)?[ .!]*")
+_NONE = r"NO[ -]SCHOOL|(?:SCHOOLS? (?:IS |ARE )?)?CLOSED|SCHOOL (?:IS )?NOT IN SESSION"
+_BARE = re.compile(r"(?:NO[ -]SCHOOL(?: DAY)?|SCHOOLS? (?:(?:IS|ARE) )?(?:CLOSED|NOT IN SESSION))(?: TODAY)?[ .!]*")
 #: A kitchen that is closed has no lunch. That says nothing about the school.
 _KITCHEN = re.compile(r"(?:THE )?(?:KITCHEN|CAFETERIA|LUNCH ?ROOM)(?: IS)? CLOSED(?: TODAY)?[ .!]*|NO SCHOOL (?:LUNCH|BREAKFAST|MEAL)(?:E?S)?(?: TODAY)?[ .!]*")
 _NO_SCHOOL = re.compile(r"[\s(:-]*NO[ -]SCHOOLS?\b(?: DAY\b)?[\s):!.-]*")
@@ -185,7 +188,7 @@ class School:
     def _doubts_of_menus(self, day: date) -> list[str]:
         alone = self._alone(day)
         menus = [*(menu for each in self.departures if each not in alone for menu in self._menus(day, each)), *self._other_menus(day)]
-        return [*(menu.notice for menu in menus if _doubtful(menu.notice)), *(choice for menu in menus for choice in menu.choices if _doubtful(choice, _NO_DISH))]
+        return [*(menu.notice for menu in menus if _doubtful(menu.notice, _NOTICE)), *(choice for menu in menus for choice in menu.choices if _doubtful(choice, _NO_DISH))]
 
     def _is_for(self, told: SchoolDay, one: Departure) -> bool | None:
         """Whether a note of the school is for this one. None if it is for some, and nobody can tell for whom."""
@@ -235,8 +238,9 @@ class School:
         mine = first if today and first.name else None
         lunches, events = self._lunches(day, go, by_name=not today), self._events(day, now, mine)
         own = self._events(day, now, mine, others=False)
-        if told and told.is_open and not is_open and not events:  # there is school, and one must see why the time is missing
-            own = events = [["THE MENU SAYS:", *two_lines(text.upper())] for text in self._doubts_of_menus(day)[:1]]
+        if told and told.is_open and not is_open and not all(any(map(_doubtful, self._titles(day, one))) for one in go):
+            why = [["THE MENU SAYS:", *two_lines(text.upper())] for text in self._doubts_of_menus(day)[:1]]  # one must see why the time is missing
+            events, own = [*why, *events], [*why, *own]
         if not is_open and not lunches and not (told and (events or note)):
             return None
         leaves = all(self._leaves(day, one) for one in go)
