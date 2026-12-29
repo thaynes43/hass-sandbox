@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import itertools
 import json
 import sys
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 from unittest.mock import AsyncMock, MagicMock
@@ -54,8 +55,10 @@ class House:
         self.services: list[tuple[str, dict]] = []
         self.events: list[tuple[str, dict]] = []
         self.timers: list[tuple[Any, Callable, dict]] = []
+        self.alive: dict[str, tuple[str, str]] = {}  # timers and state listeners: whose, and the callback
         self.logs: list[tuple[str, str, str]] = []
         self.watched: list[tuple[str, Any]] = []
+        self._handles = itertools.count()
         self._listeners: dict[str, list] = defaultdict(list)
         self._own: dict[str, ThreadPoolExecutor] = {}
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
@@ -90,8 +93,13 @@ class House:
             if not on_the_loop():
                 return value
             future = self.loop.create_future()
-            future.set_result(value)
+            self.loop.call_soon(future.set_result, value)
             return future
+
+        def lives(callback: Callable) -> str:
+            handle = f"handle {next(self._handles)}"
+            self.alive[handle] = (name, callback.__name__)
+            return handle
 
         def in_turn(callback: Callable, *a: Any) -> None:
             def carry_out() -> None:
@@ -106,13 +114,19 @@ class House:
             late = isinstance(getattr(callback, "__self__", None), LateStart)
             if late or delay <= soon:
                 in_turn(callback, kw)
-            else:
-                self.timers.append((app, callback, kw))
-            return answer(f"timer {len(self.timers)}")
+                return answer("over")
+            return timer(callback)
 
         def timer(callback: Callable, *a: Any, **kw: Any) -> Any:
             self.timers.append((app, callback, kw))
-            return answer(f"timer {len(self.timers)}")
+            return answer(lives(callback))
+
+        def listen_state(callback: Callable, entity: Any = None, **kw: Any) -> Any:
+            self.watched.append((name, entity))
+            return answer(lives(callback))
+
+        def cancel(handle: Any, *a: Any) -> Any:
+            return answer(self.alive.pop(handle, None) is not None)
 
         def create_task(coroutine: Any, *a: Any, **kw: Any) -> Any:
             if on_the_loop():
@@ -144,10 +158,10 @@ class House:
         app.run_every = app.run_daily = app.run_at = app.run_once = app.run_minutely = app.run_hourly = timer
         app.set_state, app.get_state, app.call_service = set_state, get_state, call_service
         app.fire_event = lambda event, **data: answer(self.fire(event, **data))
-        app.listen_state = lambda callback, entity=None, **kw: self.watched.append((name, entity)) or "a handle"
+        app.listen_state, app.cancel_timer, app.cancel_listen_state = listen_state, cancel, cancel
         app.timer_running = lambda handle: False
         app.datetime, app.date = datetime.now, date.today
-        app.cancel_timer = app.cancel_listen_event = app.cancel_listen_state = MagicMock()
+        app.cancel_listen_event = MagicMock()
         app.register_service = app.get_app = app.error = MagicMock()
         return app
 
@@ -644,6 +658,67 @@ def test_an_error_is_no_empty_list_of_the_events_in_the_calendar(tmp_path, share
         load_sync_state(path)
     share.answers()
     assert load_sync_state(path).events == {"key": "uid"}
+
+
+# The controller sends an automation its settings again whenever that registers again: at each start of the
+# controller, and after a wait both for the registration it kept and for its own call to register.
+
+AUTOMATIONS = [name for name, entry in PROD.items() if "vestaboard_apps.automations" in entry["module"]]
+
+
+@pytest.fixture(params=AUTOMATIONS)
+def automation(request, house, tmp_path, monkeypatch):
+    entry = PROD[request.param]
+    _secrets(entry, monkeypatch)
+    app = house.add(_class_of(entry), request.param, _here(entry, tmp_path) | {"time_list": ["07:30:00", "15:00:00"]})
+
+    async def two_events(*_: Any) -> list[dict]:
+        await asyncio.sleep(0)
+        starts = [datetime.now(timezone.utc) + timedelta(hours=hours) for hours in (5, 9)]
+        return [{"summary": f"Event {at:%H}", "start_time_str": at.isoformat(), "is_all_day": False,
+                 "seconds_until": int((at - datetime.now(timezone.utc)).total_seconds())} for at in starts]
+
+    if hasattr(app, "_fetch_upcoming_events"):
+        app._fetch_upcoming_events = two_events
+    house.start()
+    wait_for(lambda: [data for event, data in house.events if data.get("command") == "register_automation"])
+    house.turn_over(app.name)
+    return app
+
+
+def _settles(house: House) -> Counter:
+    """What is still to come, by callback, when nothing moves any more."""
+    async def others() -> None:
+        while tasks := asyncio.all_tasks() - {asyncio.current_task()}:
+            await asyncio.wait(tasks)
+
+    for _ in range(3):
+        for name in house.apps:
+            house.turn_over(name)
+        asyncio.run_coroutine_threadsafe(others(), house.loop).result(8)
+    return Counter(callback for _, callback in house.alive.values())
+
+
+@pytest.mark.parametrize("switched_on", ["vb_auto_config", "vb_auto_enabled"])
+@pytest.mark.parametrize("switched_off", ["vb_auto_config", "vb_auto_enabled"])
+def test_settings_that_come_twice_leave_nothing_behind(house, automation, switched_on, switched_off):
+    def switch(event: str, on: bool) -> None:
+        what = {"config": {"enabled": on}} if event == "vb_auto_config" else {"enabled": on}
+        house.fire(event, automation_id=automation.name, **what)
+
+    before = _settles(house)
+    switch("vb_auto_config", True)
+    once = _settles(house)
+    assert once - before, "it plans something"
+    switch(switched_on, True)
+    assert _settles(house) == once
+    switch(switched_off, False)
+    assert _settles(house) == before
+    switch("vb_auto_config", True)
+    switch(switched_on, True)
+    assert _settles(house) == once, "also when the second comes while the first is still at work"
+    switch(switched_off, False)
+    assert _settles(house) == before
 
 
 def test_a_motion_from_before_the_wait_makes_no_picture_of_what_is_there_now(house, share, tmp_path, monkeypatch):

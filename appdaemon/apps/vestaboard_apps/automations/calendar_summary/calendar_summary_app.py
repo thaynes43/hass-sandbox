@@ -6,6 +6,7 @@ reminder threshold that can force-push to the board.
 
 from __future__ import annotations
 
+import asyncio
 import math
 import time as _time
 from datetime import datetime, timedelta, timezone
@@ -287,6 +288,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         # The countdown of a round that is over runs on for a card that is still there, and brings no new one.
         self._only_renews: bool = False
         self._asleep: bool = False  # the board, asked with each cycle
+        self._one_cycle = asyncio.Lock()
 
         # AI provider for summarizing long event names (optional)
         self._ai_provider = None
@@ -326,6 +328,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
     # ------------------------------------------------------------------
 
     def _start_listeners(self) -> None:
+        self._stop_listeners()  # the settings come again whenever the controller starts
         cfg = self.args or {}
         entity_id = str(cfg.get("calendar_entity", ""))
         if entity_id:
@@ -430,13 +433,7 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
         if "enabled" in config:
             enabled_val = config["enabled"]
             self.log(f"on_config_updated: enabled={enabled_val!r} type={type(enabled_val).__name__}", level="INFO")
-            if enabled_val:
-                self._start_listeners()
-                self.create_task(self._run_cycle())
-            else:
-                self._stop_listeners()
-                self._cancel_rotation_timer()
-                self._cancel_countdown_timer()
+            self.set_enabled(bool(enabled_val))
 
     # ------------------------------------------------------------------
     # Trigger callbacks
@@ -474,7 +471,12 @@ class CalendarSummaryApp(hass.Hass, VestaboardAutomation):
     # ------------------------------------------------------------------
 
     async def _run_cycle(self) -> None:
-        """Main entry point: fetch events, decide what to display, start rotation."""
+        """Main entry point. One after the other: two at once would leave timers behind that nobody can stop."""
+        async with self._one_cycle:
+            await self._show_events()
+
+    async def _show_events(self) -> None:
+        """Fetch events, decide what to display, start rotation."""
         self.log("_run_cycle starting", level="DEBUG")
         cfg = self.args or {}
         entity_id = str(cfg.get("calendar_entity", ""))

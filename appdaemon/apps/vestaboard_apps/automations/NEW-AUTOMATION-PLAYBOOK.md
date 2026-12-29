@@ -106,6 +106,8 @@ class YourAutomationApp(hass.Hass, VestaboardAutomation):
 
 1. **Do NOT start timers in `initialize()`** — wait for the controller's config event. The controller fires `vb_auto_config` after registration with the persisted UI config. Start your timers in `on_config_updated()` or `set_enabled()`.
 
+   **The settings can come more than once**, also twice in a row: the controller sends them each time the automation registers, and that is again at every start of the controller. So whatever starts a timer or a listener stops the old one first. `test_settings_that_come_twice_leave_nothing_behind` in `appdaemon/tests/test_late_start.py` checks every automation in `apps-prod.yaml`.
+
 2. **Always call `register_with_controller()`** in `initialize()` and `deregister_from_controller()` in `terminate()`.
 
 3. **Implement `generate_frame()`** — this is the only abstract method. Return a 6×22 grid of Vestaboard character codes. Return `blank_grid()` on failure.
@@ -147,6 +149,7 @@ Use AppDaemon's `run_every()`:
 
 ```python
 def _start_timer(self) -> None:
+    self._stop_timer()
     interval_s = int(self.args.get("update_interval_minutes", 5)) * 60
     self._timer_handle = self.run_every(self._on_tick, dt.now(), interval_s)
 ```
@@ -249,7 +252,7 @@ appdaemon -c appdaemon 2>&1 | tee audit-log-capture.txt
 - [ ] `deregister_from_controller()` in `terminate()`
 - [ ] `generate_frame()` implemented, returns 6×22 grid or `blank_grid()`
 - [ ] `get_config_schema()` returns field definitions
-- [ ] Timers NOT started in `initialize()` — deferred to config event
+- [ ] Timers NOT started in `initialize()` — deferred to config event, and started twice they run once
 - [ ] `renews_itself = True` if it refreshes, rotates or counts down, and `max_age_s` if its content gets old
 - [ ] `apps-prod.yaml` entry with `disable: true`
 - [ ] `apps-dev.yaml` entry (no `disable`)
