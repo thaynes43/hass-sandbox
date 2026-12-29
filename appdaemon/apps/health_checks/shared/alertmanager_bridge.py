@@ -106,13 +106,17 @@ an independent stream with its own for-gate, escalation gate, improvement
 hold and re-post, exactly as the condition streams are.  When a checker moves
 from one named failure to another, the old name resolves through the normal
 recovery path (after the improvement hold) and the new name raises through
-the normal for-gate.  The streams are not coupled, so the old name can
-resolve before the new name has promoted to the same severity (Image Gen,
-stuck queue to unreachable: about six minutes with no critical firing while
-the unreachable warning is up).  When both fail at once both alerts fire,
-each for its own checks.  The default-name stream keeps the checker's legacy
-string key; each other name is keyed ``(checker_id, alertname)``, and
-``for_overrides`` still apply by ``checker_id`` to every stream.  An invalid
+the normal for-gate.  The streams are not coupled: the two alerts overlap
+while the old name sits in its recovery hold and the new one has already
+raised, and the old name can resolve before the new one has promoted to the
+same severity (Image Gen, stuck queue to unreachable: the unreachable warning
+fires during the stuck alert's hold, then about six minutes pass with no
+critical firing).  When both fail at once both alerts fire, each for its own
+checks.  Every stream is keyed ``(checker_id, alertname)``, so moving a name
+between ``alertname`` and the map keeps its key; adding or removing the map
+moves a firing alert's state to the stream with the same labels (severity
+aside) instead of resolving it.  ``for_overrides`` still apply by
+``checker_id`` to every stream.  An invalid
 entry, or a check name the checker does not report, falls back to
 ``alertname`` with one warning, so a typo can never drop a failure.  The map
 is ignored, with a warning, on a checker that declares ``conditions``.
@@ -327,19 +331,38 @@ class AlertmanagerBridge:
                 desired_streams[stream_key] = (checker_id, stream_checker)
 
         for checker_id in snapshot:
-            live_keys = {
-                key
-                for key, (owner_id, _checker) in desired_streams.items()
+            live = [
+                (key, stream_checker)
+                for key, (owner_id, stream_checker) in desired_streams.items()
                 if owner_id == checker_id
-            }
-            stale_keys = {
-                key
-                for key in (
-                    set(self._active) | set(self._pending) | set(self._improving)
-                )
-                if self._key_belongs_to_checker(key, checker_id) and key not in live_keys
-            }
+            ]
+            live_keys = {key for key, _stream_checker in live}
+            stale_keys = sorted(
+                (
+                    key
+                    for key in (
+                        set(self._active) | set(self._pending) | set(self._improving)
+                    )
+                    if self._key_belongs_to_checker(key, checker_id)
+                    and key not in live_keys
+                ),
+                key=self._stream_name,
+            )
             for stream_key in stale_keys:
+                target = self._carry_target(checker_id, stream_key, live)
+                if target is not None:
+                    # Same Alertmanager alert under a new key: keep its
+                    # firing state, gate clock and recovery hold.
+                    for state in (self._active, self._pending, self._improving):
+                        if stream_key in state:
+                            state[target] = state.pop(stream_key)
+                    self._log(
+                        f"Alert state for checker '{checker_id}' moved from "
+                        f"stream '{self._stream_name(stream_key)}' to "
+                        f"'{self._stream_name(target)}' — same alert, new config shape",
+                        level="INFO",
+                    )
+                    continue
                 self._pending.pop(stream_key, None)
                 self._improving.pop(stream_key, None)
                 active = self._active.pop(stream_key, None)
@@ -698,11 +721,12 @@ class AlertmanagerBridge:
         """Split a checker into one stream per alert name.
 
         Checks named in ``check_alertnames`` go to their alert name's stream;
-        every other check stays on the default name, which keeps the legacy
-        string key.  Every stream is returned on every sync, healthy or not,
-        so a stream whose checks recover resolves through the normal path
-        (improvement hold included) and only a removed name is resolved as
-        stale.
+        every other check stays on the default name.  Every stream is keyed
+        ``(checker_id, alertname)`` and returned on every sync, healthy or
+        not, so a stream whose checks recover resolves through the normal
+        path (improvement hold included) and only a removed name is resolved
+        as stale.  Moving to or from the legacy single stream changes the
+        key; ``_carry_target`` then carries the state to the same alert.
         """
         mapping = self._parse_check_alertnames(
             checker_id, alerting.get("check_alertnames")
@@ -753,10 +777,9 @@ class AlertmanagerBridge:
             }
             if checker_labels:
                 stream_checker["_alert_labels"] = dict(checker_labels)
-            key: AlertKey = (
-                checker_id if alertname == default_name else (checker_id, alertname)
-            )
-            streams.append((key, stream_checker))
+            # Keyed by alert name, the default included, so moving a name
+            # between ``alertname`` and the map never changes its key.
+            streams.append(((checker_id, alertname), stream_checker))
         return streams
 
     @staticmethod
@@ -1047,13 +1070,26 @@ class AlertmanagerBridge:
         if len(description) > _MAX_DESCRIPTION_LEN:
             description = description[: _MAX_DESCRIPTION_LEN - 1] + "…"
 
+        return {
+            "labels": self._labels(checker_id, checker, alertname, severity),
+            "annotations": {
+                "summary": f"{name} health check is {status}",
+                "description": description,
+            },
+        }
+
+    @staticmethod
+    def _labels(
+        checker_id: str, checker: Dict[str, Any], alertname: str, severity: str
+    ) -> Dict[str, str]:
+        """The label set for one stream, in wire order."""
         labels = {
             "alertname": alertname,
             "severity": severity,
             "source": SOURCE_LABEL,
             "checker": checker_id,
         }
-        # Condition configs are validated before they reach this point. Keep
+        # Alerting configs are validated before they reach this point. Keep
         # this second guard so a hand-built snapshot cannot override the
         # bridge-owned Alertmanager identity labels.
         for label, value in (checker.get("_alert_labels") or {}).items():
@@ -1064,14 +1100,52 @@ class AlertmanagerBridge:
                 and isinstance(value, str)
             ):
                 labels[label] = value
+        return labels
 
-        return {
-            "labels": labels,
-            "annotations": {
-                "summary": f"{name} health check is {status}",
-                "description": description,
-            },
-        }
+    def _identity(self, checker_id: str, checker: Dict[str, Any]) -> Dict[str, str]:
+        """A stream's labels without ``severity``: its identity at any severity."""
+        alerting = checker.get("alerting") or {}
+        alertname = alerting.get("alertname") or default_alertname(
+            checker.get("name", checker_id), checker_id
+        )
+        labels = self._labels(checker_id, checker, alertname, "")
+        del labels["severity"]
+        return labels
+
+    def _carry_target(
+        self,
+        checker_id: str,
+        stale_key: AlertKey,
+        live: List[Tuple[AlertKey, Dict[str, Any]]],
+    ) -> Optional[AlertKey]:
+        """The live stream that should inherit a stale stream's state, if any.
+
+        A config reshape (a name moved between ``alertname`` and
+        ``check_alertnames``, or the map added or removed) can move an alert
+        to a different stream key while Alertmanager still sees the same
+        alert.  The state then follows the alert: the live stream of the same
+        checker whose labels, apart from severity, equal the stale alert's,
+        provided it has no state of its own.  Severity is left out because
+        the normal gates and holds handle a severity difference.  A different
+        label set (another name, extra label or ``scope``) is a different
+        alert and is resolved as before.
+        """
+        held = self._active.get(stale_key) or (
+            self._pending.get(stale_key) or {}
+        ).get("desired")
+        if not held:
+            return None
+        identity = {k: v for k, v in held["labels"].items() if k != "severity"}
+        for live_key, stream_checker in live:
+            if (
+                live_key in self._active
+                or live_key in self._pending
+                or live_key in self._improving
+            ):
+                continue
+            if self._identity(checker_id, stream_checker) == identity:
+                return live_key
+        return None
 
     @staticmethod
     def _resolved_copy(alert: Dict[str, Any]) -> Dict[str, Any]:

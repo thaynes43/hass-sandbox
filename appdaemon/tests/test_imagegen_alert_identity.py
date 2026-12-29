@@ -260,9 +260,11 @@ class TestAlertIdentity:
 
     def test_the_checker_never_reports_both_failures_at_once(self):
         # While the API check fails, Queue Progress is unknown, so the two
-        # names cannot fire together from this checker (the bridge would
-        # raise both, independently, if a checker ever did — see
-        # TestCheckAlertnames.test_both_failing_at_once_raise_two_independent_alerts).
+        # checks never fail in the same report.  The two *alerts* can still
+        # overlap while the old name is in its recovery hold (see
+        # TestChristmasTimeline), and the bridge raises both independently
+        # if a checker ever does report both failing — see
+        # TestCheckAlertnames.test_both_failing_at_once_raise_two_independent_alerts.
         for state, *_ in IDENTITY_TABLE:
             failing = [
                 r["name"] for r in _state_results(state)

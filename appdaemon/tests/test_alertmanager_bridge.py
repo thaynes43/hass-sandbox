@@ -1892,7 +1892,7 @@ class TestCheckAlertnames:
         (stuck,) = _batches(client)[0]
         assert stuck["labels"]["alertname"] == "ImageGenQueueStuck"
         assert stuck["annotations"]["description"] == "Queue Progress: queue critical"
-        assert "imagegen" in bridge.active_alerts
+        assert ("imagegen", "ImageGenQueueStuck") in bridge.active_alerts
 
         bridge2, client2, _log2 = _make_bridge()
         _run(bridge2.sync({"imagegen": _gen("critical", "unknown")}))
@@ -1912,7 +1912,7 @@ class TestCheckAlertnames:
             "ImageGenQueueStuck", "ImageGenUnreachable"
         ]
         assert _firing_names(bridge) == {
-            "imagegen": ("ImageGenQueueStuck", "critical"),
+            ("imagegen", "ImageGenQueueStuck"): ("ImageGenQueueStuck", "critical"),
             ("imagegen", "ImageGenUnreachable"): ("ImageGenUnreachable", "critical"),
         }
 
@@ -2051,7 +2051,7 @@ class TestCheckAlertnames:
 
         (alert,) = _batches(client)[0]
         assert alert["labels"]["alertname"] == "ImageGenQueueStuck"
-        assert list(bridge.active_alerts) == ["imagegen"]
+        assert list(bridge.active_alerts) == [("imagegen", "ImageGenQueueStuck")]
 
     def test_default_name_is_derived_when_alertname_is_unset(self):
         bridge, client, _log = _make_bridge()
@@ -2114,3 +2114,146 @@ class TestCheckAlertnames:
         _run(bridge.sync({"imagegen": _gen("critical", "critical", alerting=alerting)}))
 
         assert {a["labels"]["namespace"] for a in _batches(client)[0]} == {"ai"}
+
+
+# ---------------------------------------------------------------------------
+# Tests — OP1566 review: a re-registration that reshapes the config keeps the
+# same Alertmanager alert's state (firing, gate clock, recovery hold).
+# ---------------------------------------------------------------------------
+
+_MAPPED = {
+    "alertname": "ImageGenQueueStuck",
+    "check_alertnames": {"API Reachable": "ImageGenUnreachable"},
+    "labels": {"namespace": "ai"},
+}
+# ImageGenUnreachable made the default and its mapping removed.
+_UNREACHABLE_DEFAULT = {"alertname": "ImageGenUnreachable", "labels": {"namespace": "ai"}}
+# Both names kept, but swapped between ``alertname`` and the map.
+_SWAPPED = {
+    "alertname": "ImageGenUnreachable",
+    "check_alertnames": {"Queue Progress": "ImageGenQueueStuck"},
+    "labels": {"namespace": "ai"},
+}
+
+
+def _prod_gated_bridge():
+    return _make_gated_bridge({"critical": 300, "warning": 600}, improve_hold_s=900)
+
+
+def _fire_unreachable(bridge, advance, alerting):
+    _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=alerting)}))
+    advance(300)
+    _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=alerting)}))
+    (alert,) = bridge.active_alerts.values()
+    assert alert["labels"]["alertname"] == "ImageGenUnreachable"
+    return dict(alert)
+
+
+class TestReRegistrationReshape:
+    @pytest.mark.parametrize(
+        "before, after, new_key",
+        [
+            (_MAPPED, _UNREACHABLE_DEFAULT, "imagegen"),
+            (_UNREACHABLE_DEFAULT, _MAPPED, ("imagegen", "ImageGenUnreachable")),
+            (_MAPPED, _SWAPPED, ("imagegen", "ImageGenUnreachable")),
+            (_SWAPPED, _MAPPED, ("imagegen", "ImageGenUnreachable")),
+        ],
+        ids=["mapped-to-default", "default-to-mapped", "swap-in-map", "swap-back"],
+    )
+    def test_firing_alert_survives_the_reshape_and_keeps_its_hold(
+        self, before, after, new_key
+    ):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        firing = _fire_unreachable(bridge, advance, before)
+        client.post_alerts.reset_mock()
+
+        # Re-registration with the reshaped config, failure still ongoing:
+        # nothing is resolved, nothing waits on a fresh gate.
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=after)}))
+        client.post_alerts.assert_not_awaited()
+        assert list(bridge.active_alerts) == [new_key]
+        assert bridge.active_alerts[new_key]["labels"] == firing["labels"]
+        assert bridge.active_alerts[new_key]["startsAt"] == firing["startsAt"]
+        assert bridge.pending_alerts == {}
+
+        _run(bridge.repost_active())
+        (repost,) = _batches(client)[0]
+        assert repost["labels"] == firing["labels"]
+        assert repost["startsAt"] == firing["startsAt"]
+        client.post_alerts.reset_mock()
+
+        # Recovery still goes through the full 900 s improvement hold.
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=after)}))
+        advance(899)
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=after)}))
+        client.post_alerts.assert_not_awaited()
+        advance(1)
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=after)}))
+        (resolved,) = _batches(client)[0]
+        assert resolved["labels"] == firing["labels"]
+        assert "endsAt" in resolved
+        assert bridge.active_alerts == {} and bridge._improving == {}
+
+    @pytest.mark.parametrize(
+        "before, after", [(_MAPPED, _UNREACHABLE_DEFAULT), (_UNREACHABLE_DEFAULT, _MAPPED)]
+    )
+    def test_pending_gate_clock_is_carried(self, before, after):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=before)}))
+        advance(200)
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=after)}))
+        assert len(bridge.pending_alerts) == 1
+        client.post_alerts.assert_not_awaited()
+
+        advance(100)   # 300 s after onset, not after the reshape
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=after)}))
+        (raised,) = _batches(client)[0]
+        assert raised["labels"]["alertname"] == "ImageGenUnreachable"
+
+    @pytest.mark.parametrize(
+        "before, after", [(_MAPPED, _UNREACHABLE_DEFAULT), (_UNREACHABLE_DEFAULT, _MAPPED)]
+    )
+    def test_recovery_hold_clock_is_carried(self, before, after):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        _fire_unreachable(bridge, advance, before)
+        client.post_alerts.reset_mock()
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=before)}))  # hold starts
+        advance(600)
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=after)}))   # reshape mid-hold
+        client.post_alerts.assert_not_awaited()
+
+        advance(300)   # 900 s after the recovery began
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=after)}))
+        (resolved,) = _batches(client)[0]
+        assert "endsAt" in resolved
+        assert bridge.active_alerts == {} and bridge._improving == {}
+
+    def test_a_different_label_set_is_a_different_alert_and_resolves(self):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        _fire_unreachable(bridge, advance, _MAPPED)
+        client.post_alerts.reset_mock()
+
+        # Same name, but namespace dropped: Alertmanager sees another alert.
+        _run(bridge.sync({
+            "imagegen": _gen("critical", "unknown", alerting={"alertname": "ImageGenUnreachable"})
+        }))
+        (resolved,) = _batches(client)[0]
+        assert resolved["labels"]["namespace"] == "ai"
+        assert "endsAt" in resolved
+        assert list(bridge.pending_alerts) == ["imagegen"]
+
+    def test_state_is_never_carried_into_a_stream_that_has_its_own(self):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        # Both names firing under the mapped shape.
+        _run(bridge.sync({"imagegen": _gen("critical", "critical", alerting=_MAPPED)}))
+        advance(300)
+        _run(bridge.sync({"imagegen": _gen("critical", "critical", alerting=_MAPPED)}))
+        assert len(bridge.active_alerts) == 2
+        client.post_alerts.reset_mock()
+
+        # Reshape to the swapped map: both keys survive with their own state.
+        _run(bridge.sync({"imagegen": _gen("critical", "critical", alerting=_SWAPPED)}))
+        client.post_alerts.assert_not_awaited()
+        assert {k[1] for k in bridge.active_alerts} == {
+            "ImageGenQueueStuck", "ImageGenUnreachable"
+        }
