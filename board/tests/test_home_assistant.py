@@ -133,7 +133,7 @@ def test_a_value_has_its_unit_and_an_old_one_is_no_value(server: House_) -> None
     assert ask.read(house, MORNING) == [] and house.values == {}
     ask.values = {"Water": "sensor.water", "Door": "sensor.door", "Nobody": "sensor.nobody"}
     server.answers |= {"/api/states/sensor.water": WATER, "/api/states/sensor.door": {"state": "closed", "attributes": {}}}
-    assert ask.read(house, MORNING) == ["Nobody: HTTPError"] and house.values == {"Water": "71.5 °F", "Door": "closed"}
+    assert ask.read(house, MORNING) == ["Nobody: HTTPError 500"] and house.values == {"Water": "71.5 °F", "Door": "closed"}
 
 
 def test_a_day_that_is_open_and_closed_at_once_is_neither(server: House_) -> None:
@@ -198,7 +198,7 @@ def test_without_an_answer_the_house_keeps_what_it_knew(server: House_) -> None:
     ask = reader(server)
     ask.read(house, MORNING)
     server.answers = {"/api/states/weather.home": {"state": "unavailable", "attributes": {}}}
-    assert ask.read(house, MORNING + timedelta(hours=3)) == ["school: HTTPError", "menus: HTTPError", "Water: HTTPError", "family: HTTPError"]
+    assert ask.read(house, MORNING + timedelta(hours=3)) == ["school: HTTPError 500", "menus: HTTPError 500", "Water: HTTPError 500", "family: HTTPError 500"]
     assert house.weather and house.weather.at == MORNING
     assert len(house.calendars["family"]) == 2 and len(house.school) == 3 and len(house.menus) == 2
 

@@ -15,6 +15,7 @@ ALLOWED = {"__future__", "boardkeeper", "calendar", "collections", "dataclasses"
 MORE = {
     "web.py": {"json", "time.monotonic", "urllib.request.HTTPRedirectHandler", "urllib.request.Request", "urllib.request.build_opener"},
     "home_assistant.py": {"http.client.HTTPException", "urllib.parse.quote", "urllib.parse.urlencode"},
+    "errors.py": {"urllib.error.HTTPError"},
     "ai/openai.py": {"base64.b64encode", "http.client.HTTPException", "json", "urllib.error.HTTPError"},
     "ai/pictures.py": {"itertools.pairwise", "json", "struct.pack"},
     "ai/studio.py": {"contextlib.suppress", "json", "logging.getLogger", "threading.Lock", "time.monotonic", "weakref.WeakValueDictionary"},
