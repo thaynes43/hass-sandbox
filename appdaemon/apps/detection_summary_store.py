@@ -12,6 +12,7 @@ import json
 import os
 import threading
 import time
+from collections import OrderedDict
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -55,6 +56,12 @@ class DetectionSummaryStore:
         self._lock = threading.RLock()
         self._cv = threading.Condition(self._lock)
         self._data: dict[str, Any] = {"version": 1, "bundles": {}}
+        # bundle_key -> run_ids finalized without a bundle (skipped or failed), oldest
+        # first. In memory only: waiters live in this process, and so do the run_ids
+        # they wait for (OP1542).
+        self._skipped_runs: dict[str, "OrderedDict[str, float]"] = {}
+        # bundle_key -> run_ids to mark consumed as soon as they publish (OP1542).
+        self._consume_on_publish: dict[str, "OrderedDict[str, float]"] = {}
         self._load()
 
     # --- persistence -----------------------------------------------------
@@ -94,13 +101,20 @@ class DetectionSummaryStore:
         bundle.setdefault("consumed", False)
 
         with self._cv:
+            pending = self._consume_on_publish.get(bundle_key)
+            if pending and pending.pop(str(bundle.get("run_id") or ""), None) is not None:
+                bundle["consumed"] = True
+                bundle["consumed_at_utc"] = _utc_iso(time.time())
             bundles = self._data.setdefault("bundles", {}).setdefault(bundle_key, [])
             bundles.append(bundle)
             # Keep newest first and cap length
             bundles.sort(key=lambda b: _safe_float(b.get("created_at_epoch")), reverse=True)
             del bundles[self._config.max_bundles_per_key :]
-            self._save()
-            self._cv.notify_all()
+            try:
+                self._save()
+            finally:
+                # The bundle is in memory even if the disk write fails; wake waiters.
+                self._cv.notify_all()
 
     def get_best_bundle(
         self,
@@ -193,6 +207,30 @@ class DetectionSummaryStore:
                 return deepcopy(b)
         return None
 
+    def mark_run_skipped(self, bundle_key: str, run_id: str) -> None:
+        """
+        Record that run_id was finalized without a bundle and wake every waiter.
+
+        A skipped run (no subjects) or a failed build publishes nothing, so a
+        ``wait_for_run_id`` for it returns None at once instead of at its timeout
+        (OP1542). The record is bounded per bundle_key and kept in memory only.
+        """
+        run_id = str(run_id or "")
+        if not run_id:
+            return
+        with self._cv:
+            skipped = self._skipped_runs.setdefault(bundle_key, OrderedDict())
+            skipped.pop(run_id, None)
+            skipped[run_id] = time.time()
+            while len(skipped) > self._config.max_bundles_per_key:
+                skipped.popitem(last=False)
+            self._cv.notify_all()
+
+    def run_skipped(self, bundle_key: str, run_id: str) -> bool:
+        """Whether run_id was finalized without a bundle (see ``mark_run_skipped``)."""
+        with self._lock:
+            return str(run_id or "") in (self._skipped_runs.get(bundle_key) or {})
+
     def wait_for_run_id(
         self,
         bundle_key: str,
@@ -203,6 +241,9 @@ class DetectionSummaryStore:
     ) -> Optional[dict[str, Any]]:
         """
         Wait up to timeout_s for a specific run_id to appear.
+
+        Returns None at once when the run was finalized without a bundle
+        (``run_skipped``), whether before or during the wait.
         """
         deadline = time.time() + max(0.0, float(timeout_s))
         with self._cv:
@@ -210,6 +251,8 @@ class DetectionSummaryStore:
                 found = self.get_bundle_by_run_id(bundle_key, run_id, include_consumed=include_consumed)
                 if found:
                     return found
+                if self.run_skipped(bundle_key, run_id):
+                    return None
                 remaining = deadline - time.time()
                 if remaining <= 0:
                     return None
@@ -230,6 +273,27 @@ class DetectionSummaryStore:
                         self._cv.notify_all()
                     return True
             return False
+
+    def consume_on_publish(self, bundle_key: str, run_id: str) -> None:
+        """
+        Mark run_id consumed now if it is published, else as soon as it publishes.
+
+        A consumer that passes over a run still processing (it sent another run
+        for the event instead) uses this, so the run is treated exactly as if that
+        consumer had waited for it and sent it (OP1542). Bounded per bundle_key,
+        memory only.
+        """
+        run_id = str(run_id or "")
+        if not run_id:
+            return
+        with self._cv:
+            if self.mark_consumed(bundle_key, run_id):
+                return
+            pending = self._consume_on_publish.setdefault(bundle_key, OrderedDict())
+            pending.pop(run_id, None)
+            pending[run_id] = time.time()
+            while len(pending) > self._config.max_bundles_per_key:
+                pending.popitem(last=False)
 
     def cleanup(self, retention_hours: float) -> None:
         """
