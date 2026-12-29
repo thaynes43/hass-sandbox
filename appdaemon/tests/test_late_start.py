@@ -31,7 +31,7 @@ if "hassapi" not in sys.modules:
     sys.modules["hassapi"] = MagicMock(Hass=type("_MockHass", (), {"__init__": lambda self, *a, **kw: None}))
 
 from calendar_from_schedule_app.sync_state import SyncState, load_sync_state, save_sync_state
-from providers.late_start import LateStart, read_saved
+from providers.late_start import LateStart, read_saved, write_saved
 from vestaboard_apps.vestaboard_configuration.frame_library import FrameLibrary, LibraryFrame
 
 GRID = [[0] * 22 for _ in range(6)]
@@ -265,6 +265,7 @@ class Case:
 
     entry: str  # in apps-prod.yaml
     file = ""  # below the media folder
+    asked = ""  # the event that brings the commands from the card
     saved: Any = None
     soon = 0
 
@@ -309,6 +310,7 @@ class Case:
 
 class Photos(Case):
     entry = _entry_of("ImmichFetcherApp")
+    asked = "immich_fetcher_command"
     file = "immich-fetcher/config.json"
     saved = {"filters": [{"name": "Saved", "selection": "all_photos"}], "num_photos": 7, "update_interval_minutes": 45}
 
@@ -322,6 +324,7 @@ class Photos(Case):
 
 class PhotoFrame(Case):
     entry = _entry_of("PhotoFrameViewerApp")
+    asked = "frame_photo_frame_command"
     saved = {"interval_seconds": 42.0, "pause_auto_resume_s": 7.0, "displaying_filter_name": "Saved", "next_gen": 12}
 
     def __init__(self, *args: Any) -> None:
@@ -340,6 +343,7 @@ class PhotoFrame(Case):
 
 class Countdown(Case):
     entry = _entry_of("CountdownApp")
+    asked = "countdown_command"
     file = "countdown-app/countdowns.json"
     saved = {"countdowns": [{"id": "c1", "name": "Saved", "target_datetime": "2199-01-01T00:00:00"}],
              "active_index": 0, "rotation_interval_s": 33}
@@ -351,6 +355,7 @@ class Countdown(Case):
 
 class Films(Case):
     entry = _entry_of("MediaDashboardApp")
+    asked = "media_dashboard_command"
     file = "media-dashboard/preferences.json"
     saved = {"hidden": ["a"], "liked": ["b"], "hidden_at": {"a": "2199-01-01T00:00:00"}, "liked_at": {"b": "2199-01-01T00:00:00"}}
 
@@ -363,6 +368,7 @@ class Films(Case):
 
 class Notices(Case):
     entry = _entry_of("DashboardNotify")
+    asked = "dashboard_notify_command"
 
     def works(self) -> bool:
         return "sensor.dashboard_notify_status" in self.house.states
@@ -384,6 +390,7 @@ class DetectionViewer(Case):
 
 class Board(Case):
     entry = _entry_of("VestaboardControllerApp")
+    asked = "vestaboard_controller_command"
     saved = {"clock": {"enabled": False, "ttl_minutes": 9}}
 
     def __init__(self, *args: Any) -> None:
@@ -409,6 +416,7 @@ class Board(Case):
 
 class BoardLibrary(Case):
     entry = _entry_of("VestaboardConfigurationApp")
+    asked = "vestaboard_configuration_command"
     file = "vestaboard/frame-library.json"
     saved = [{"frame_id": "f1", "characters": GRID, "creator": "x", "created_at": 1.0, "rating": 3, "name": "Saved",
               "category": "message", "template": None, "refresh_interval_minutes": None}]
@@ -614,6 +622,78 @@ def test_a_like_is_added_to_the_saved_ones_and_an_old_wish_for_details_is_droppe
     assert [text for text in house.told(case.entry, "WARNING") if "Too old" in text and "get_detail" in text]
 
 
+#: What only changes what is saved, and what means something only at that moment. As the READMEs say.
+COMMANDS = {
+    Photos: (["update_config"], ["sync_filter", "refresh_now"]),
+    PhotoFrame: (["set_interval", "set_pause_auto_resume"], ["toggle_pause", "next", "previous", "select"]),
+    Countdown: (["save_countdown", "delete_countdown", "update_style", "set_rotation_interval"],
+                ["generate_image", "set_active"]),
+    Films: (["like", "unlike", "dismiss", "undo_dismiss"], ["refresh", "get_detail"]),
+    Board: (["register_automation", "deregister_automation", "activate_automation", "deactivate_automation",
+             "set_automation_config", "ai_keep_idea", "ai_forget_idea"],
+            ["push_frame", "clear_board", "ai_make", "generate_ai_art", "generate_ai_message", "preview_automation"]),
+    BoardLibrary: (["save_frame", "update_frame", "delete_frame", "move_frame", "quick_save_art", "save_art_to_library",
+                    "add_creator", "toggle_automation", "set_automation_config", "ai_keep_idea", "ai_forget_idea"],
+                   ["push_frame", "push_library_frame", "clear_board", "ai_make"]),
+}
+
+
+@pytest.mark.parametrize("age", [119, 121])
+@pytest.mark.parametrize("case", COMMANDS, ids=lambda case: case.__name__)
+def test_every_command_from_a_card_has_its_own_rule(case, house, share, tmp_path, monkeypatch, clock, age):
+    app = case(house, tmp_path / "media", monkeypatch)
+    got: list[tuple[str, int]] = []
+    app.app._on_command = lambda event, data, kwargs: got.append((data["command"], json.loads(data["payload"])["n"]))
+    _waits(app, house, share)
+    lasting, fleeting = COMMANDS[case]
+    for n in (1, 2):
+        for command in (*fleeting, *lasting):
+            house.command(app.asked, command, n=n)
+    house.turn_over(app.entry)
+    assert got == []
+    clock.return_value += age
+    share.answers()
+    wait_for(app.begins)
+    house.turn_over(app.entry)
+    # The settings all of them, the others the last of each, everything in the order in which it came.
+    second = [(command, 2) for command in (*(fleeting if age < 120 else []), *lasting)]
+    assert got == [(command, 1) for command in lasting] + second
+
+
+def test_a_tap_on_a_notice_is_never_carried_out_later(house, share, tmp_path, monkeypatch):
+    case = Notices(house, tmp_path / "media", monkeypatch)
+    case.app._handle_command = MagicMock()
+    _waits(case, house, share)
+    house.command(case.asked, "dismiss")
+    share.answers()
+    wait_for(case.begins)
+    house.turn_over(case.entry)
+    case.app._handle_command.assert_not_called()
+    house.command(case.asked, "dismiss")
+    house.turn_over(case.entry)
+    case.app._handle_command.assert_called_once()
+
+
+@pytest.mark.parametrize("case, callback, event, key", [
+    (Notices, "_handle_detection_published", "detection_summary/run_published", "bundle_key"),
+    (DetectionViewer, "_on_run_published", "detection_summary/run_published", "bundle_key"),
+    (DetectionViewer, "_on_mobile_app_notification_action", "mobile_app_notification_action", "action"),
+])
+def test_of_each_detection_and_each_action_the_last_one_is_kept(
+        house, share, tmp_path, monkeypatch, case, callback, event, key):
+    app = case(house, tmp_path / "media", monkeypatch)
+    got: list[tuple[str, int]] = []
+    setattr(app.app, callback, lambda event, data, kwargs: got.append((data[key], data["n"])))
+    _waits(app, house, share)
+    for n, about in enumerate(("garage", "shed", "garage")):
+        house.fire(event, **{key: about, "n": n})
+    house.turn_over(app.entry)
+    share.answers()
+    wait_for(app.begins)
+    house.turn_over(app.entry)
+    assert got == [("shed", 1), ("garage", 2)]
+
+
 @pytest.mark.parametrize("age, shown", [(119, True), (121, False)])
 def test_the_board_shows_only_what_was_asked_for_a_moment_ago(house, share, tmp_path, monkeypatch, clock, age, shown):
     case = Board(house, tmp_path / "media", monkeypatch)
@@ -743,6 +823,66 @@ def test_one_command_that_fails_does_not_take_the_others_with_it():
 
 
 # --------------------------------------------------------------------- the wait itself
+
+
+class Plain:
+    """The smallest app that uses ``LateStart``. Its start takes until ``goes_on`` is set."""
+
+    def initialize(self) -> None:
+        self.did: list[tuple[str, int]] = []
+        self.goes_on = threading.Event()
+        self._late = LateStart(self)
+        self.listen_event(self._late.holds(lambda event, data, kwargs: self.does(data["command"])), "asked")
+        self._late.when_read(lambda: None, lambda saved: self.does("then"), self._start)
+
+    def does(self, what: str) -> None:
+        self.did.append((what, threading.get_ident()))
+
+    async def _start(self) -> None:
+        self.does("start begins")
+        while not self.goes_on.is_set():
+            await asyncio.sleep(0.002)
+        self.does("start ends")
+
+
+def test_requests_come_after_the_whole_start_and_in_the_thread_of_the_app(house):
+    app = house.add(Plain, "plain", {})
+    house.start()
+    wait_for(lambda: house.started and len(app.did) == 2)
+    house.fire("asked", command="request")
+    house.turn_over("plain")
+    assert [what for what, _ in app.did] == ["then", "start begins"]
+    app.goes_on.set()
+    wait_for(lambda: len(app.did) == 4)
+    threads = dict(app.did)
+    assert list(threads) == ["then", "start begins", "start ends", "request"]
+    assert threads["then"] == threads["request"] != threads["start ends"], "a request may read files, the loop may not"
+
+
+def test_one_try_takes_ten_seconds_at_most(monkeypatch):
+    """Then the log says that the app waits."""
+    waited = []
+
+    async def wait(tasks: Any, timeout: float) -> None:
+        waited.append(timeout)
+
+    monkeypatch.setattr("providers.file_worker.asyncio.wait", wait)
+    monkeypatch.setattr("providers.late_start.asyncio", MagicMock(sleep=AsyncMock(side_effect=KeyboardInterrupt)))
+    goes_on = threading.Event()
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(LateStart(MagicMock())._wait(goes_on.wait))
+    goes_on.set()
+    assert waited == [10]
+
+
+def test_what_is_written_never_shows_half(tmp_path):
+    """Whoever has the old file open, or is cut off, has the whole old one."""
+    file = tmp_path / "saved.json"
+    file.write_text("the old text", encoding="utf-8")
+    with file.open(encoding="utf-8") as before:
+        write_saved(str(file), "new")
+        assert before.read() == "the old text"
+    assert file.read_text(encoding="utf-8") == "new" and [path.name for path in tmp_path.iterdir()] == ["saved.json"]
 
 
 def test_the_pauses_grow_to_a_minute_and_a_mistake_in_the_app_ends_the_wait(monkeypatch):
