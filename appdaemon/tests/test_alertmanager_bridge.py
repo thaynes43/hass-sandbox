@@ -1555,3 +1555,979 @@ class TestImprovementHold:
         assert bridge.pending_alerts == {}
         assert bridge.active_alerts == {}
         assert bridge._improving == {}
+
+
+# ---------------------------------------------------------------------------
+# Tests — OP1566: a checker that declares neither ``labels`` nor
+# ``check_alertnames`` sends exactly what it sent before either existed.
+# ---------------------------------------------------------------------------
+
+_GOLDEN_DEFAULT_ALERTS = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "alertmanager_bridge"
+    / "default_contract_alerts.json"
+)
+
+
+def _default_contract_scenario() -> List[str]:
+    """Drive every pre-OP1566 alerting shape and return each POST body.
+
+    Each entry is ``json.dumps(batch)``, which is what ``aiohttp``'s
+    ``json=`` argument sends, so equal strings mean byte-identical request
+    bodies.  The scenario covers a default-named checker, an ``alertname``
+    override, the physical/technical condition contract, a for=0 override,
+    the registration watchdog's ``ignore_for_overrides`` view, the gates,
+    the improvement hold, the re-post loop, a mute and ``forget``.  The
+    golden file was generated from the bridge on main before OP1566.
+    """
+    import itertools
+    import json
+
+    counter = itertools.count()
+
+    def fake_now_iso() -> str:
+        return f"2026-01-01T00:00:00.{next(counter):06d}+00:00"
+
+    bridge, client, _log, advance = _make_gated_bridge(
+        {"critical": 300, "warning": 600},
+        for_overrides={"ups": {"critical": 0, "warning": 0}},
+        improve_hold_s=900,
+    )
+
+    def spa(status):
+        return _checker(status)
+
+    def protect(status):
+        return _checker(
+            status,
+            name="UniFi Protect",
+            alerting={"alertname": "ProtectEventStreamFrozen"},
+        )
+
+    def cigars(physical, technical):
+        return _split_checker([
+            {"name": "Humidity", "status": physical, "detail": "75%", "alert_category": "physical"},
+            {"name": "Sensor", "status": technical, "detail": "unavailable", "alert_category": "technical"},
+        ])
+
+    def ups(status):
+        return _checker(
+            status,
+            name="UPS",
+            checks=[
+                {"name": "APC Battery", "status": status, "detail": "40%", "alert_category": "physical"},
+            ],
+            alerting={
+                "conditions": {
+                    "physical": {"alertname": "UPSUnhealthy", "labels": {"scope": "host"}},
+                    "technical": {"alertname": "UPSTelemetryFailure"},
+                }
+            },
+        )
+
+    def not_registered():
+        return _checker(
+            "critical",
+            name="Image Gen",
+            checks=[{"name": "Registration", "status": "critical", "detail": "not registered"}],
+            alerting={
+                "alertname": "HealthCheckerNotRegistered",
+                "enabled": True,
+                "ignore_for_overrides": True,
+            },
+        )
+
+    with patch(f"{_MOD}._utcnow_iso", side_effect=fake_now_iso):
+        # t=0: everything goes pending except the for=0 UPS condition.
+        snapshot = {
+            "spa": spa("warning"),
+            "protect": protect("critical"),
+            "cigar_humidity": cigars("critical", "warning"),
+            "ups": ups("critical"),
+            "missing": not_registered(),
+        }
+        _run(bridge.sync(snapshot))
+        advance(300)
+        _run(bridge.sync(snapshot))           # criticals promote
+        advance(300)
+        _run(bridge.sync(snapshot))           # warnings promote
+        snapshot["spa"] = spa("critical")
+        _run(bridge.sync(snapshot))           # escalation pending
+        advance(300)
+        _run(bridge.sync(snapshot))           # escalation promotes
+        _run(bridge.repost_active())
+        snapshot["protect"] = protect("warning")
+        _run(bridge.sync(snapshot))           # de-escalation held
+        advance(900)
+        _run(bridge.sync(snapshot))           # de-escalation applied
+        snapshot["cigar_humidity"] = cigars("ok", "warning")
+        snapshot["spa"] = spa("ok")
+        _run(bridge.sync(snapshot))           # recoveries held
+        advance(900)
+        _run(bridge.sync(snapshot))           # recoveries applied
+        muted = ups("critical")
+        muted["alerting"] = {**muted["alerting"], "enabled": False}
+        snapshot["ups"] = muted
+        _run(bridge.sync(snapshot))           # mute resolves at once
+        _run(bridge.forget("missing", "checker removed"))
+        _run(bridge.repost_active())
+
+    return [json.dumps(batch) for batch in _batches(client)]
+
+
+class TestUnchangedDefaultContract:
+    def test_posts_are_byte_identical_to_the_pre_op1566_bridge(self):
+        import json
+
+        expected = json.loads(_GOLDEN_DEFAULT_ALERTS.read_text(encoding="utf-8"))
+
+        assert _default_contract_scenario() == expected
+
+
+# ---------------------------------------------------------------------------
+# Tests — OP1566: checker-level ``alerting.labels``
+# ---------------------------------------------------------------------------
+
+def _warnings(log: MagicMock) -> List[str]:
+    return [
+        str(call.args[0])
+        for call in log.call_args_list
+        if call.kwargs.get("level") == "WARNING"
+    ]
+
+
+class TestCheckerLabels:
+    def test_labels_follow_the_four_bridge_labels(self):
+        bridge, client, _log = _make_bridge()
+
+        _run(bridge.sync({"spa": _checker(alerting={"labels": {"namespace": "ai", "team": "home"}})}))
+
+        alert = _batches(client)[0][0]
+        assert list(alert["labels"].items()) == [
+            ("alertname", "WestfordSpaUnhealthy"),
+            ("severity", "critical"),
+            ("source", SOURCE_LABEL),
+            ("checker", "spa"),
+            ("namespace", "ai"),
+            ("team", "home"),
+        ]
+
+    @pytest.mark.parametrize("reserved", ["alertname", "severity", "source", "checker"])
+    def test_reserved_label_is_refused_and_never_overrides(self, reserved):
+        bridge, client, log = _make_bridge()
+
+        _run(bridge.sync({
+            "spa": _checker(alerting={"labels": {reserved: "hijack", "namespace": "ai"}})
+        }))
+
+        labels = _batches(client)[0][0]["labels"]
+        assert labels == {
+            "alertname": "WestfordSpaUnhealthy",
+            "severity": "critical",
+            "source": SOURCE_LABEL,
+            "checker": "spa",
+            "namespace": "ai",
+        }
+        assert any(
+            f"'{reserved}' is reserved for the bridge" in w for w in _warnings(log)
+        )
+
+    def test_scope_is_refused_so_no_checker_can_skip_the_responder(self):
+        bridge, client, log = _make_bridge()
+
+        _run(bridge.sync({"spa": _checker(alerting={"labels": {"scope": "host"}})}))
+
+        assert "scope" not in _batches(client)[0][0]["labels"]
+        assert any("only by the physical condition" in w for w in _warnings(log))
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            {"bad-name": "x"},
+            {"9lives": "x"},
+            {"empty": ""},
+            {"blank": "   "},
+            {"nested": {"a": "b"}},
+            {"listy": ["a"]},
+            {"none": None},
+        ],
+    )
+    def test_invalid_entries_are_dropped_and_the_rest_apply(self, bad):
+        bridge, client, log = _make_bridge()
+
+        _run(bridge.sync({"spa": _checker(alerting={"labels": {**bad, "namespace": "ai"}})}))
+
+        labels = _batches(client)[0][0]["labels"]
+        assert labels["namespace"] == "ai"
+        assert set(labels) == {"alertname", "severity", "source", "checker", "namespace"}
+        assert len(_warnings(log)) == 1
+
+    def test_scalar_values_are_stringified_like_condition_labels(self):
+        bridge, client, _log = _make_bridge()
+
+        _run(bridge.sync({"spa": _checker(alerting={"labels": {"rack": 4, "gpu": True}})}))
+
+        labels = _batches(client)[0][0]["labels"]
+        assert labels["rack"] == "4"
+        assert labels["gpu"] == "True"
+
+    def test_non_mapping_labels_are_ignored_and_the_alert_still_fires(self):
+        bridge, client, log = _make_bridge()
+
+        _run(bridge.sync({"spa": _checker(alerting={"labels": ["namespace=ai"]})}))
+
+        alert = _batches(client)[0][0]
+        assert set(alert["labels"]) == {"alertname", "severity", "source", "checker"}
+        assert any("labels must be a mapping" in w for w in _warnings(log))
+
+    def test_each_bad_entry_warns_once_across_syncs(self):
+        bridge, _client, log = _make_bridge()
+        checker = _checker(alerting={"labels": {"severity": "x", "scope": "host"}})
+
+        for _ in range(3):
+            _run(bridge.sync({"spa": checker}))
+
+        assert len(_warnings(log)) == 2
+
+    def test_labels_are_part_of_identity_but_stay_steady_across_reposts(self):
+        bridge, client, _log = _make_bridge()
+        checker = _checker(alerting={"labels": {"namespace": "ai"}})
+        _run(bridge.sync({"spa": checker}))
+        _run(bridge.sync({"spa": checker}))   # same identity: no new post
+        _run(bridge.repost_active())
+
+        first, repost = _batches(client)
+        assert repost[0]["labels"] == first[0]["labels"]
+        assert repost[0]["startsAt"] == first[0]["startsAt"]
+
+    def test_labels_reach_both_condition_streams_and_condition_labels_win(self):
+        bridge, client, _log = _make_bridge()
+        checker = _split_checker([
+            {"name": "Humidity", "status": "critical", "detail": "75%", "alert_category": "physical"},
+            {"name": "Sensor", "status": "critical", "detail": "unavailable", "alert_category": "technical"},
+        ])
+        checker["alerting"] = {
+            **checker["alerting"],
+            "labels": {"namespace": "home", "room": "office"},
+        }
+        checker["alerting"]["conditions"] = {
+            "physical": {
+                "alertname": "CigarsUnhealthy",
+                "labels": {"scope": "host", "room": "humidor"},
+            },
+            "technical": {"alertname": "CigarsTelemetryFailure"},
+        }
+
+        _run(bridge.sync({"cigar_humidity": checker}))
+
+        by_name = {a["labels"]["alertname"]: a["labels"] for a in _batches(client)[0]}
+        assert by_name["CigarsUnhealthy"]["namespace"] == "home"
+        assert by_name["CigarsUnhealthy"]["room"] == "humidor"
+        assert by_name["CigarsUnhealthy"]["scope"] == "host"
+        assert by_name["CigarsTelemetryFailure"]["namespace"] == "home"
+        assert by_name["CigarsTelemetryFailure"]["room"] == "office"
+        assert "scope" not in by_name["CigarsTelemetryFailure"]
+
+    def test_invalid_conditions_fallback_keeps_labels_without_scope(self):
+        bridge, client, _log = _make_bridge()
+        checker = _split_checker([
+            {"name": "Humidity", "status": "critical", "detail": "75%", "alert_category": "physical"},
+        ])
+        checker["alerting"] = {
+            "conditions": {"physical": {"alertname": "bad"}},
+            "labels": {"namespace": "home", "scope": "host"},
+        }
+
+        _run(bridge.sync({"cigar_humidity": checker}))
+
+        (alert,) = _batches(client)[0]
+        assert alert["labels"]["namespace"] == "home"
+        assert "scope" not in alert["labels"]
+        assert "cigar_humidity" in bridge.active_alerts
+
+
+# ---------------------------------------------------------------------------
+# Tests — OP1566: ``alerting.check_alertnames`` (one alert name per failure)
+# ---------------------------------------------------------------------------
+
+_SPLIT_ALERTING = {
+    "alertname": "ImageGenQueueStuck",
+    "check_alertnames": {"API Reachable": "ImageGenUnreachable"},
+}
+
+
+def _gen(api: str, queue: str, alerting: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    """An Image Gen-shaped checker entry with the two named checks."""
+    checks = [
+        {"name": "API Reachable", "status": api, "detail": f"api {api}"},
+        {"name": "Queue Progress", "status": queue, "detail": f"queue {queue}"},
+    ]
+    statuses = {api, queue}
+    aggregate = next(
+        (s for s in ("critical", "degraded", "warning", "unknown") if s in statuses),
+        "ok",
+    )
+    return _checker(
+        aggregate,
+        name="Image Gen",
+        checks=checks,
+        alerting=dict(_SPLIT_ALERTING if alerting is None else alerting),
+    )
+
+
+def _firing_names(bridge: AlertmanagerBridge) -> Dict[Any, tuple]:
+    return {
+        key: (alert["labels"]["alertname"], alert["labels"]["severity"])
+        for key, alert in bridge.active_alerts.items()
+    }
+
+
+
+class TestCheckAlertnames:
+    def test_each_check_raises_under_its_own_name(self):
+        bridge, client, _log = _make_bridge()
+
+        _run(bridge.sync({"imagegen": _gen("ok", "critical")}))
+        (stuck,) = _batches(client)[0]
+        assert stuck["labels"]["alertname"] == "ImageGenQueueStuck"
+        assert stuck["annotations"]["description"] == "Queue Progress: queue critical"
+        assert ("imagegen", "alertname", "ImageGenQueueStuck") in bridge.active_alerts
+
+        bridge2, client2, _log2 = _make_bridge()
+        _run(bridge2.sync({"imagegen": _gen("critical", "unknown")}))
+        (unreachable,) = _batches(client2)[0]
+        assert unreachable["labels"]["alertname"] == "ImageGenUnreachable"
+        assert unreachable["labels"]["checker"] == "imagegen"
+        assert unreachable["annotations"]["description"] == "API Reachable: api critical"
+        assert ("imagegen", "alertname", "ImageGenUnreachable") in bridge2.active_alerts
+
+    def test_both_failing_at_once_raise_two_independent_alerts(self):
+        bridge, client, _log = _make_bridge()
+
+        _run(bridge.sync({"imagegen": _gen("critical", "critical")}))
+
+        batch = _batches(client)[0]
+        assert sorted(a["labels"]["alertname"] for a in batch) == [
+            "ImageGenQueueStuck", "ImageGenUnreachable"
+        ]
+        assert _firing_names(bridge) == {
+            ("imagegen", "alertname", "ImageGenQueueStuck"): ("ImageGenQueueStuck", "critical"),
+            ("imagegen", "alertname", "ImageGenUnreachable"): ("ImageGenUnreachable", "critical"),
+        }
+
+        # One recovering leaves the other firing, untouched.
+        client.post_alerts.reset_mock()
+        _run(bridge.sync({"imagegen": _gen("critical", "ok")}))
+        (resolved,) = _batches(client)[0]
+        assert resolved["labels"]["alertname"] == "ImageGenQueueStuck"
+        assert "endsAt" in resolved
+        assert _firing_names(bridge) == {
+            ("imagegen", "alertname", "ImageGenUnreachable"): ("ImageGenUnreachable", "critical"),
+        }
+
+    @pytest.mark.parametrize(
+        "before, after, old_name, new_name",
+        [
+            (("ok", "critical"), ("critical", "unknown"), "ImageGenQueueStuck", "ImageGenUnreachable"),
+            (("critical", "unknown"), ("ok", "critical"), "ImageGenUnreachable", "ImageGenQueueStuck"),
+        ],
+        ids=["stuck-to-unreachable", "unreachable-to-stuck"],
+    )
+    def test_moving_between_failures_resolves_old_and_raises_new(
+        self, before, after, old_name, new_name
+    ):
+        bridge, client, _log, advance = _make_gated_bridge(
+            {"critical": 300, "warning": 600}, improve_hold_s=900
+        )
+        _run(bridge.sync({"imagegen": _gen(*before)}))
+        advance(300)
+        _run(bridge.sync({"imagegen": _gen(*before)}))
+        assert [a["labels"]["alertname"] for a in _batches(client)[0]] == [old_name]
+        client.post_alerts.reset_mock()
+
+        # The old name is held as a recovery; the new name waits on its gate.
+        _run(bridge.sync({"imagegen": _gen(*after)}))
+        client.post_alerts.assert_not_awaited()
+        advance(300)
+        _run(bridge.sync({"imagegen": _gen(*after)}))
+        (raised,) = _batches(client)[0]
+        assert raised["labels"]["alertname"] == new_name
+        assert "endsAt" not in raised
+
+        advance(600)
+        _run(bridge.sync({"imagegen": _gen(*after)}))
+        (resolved,) = _batches(client)[1]
+        assert resolved["labels"]["alertname"] == old_name
+        assert "endsAt" in resolved
+
+        # Nothing left behind: only the new name is firing, nothing pending
+        # or held, and the re-post loop sends only the new alert.
+        assert [name for name, _sev in _firing_names(bridge).values()] == [new_name]
+        assert bridge.pending_alerts == {}
+        assert bridge._improving == {}
+        client.post_alerts.reset_mock()
+        _run(bridge.repost_active())
+        assert [a["labels"]["alertname"] for a in _batches(client)[0]] == [new_name]
+
+    def test_named_stream_keeps_the_warning_to_critical_escalation_gate(self):
+        bridge, client, _log, advance = _make_gated_bridge(
+            {"critical": 300, "warning": 600}, improve_hold_s=900
+        )
+        _run(bridge.sync({"imagegen": _gen("warning", "unknown")}))
+        advance(600)
+        _run(bridge.sync({"imagegen": _gen("warning", "unknown")}))
+        (warning,) = _batches(client)[0]
+        assert (warning["labels"]["alertname"], warning["labels"]["severity"]) == (
+            "ImageGenUnreachable", "warning"
+        )
+
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown")}))
+        assert ("imagegen", "alertname", "ImageGenUnreachable") in bridge.pending_alerts
+        assert len(_batches(client)) == 1
+        advance(300)
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown")}))
+
+        old, new = _batches(client)[1]
+        assert old["labels"]["severity"] == "warning" and "endsAt" in old
+        assert new["labels"]["severity"] == "critical" and "endsAt" not in new
+        assert old["labels"]["alertname"] == new["labels"]["alertname"] == "ImageGenUnreachable"
+
+    def test_removing_the_map_resolves_the_named_stream(self):
+        bridge, client, log = _make_bridge()
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown")}))
+        client.post_alerts.reset_mock()
+
+        _run(bridge.sync({
+            "imagegen": _gen("critical", "unknown", alerting={"alertname": "ImageGenQueueStuck"})
+        }))
+
+        resolved, raised = _batches(client)[0]
+        assert resolved["labels"]["alertname"] == "ImageGenUnreachable"
+        assert "endsAt" in resolved
+        assert raised["labels"]["alertname"] == "ImageGenQueueStuck"
+        assert list(bridge.active_alerts) == ["imagegen"]
+        assert any("alert condition removed" in str(c) for c in log.call_args_list)
+
+    def test_unknown_check_name_falls_back_to_default_with_a_warning(self):
+        bridge, client, log = _make_bridge()
+        alerting = {
+            "alertname": "ImageGenQueueStuck",
+            "check_alertnames": {"API Reachability": "ImageGenUnreachable"},
+        }
+
+        for _ in range(2):
+            _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=alerting)}))
+
+        (alert,) = _batches(client)[0]
+        assert alert["labels"]["alertname"] == "ImageGenQueueStuck"
+        warnings = _warnings(log)
+        assert len(warnings) == 1
+        assert "'API Reachability', which this checker does not report" in warnings[0]
+
+    @pytest.mark.parametrize(
+        "mapping",
+        [["API Reachable"], {"API Reachable": ""}, {"API Reachable": None}, {"": "X"}],
+    )
+    def test_invalid_map_falls_back_to_default_name(self, mapping):
+        bridge, client, log = _make_bridge()
+        alerting = {"alertname": "ImageGenQueueStuck", "check_alertnames": mapping}
+
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=alerting)}))
+
+        (alert,) = _batches(client)[0]
+        assert alert["labels"]["alertname"] == "ImageGenQueueStuck"
+        assert list(bridge.active_alerts) == ["imagegen"]
+        assert len(_warnings(log)) == 1
+
+    def test_padded_default_and_mapped_names_are_one_stream(self):
+        bridge, client, _log = _make_bridge()
+        alerting = {
+            "alertname": "ImageGenQueueStuck ",
+            "check_alertnames": {"API Reachable": " ImageGenQueueStuck"},
+        }
+
+        _run(bridge.sync({"imagegen": _gen("critical", "critical", alerting=alerting)}))
+
+        (alert,) = _batches(client)[0]
+        assert alert["labels"]["alertname"] == "ImageGenQueueStuck"
+        assert list(bridge.active_alerts) == [("imagegen", "alertname", "ImageGenQueueStuck")]
+
+    def test_default_name_is_derived_when_alertname_is_unset(self):
+        bridge, client, _log = _make_bridge()
+        alerting = {"check_alertnames": {"API Reachable": "ImageGenUnreachable"}}
+
+        _run(bridge.sync({"imagegen": _gen("ok", "critical", alerting=alerting)}))
+
+        assert _batches(client)[0][0]["labels"]["alertname"] == "ImageGenUnhealthy"
+
+    def test_ignored_alongside_conditions(self):
+        bridge, client, log = _make_bridge()
+        checker = _split_checker([
+            {"name": "Humidity", "status": "critical", "detail": "75%", "alert_category": "physical"},
+        ])
+        checker["alerting"] = {
+            **checker["alerting"],
+            "check_alertnames": {"Humidity": "SomethingElse"},
+        }
+
+        _run(bridge.sync({"cigar_humidity": checker}))
+
+        assert [a["labels"]["alertname"] for a in _batches(client)[0]] == ["CigarsUnhealthy"]
+        assert any("conditions define this checker's alerts" in w for w in _warnings(log))
+
+    def test_unhealthy_aggregate_without_a_failing_check_still_alerts(self):
+        bridge, client, _log = _make_bridge()
+        checker = _checker(
+            "critical",
+            name="Image Gen",
+            checks=[],
+            alerting=dict(_SPLIT_ALERTING),
+        )
+
+        _run(bridge.sync({"imagegen": checker}))
+
+        (alert,) = _batches(client)[0]
+        assert alert["labels"]["alertname"] == "ImageGenQueueStuck"
+        assert alert["annotations"]["description"] == "Image Gen reported critical"
+
+    def test_mute_resolves_every_name_at_once_and_forget_clears_them(self):
+        bridge, client, _log, _advance = _make_gated_bridge({}, improve_hold_s=900)
+        _run(bridge.sync({"imagegen": _gen("critical", "critical")}))
+        client.post_alerts.reset_mock()
+
+        muted = _gen("critical", "critical", alerting={**_SPLIT_ALERTING, "enabled": False})
+        _run(bridge.sync({"imagegen": muted}))
+        (batch,) = _batches(client)
+        assert len(batch) == 2 and all("endsAt" in a for a in batch)
+        assert bridge.active_alerts == {}
+
+        _run(bridge.sync({"imagegen": _gen("critical", "critical")}))
+        _run(bridge.forget("imagegen"))
+        assert bridge.active_alerts == {} and bridge.pending_alerts == {}
+        assert len(_batches(client)[-1]) == 2
+
+    def test_labels_apply_to_every_named_stream(self):
+        bridge, client, _log = _make_bridge()
+        alerting = {**_SPLIT_ALERTING, "labels": {"namespace": "ai"}}
+
+        _run(bridge.sync({"imagegen": _gen("critical", "critical", alerting=alerting)}))
+
+        assert {a["labels"]["namespace"] for a in _batches(client)[0]} == {"ai"}
+
+
+# ---------------------------------------------------------------------------
+# Tests — OP1566 review: a re-registration that reshapes the config keeps the
+# same Alertmanager alert's state (firing, gate clock, recovery hold).
+# ---------------------------------------------------------------------------
+
+_MAPPED = {
+    "alertname": "ImageGenQueueStuck",
+    "check_alertnames": {"API Reachable": "ImageGenUnreachable"},
+    "labels": {"namespace": "ai"},
+}
+# ImageGenUnreachable made the default and its mapping removed.
+_UNREACHABLE_DEFAULT = {"alertname": "ImageGenUnreachable", "labels": {"namespace": "ai"}}
+# Both names kept, but swapped between ``alertname`` and the map.
+_SWAPPED = {
+    "alertname": "ImageGenUnreachable",
+    "check_alertnames": {"Queue Progress": "ImageGenQueueStuck"},
+    "labels": {"namespace": "ai"},
+}
+
+
+def _prod_gated_bridge():
+    return _make_gated_bridge({"critical": 300, "warning": 600}, improve_hold_s=900)
+
+
+def _fire_unreachable(bridge, advance, alerting):
+    _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=alerting)}))
+    advance(300)
+    _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=alerting)}))
+    (alert,) = bridge.active_alerts.values()
+    assert alert["labels"]["alertname"] == "ImageGenUnreachable"
+    return dict(alert)
+
+
+class TestReRegistrationReshape:
+    @pytest.mark.parametrize(
+        "before, after, new_key",
+        [
+            (_MAPPED, _UNREACHABLE_DEFAULT, "imagegen"),
+            (_UNREACHABLE_DEFAULT, _MAPPED, ("imagegen", "alertname", "ImageGenUnreachable")),
+            (_MAPPED, _SWAPPED, ("imagegen", "alertname", "ImageGenUnreachable")),
+            (_SWAPPED, _MAPPED, ("imagegen", "alertname", "ImageGenUnreachable")),
+        ],
+        ids=["mapped-to-default", "default-to-mapped", "swap-in-map", "swap-back"],
+    )
+    def test_firing_alert_survives_the_reshape_and_keeps_its_hold(
+        self, before, after, new_key
+    ):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        firing = _fire_unreachable(bridge, advance, before)
+        client.post_alerts.reset_mock()
+
+        # Re-registration with the reshaped config, failure still ongoing:
+        # nothing is resolved, nothing waits on a fresh gate.
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=after)}))
+        client.post_alerts.assert_not_awaited()
+        assert list(bridge.active_alerts) == [new_key]
+        assert bridge.active_alerts[new_key]["labels"] == firing["labels"]
+        assert bridge.active_alerts[new_key]["startsAt"] == firing["startsAt"]
+        assert bridge.pending_alerts == {}
+
+        _run(bridge.repost_active())
+        (repost,) = _batches(client)[0]
+        assert repost["labels"] == firing["labels"]
+        assert repost["startsAt"] == firing["startsAt"]
+        client.post_alerts.reset_mock()
+
+        # Recovery still goes through the full 900 s improvement hold.
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=after)}))
+        advance(899)
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=after)}))
+        client.post_alerts.assert_not_awaited()
+        advance(1)
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=after)}))
+        (resolved,) = _batches(client)[0]
+        assert resolved["labels"] == firing["labels"]
+        assert "endsAt" in resolved
+        assert bridge.active_alerts == {} and bridge._improving == {}
+
+    @pytest.mark.parametrize(
+        "before, after", [(_MAPPED, _UNREACHABLE_DEFAULT), (_UNREACHABLE_DEFAULT, _MAPPED)]
+    )
+    def test_pending_alert_is_not_carried_and_starts_a_fresh_gate(self, before, after):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=before)}))
+        advance(200)
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=after)}))
+        assert len(bridge.pending_alerts) == 1
+        advance(100)   # 300 s after onset: the old gate clock is gone
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=after)}))
+        client.post_alerts.assert_not_awaited()
+
+        advance(200)   # 300 s after the reshape
+        _run(bridge.sync({"imagegen": _gen("critical", "unknown", alerting=after)}))
+        (raised,) = _batches(client)[0]
+        assert raised["labels"]["alertname"] == "ImageGenUnreachable"
+
+    @pytest.mark.parametrize(
+        "before, after", [(_MAPPED, _UNREACHABLE_DEFAULT), (_UNREACHABLE_DEFAULT, _MAPPED)]
+    )
+    def test_recovery_hold_clock_is_carried(self, before, after):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        _fire_unreachable(bridge, advance, before)
+        client.post_alerts.reset_mock()
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=before)}))  # hold starts
+        advance(600)
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=after)}))   # reshape mid-hold
+        client.post_alerts.assert_not_awaited()
+
+        advance(300)   # 900 s after the recovery began
+        _run(bridge.sync({"imagegen": _gen("ok", "ok", alerting=after)}))
+        (resolved,) = _batches(client)[0]
+        assert "endsAt" in resolved
+        assert bridge.active_alerts == {} and bridge._improving == {}
+
+    def test_a_different_label_set_is_a_different_alert_and_resolves(self):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        _fire_unreachable(bridge, advance, _MAPPED)
+        client.post_alerts.reset_mock()
+
+        # Same name, but namespace dropped: Alertmanager sees another alert.
+        _run(bridge.sync({
+            "imagegen": _gen("critical", "unknown", alerting={"alertname": "ImageGenUnreachable"})
+        }))
+        (resolved,) = _batches(client)[0]
+        assert resolved["labels"]["namespace"] == "ai"
+        assert "endsAt" in resolved
+        assert list(bridge.pending_alerts) == ["imagegen"]
+
+    def test_state_is_never_carried_into_a_stream_that_has_its_own(self):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        # Both names firing under the mapped shape.
+        _run(bridge.sync({"imagegen": _gen("critical", "critical", alerting=_MAPPED)}))
+        advance(300)
+        _run(bridge.sync({"imagegen": _gen("critical", "critical", alerting=_MAPPED)}))
+        assert len(bridge.active_alerts) == 2
+        client.post_alerts.reset_mock()
+
+        # Reshape to the swapped map: both keys survive with their own state.
+        _run(bridge.sync({"imagegen": _gen("critical", "critical", alerting=_SWAPPED)}))
+        client.post_alerts.assert_not_awaited()
+        assert {k[2] for k in bridge.active_alerts} == {
+            "ImageGenQueueStuck", "ImageGenUnreachable"
+        }
+
+
+# ---------------------------------------------------------------------------
+# Tests — OP1566 review 2: named-alert keys never collide with condition
+# keys, and reshapes without check_alertnames behave exactly as on main.
+# ---------------------------------------------------------------------------
+
+_CIGAR_CONDITIONS = {
+    "conditions": {
+        "physical": {"alertname": "CigarsUnhealthy", "labels": {"scope": "host"}},
+        "technical": {"alertname": "CigarsTelemetryFailure"},
+    }
+}
+# An unrelated mapped alert that happens to be called ``technical``.
+_CIGAR_NAMED_TECHNICAL = {
+    "alertname": "CigarsUnhealthy",
+    "check_alertnames": {"Sensor": "technical"},
+}
+
+
+def _cigars(humidity: str, sensor: str, alerting: Dict[str, Any]) -> Dict[str, Any]:
+    checks = [
+        {"name": "Humidity", "status": humidity, "detail": "75%", "alert_category": "physical"},
+        {"name": "Sensor", "status": sensor, "detail": "unavailable", "alert_category": "technical"},
+    ]
+    statuses = {humidity, sensor}
+    aggregate = next(
+        (s for s in ("critical", "degraded", "warning", "unknown") if s in statuses), "ok"
+    )
+    return _checker(aggregate, name="Cigars", checks=checks, alerting=dict(alerting))
+
+
+class TestNamedKeysNeverCollideWithConditions:
+    @pytest.mark.parametrize(
+        "before, after",
+        [
+            (_CIGAR_CONDITIONS, _CIGAR_NAMED_TECHNICAL),
+            (_CIGAR_NAMED_TECHNICAL, _CIGAR_CONDITIONS),
+        ],
+        ids=["condition-to-named", "named-to-condition"],
+    )
+    def test_new_alert_starts_its_own_gate(self, before, after):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        _run(bridge.sync({"cigars": _cigars("ok", "critical", before)}))
+        advance(299)
+        _run(bridge.sync({"cigars": _cigars("ok", "critical", after)}))
+        advance(1)    # 300 s after the first alert began pending
+        _run(bridge.sync({"cigars": _cigars("ok", "critical", after)}))
+        client.post_alerts.assert_not_awaited()
+
+        advance(298)
+        _run(bridge.sync({"cigars": _cigars("ok", "critical", after)}))
+        client.post_alerts.assert_not_awaited()
+        advance(1)    # 300 s after the reshape
+        _run(bridge.sync({"cigars": _cigars("ok", "critical", after)}))
+        (raised,) = _batches(client)[0]
+        expected = "technical" if after is _CIGAR_NAMED_TECHNICAL else "CigarsTelemetryFailure"
+        assert raised["labels"]["alertname"] == expected
+
+    def test_named_and_condition_keys_have_different_shapes(self):
+        bridge, _client, _log = _make_bridge()
+        _run(bridge.sync({"cigars": _cigars("ok", "critical", _CIGAR_CONDITIONS)}))
+        _run(bridge.sync({"other": _cigars("ok", "critical", _CIGAR_NAMED_TECHNICAL)}))
+
+        assert ("cigars", "technical") in bridge.active_alerts
+        assert ("other", "alertname", "technical") in bridge.active_alerts
+
+
+_MAIN_EQUIVALENCE = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "alertmanager_bridge"
+    / "reshape_main_equivalence.json"
+)
+
+
+def _main_equivalence_scenarios() -> Dict[str, List[Dict[str, Any]]]:
+    """Condition <-> legacy reshapes of a checker with neither new setting.
+
+    Each scenario returns its posts as ``{"t": seconds, "alerts": [...]}``,
+    the alerts as sorted ``json.dumps`` strings: Alertmanager treats a batch
+    as a set, and main resolved stale keys in hash order.  Timestamps are a
+    constant so only the bridge clock (``t``) shows when each post happened.
+    The golden file was generated from origin/main's bridge.
+    """
+    import json
+
+    legacy_technical = {"alertname": "CigarsTelemetryFailure"}
+    legacy_default = {}     # CigarsUnhealthy, derived from the checker name
+
+    def run(steps):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        t = 0
+        posts: List[Dict[str, Any]] = []
+        with patch(f"{_MOD}._utcnow_iso", return_value="2026-01-01T00:00:00+00:00"):
+            for at, checker in steps:
+                advance(at - t)
+                t = at
+                before = len(client.post_alerts.await_args_list)
+                _run(bridge.sync({"cigars": checker}))
+                for call in client.post_alerts.await_args_list[before:]:
+                    posts.append({
+                        "t": t,
+                        "alerts": sorted(json.dumps(a) for a in call.args[0]),
+                    })
+        return posts
+
+    def firing_then_reshape(first, second, humidity, sensor):
+        return run([
+            (0, _cigars(humidity, sensor, first)),
+            (300, _cigars(humidity, sensor, first)),
+            (600, _cigars(humidity, sensor, first)),
+            (700, _cigars(humidity, sensor, second)),     # reshape while firing
+            (1000, _cigars(humidity, sensor, second)),
+            (1300, _cigars(humidity, sensor, second)),
+            (1400, _cigars("ok", "ok", second)),
+            (2299, _cigars("ok", "ok", second)),
+            (2300, _cigars("ok", "ok", second)),
+        ])
+
+    def pending_then_reshape(first, second):
+        return run([
+            (0, _cigars("ok", "critical", first)),
+            (299, _cigars("ok", "critical", second)),     # reshape while pending
+            (300, _cigars("ok", "critical", second)),
+            (598, _cigars("ok", "critical", second)),
+            (599, _cigars("ok", "critical", second)),
+        ])
+
+    return {
+        "technical_condition_to_legacy_firing": firing_then_reshape(
+            _CIGAR_CONDITIONS, legacy_technical, "ok", "critical"),
+        "legacy_to_technical_condition_firing": firing_then_reshape(
+            legacy_technical, _CIGAR_CONDITIONS, "ok", "critical"),
+        "technical_condition_to_legacy_pending_299": pending_then_reshape(
+            _CIGAR_CONDITIONS, legacy_technical),
+        "legacy_to_technical_condition_pending_299": pending_then_reshape(
+            legacy_technical, _CIGAR_CONDITIONS),
+        "both_conditions_to_legacy_firing": firing_then_reshape(
+            _CIGAR_CONDITIONS, legacy_default, "critical", "critical"),
+        "legacy_to_both_conditions_firing": firing_then_reshape(
+            legacy_default, _CIGAR_CONDITIONS, "critical", "critical"),
+    }
+
+
+class TestReshapeWithoutNewSettingsMatchesMain:
+    def test_condition_legacy_reshapes_match_origin_main(self):
+        import json
+
+        expected = json.loads(_MAIN_EQUIVALENCE.read_text(encoding="utf-8"))
+
+        actual = _main_equivalence_scenarios()
+
+        assert sorted(actual) == sorted(expected)
+        for name in expected:
+            assert actual[name] == expected[name], name
+
+    def test_the_scenarios_really_resolve_and_regate_on_reshape(self):
+        # Guard against a fixture that proves nothing: on main the firing
+        # alert is resolved at the reshape (t=700) and the new stream fires
+        # only after a fresh 300 s gate (t=1000).
+        posts = _main_equivalence_scenarios()["technical_condition_to_legacy_firing"]
+        assert [p["t"] for p in posts] == [300, 700, 1000, 2300]
+        assert all('"endsAt"' in a for a in posts[1]["alerts"])
+
+
+# ---------------------------------------------------------------------------
+# Tests — OP1566 review 3: a pending escalation never follows a carried
+# firing alert into another stream (Codex reproduction, both directions).
+# ---------------------------------------------------------------------------
+
+def _two_checks(alpha: str, beta: str, alerting: Dict[str, Any]) -> Dict[str, Any]:
+    checks = [
+        {"name": "Alpha", "status": alpha, "detail": f"alpha {alpha}"},
+        {"name": "Beta", "status": beta, "detail": f"beta {beta}"},
+    ]
+    statuses = {alpha, beta}
+    aggregate = next(
+        (s for s in ("critical", "degraded", "warning", "unknown") if s in statuses), "ok"
+    )
+    return _checker(aggregate, name="Gen", checks=checks, alerting=dict(alerting))
+
+
+def _posted(client: MagicMock) -> List[tuple]:
+    return [
+        (a["labels"]["alertname"], a["labels"]["severity"], "endsAt" in a)
+        for batch in _batches(client)
+        for a in batch
+    ]
+
+
+class TestPendingEscalationIsNotCarried:
+    def test_legacy_to_map_codex_reproduction(self):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        # Legacy A warning is firing.
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", {"alertname": "A"})}))
+        advance(600)
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", {"alertname": "A"})}))
+        assert _posted(client) == [("A", "warning", False)]
+        client.post_alerts.reset_mock()
+
+        # The configured name changes to B while critical: B critical is an
+        # escalation pending on the firing A warning, for 299 s.
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", {"alertname": "B"})}))
+        assert bridge.pending_alerts["gen"]["desired"]["labels"]["alertname"] == "B"
+        advance(299)
+
+        # A map now gives A and B separate critical checks.
+        mapped = {"alertname": "A", "check_alertnames": {"Beta": "B"}}
+        _run(bridge.sync({"gen": _two_checks("critical", "critical", mapped)}))
+        assert list(bridge.active_alerts) == [("gen", "alertname", "A")]
+        advance(1)
+        _run(bridge.sync({"gen": _two_checks("critical", "critical", mapped)}))
+        # Neither A critical nor B critical inherits B's old gate clock.
+        client.post_alerts.assert_not_awaited()
+
+        advance(299)   # 300 s after the reshape: both gates complete
+        _run(bridge.sync({"gen": _two_checks("critical", "critical", mapped)}))
+        assert sorted(_posted(client)) == [
+            ("A", "critical", False),
+            ("A", "warning", True),
+            ("B", "critical", False),
+        ]
+
+    def test_map_to_legacy_reverse(self):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        team_one = {"alertname": "D", "check_alertnames": {"Alpha": "A"}, "labels": {"team": "one"}}
+        team_two = {**team_one, "labels": {"team": "two"}}
+        # Named A warning (team=one) is firing.
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", team_one)}))
+        advance(600)
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", team_one)}))
+        assert _posted(client) == [("A", "warning", False)]
+        client.post_alerts.reset_mock()
+
+        # A label change while critical: an escalation with another identity
+        # (team=two) is pending on the firing team=one warning, for 299 s.
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", team_two)}))
+        key = ("gen", "alertname", "A")
+        assert bridge.pending_alerts[key]["desired"]["labels"]["team"] == "two"
+        advance(299)
+
+        # Back to one legacy stream named A, team=one: the firing warning is
+        # carried, the team=two escalation is not.
+        legacy = {"alertname": "A", "labels": {"team": "one"}}
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", legacy)}))
+        assert list(bridge.active_alerts) == ["gen"]
+        advance(1)
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", legacy)}))
+        client.post_alerts.assert_not_awaited()
+
+        advance(299)
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", legacy)}))
+        assert sorted(_posted(client)) == [("A", "critical", False), ("A", "warning", True)]
+        assert bridge.active_alerts["gen"]["labels"]["team"] == "one"
+
+    def test_same_identity_escalation_also_starts_a_fresh_gate(self):
+        bridge, client, _log, advance = _prod_gated_bridge()
+        legacy = {"alertname": "A"}
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", legacy)}))
+        advance(600)
+        _run(bridge.sync({"gen": _two_checks("warning", "ok", legacy)}))
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", legacy)}))   # escalation pending
+        advance(299)
+        client.post_alerts.reset_mock()
+
+        mapped = {"alertname": "A", "check_alertnames": {"Beta": "B"}}
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", mapped)}))
+        advance(1)
+        _run(bridge.sync({"gen": _two_checks("critical", "ok", mapped)}))
+        client.post_alerts.assert_not_awaited()
+        assert bridge.active_alerts[("gen", "alertname", "A")]["labels"]["severity"] == "warning"
