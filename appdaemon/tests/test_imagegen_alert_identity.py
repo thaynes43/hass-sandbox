@@ -341,6 +341,11 @@ def _timeline(alerting: Dict[str, Any]) -> List[Tuple[int, List[Tuple[str, str, 
 
 class TestChristmasTimeline:
     def test_after_unreachable_is_its_own_alert_with_its_own_gates(self):
+        # The streams are not coupled: the stuck alert's recovery hold ends
+        # (t=1440) before the unreachable critical clears its escalation
+        # gate (t=1800), so no critical is firing for those 360 s while the
+        # ImageGenUnreachable warning is up.  Documented and accepted in the
+        # PR; per-name gates and holds are the existing ones, unchanged.
         assert _timeline(_prod_alerting()) == [
             (360, [("ImageGenQueueStuck", "critical", "firing")]),
             (1080, [("ImageGenUnreachable", "warning", "firing")]),

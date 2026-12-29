@@ -1747,6 +1747,7 @@ class TestCheckerLabels:
             {"bad-name": "x"},
             {"9lives": "x"},
             {"empty": ""},
+            {"blank": "   "},
             {"nested": {"a": "b"}},
             {"listy": ["a"]},
             {"none": None},
@@ -2038,6 +2039,19 @@ class TestCheckAlertnames:
         assert alert["labels"]["alertname"] == "ImageGenQueueStuck"
         assert list(bridge.active_alerts) == ["imagegen"]
         assert len(_warnings(log)) == 1
+
+    def test_padded_default_and_mapped_names_are_one_stream(self):
+        bridge, client, _log = _make_bridge()
+        alerting = {
+            "alertname": "ImageGenQueueStuck ",
+            "check_alertnames": {"API Reachable": " ImageGenQueueStuck"},
+        }
+
+        _run(bridge.sync({"imagegen": _gen("critical", "critical", alerting=alerting)}))
+
+        (alert,) = _batches(client)[0]
+        assert alert["labels"]["alertname"] == "ImageGenQueueStuck"
+        assert list(bridge.active_alerts) == ["imagegen"]
 
     def test_default_name_is_derived_when_alertname_is_unset(self):
         bridge, client, _log = _make_bridge()

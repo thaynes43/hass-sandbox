@@ -106,10 +106,14 @@ an independent stream with its own for-gate, escalation gate, improvement
 hold and re-post, exactly as the condition streams are.  When a checker moves
 from one named failure to another, the old name resolves through the normal
 recovery path (after the improvement hold) and the new name raises through
-the normal for-gate.  When both fail at once both alerts fire, each for its
-own checks.  The default-name stream keeps the checker's legacy string key;
-each other name is keyed ``(checker_id, alertname)``, and ``for_overrides``
-still apply by ``checker_id`` to every stream.  An invalid entry, or a check name the checker does not report, falls back to
+the normal for-gate.  The streams are not coupled, so the old name can
+resolve before the new name has promoted to the same severity (Image Gen,
+stuck queue to unreachable: about six minutes with no critical firing while
+the unreachable warning is up).  When both fail at once both alerts fire,
+each for its own checks.  The default-name stream keeps the checker's legacy
+string key; each other name is keyed ``(checker_id, alertname)``, and
+``for_overrides`` still apply by ``checker_id`` to every stream.  An invalid
+entry, or a check name the checker does not report, falls back to
 ``alertname`` with one warning, so a typo can never drop a failure.  The map
 is ignored, with a warning, on a checker that declares ``conditions``.
 
@@ -706,9 +710,11 @@ class AlertmanagerBridge:
         if not mapping:
             return [(checker_id, self._with_labels(checker, checker_labels))]
 
-        default_name = alerting.get("alertname") or default_alertname(
-            checker.get("name", checker_id), checker_id
-        )
+        # Stripped like the mapped names, so "X " and "X" are one stream.
+        configured = alerting.get("alertname")
+        default_name = (
+            configured.strip() if isinstance(configured, str) else ""
+        ) or default_alertname(checker.get("name", checker_id), checker_id)
         checks = checker.get("checks", [])
         reported = {check.get("name") for check in checks}
         for check_name in mapping:
@@ -789,7 +795,7 @@ class AlertmanagerBridge:
                 reason = "is reserved for the bridge"
             elif label in _CONDITION_ONLY_LABELS:
                 reason = "is set only by the physical condition contract"
-            elif not isinstance(value, (str, int, float, bool)) or str(value) == "":
+            elif not isinstance(value, (str, int, float, bool)) or not str(value).strip():
                 reason = "needs a non-empty scalar value"
             else:
                 labels[label] = str(value)
