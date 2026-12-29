@@ -236,8 +236,8 @@ def test_another_note_of_the_school_is_said_and_may_be_about_the_morning(note: s
     assert card[0] == "MONDAY" and " ".join(card[1:-1]) == " ".join(note.upper().split()) and card[-1].endswith("SOCCER") and card[1] == words
 
 
-def test_a_holiday_in_the_calendar_of_the_family_may_have_a_name() -> None:
-    assert told(school(OPEN, events=(all_day("Star Day holiday"),)).offer(NOW, {})) == ["MONDAY", "b     STAR DAY HOLIDAY"]
+def test_a_holiday_in_the_calendar_of_the_family_may_have_more_words() -> None:
+    assert told(school(OPEN, events=(all_day("Holiday at home"),)).offer(NOW, {})) == ["MONDAY", "b      HOLIDAY AT HOME"]
 
 
 def test_a_day_with_school_has_a_card_also_if_only_the_kitchen_is_closed() -> None:

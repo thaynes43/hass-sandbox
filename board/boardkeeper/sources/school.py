@@ -30,10 +30,11 @@ _COLD = 35
 #: One of these among the dishes, and nobody is told to leave. A "holiday dinner" is a dish.
 _NO_DISH = r"\bNO[ -](?:SCHOOL|CLASS)|\bCLOSED\b|\bBREAK\b|\bRECESS\b|(?:\bNOT|N'T) (?:BE )?IN SESSION\b"
 _LATE = r"DELAY|\bLATE (?:START|OPENING|ARRIVAL)|\bOPENS? LATE"
-#: The same for what a kitchen writes beside its dishes. It may also be about the morning. "Happy Holidays!" and "Holiday Dinner" are no day off.
+#: The same for what a kitchen writes beside its dishes. It may also be about the morning. A holiday may have a name, but "Happy Holidays!" and
+#: "Holiday Dinner" are no day off.
 _NOTICE = rf"{_NO_DISH}|{_LATE}" + (
     r"|SCHOOL(?:'?S| IS)? OUT\b|CANCEL|VACATION|SNOW DAY|DAY OFF|WORK ?DAY|IN-?SERVICE|(?:REMOTE|VIRTUAL) (?:LEARNING|SCHOOL|DAY)"
-    r"|^(?:(?:SCHOOL|PUBLIC|STATE|FEDERAL|NATIONAL|BANK) )?HOLIDAYS?(?: TODAY)?[ .!]*$")
+    r"|^(?!.*\b(?:HAPPY|MERRY|NICE|GREAT|GOOD|SAFE|ENJOY|HAVE|BEFORE|AFTER|UNTIL)\b)(?:.* )?HOLIDAYS?(?: TODAY)?[ .!]*$|^HOLIDAY ?[-:(].*\bDAY\b[ ).!]*$")
 #: The same for a whole day in the calendar of the family.
 _DOUBT = rf"{_NOTICE}|HOLIDAY"
 #: A kitchen that has nothing else than this is closed for certain. A "closed star sandwich" is a dish.
