@@ -1,0 +1,126 @@
+{
+  "both_conditions_to_legacy_firing": [
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}",
+        "{\"labels\": {\"alertname\": \"CigarsUnhealthy\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\", \"scope\": \"host\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Humidity: 75%\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 300
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\", \"endsAt\": \"2026-01-01T00:00:00+00:00\"}",
+        "{\"labels\": {\"alertname\": \"CigarsUnhealthy\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\", \"scope\": \"host\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Humidity: 75%\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\", \"endsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 700
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsUnhealthy\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Humidity: 75%; Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 1000
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsUnhealthy\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Humidity: 75%; Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\", \"endsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 2300
+    }
+  ],
+  "legacy_to_both_conditions_firing": [
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsUnhealthy\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Humidity: 75%; Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 300
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsUnhealthy\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Humidity: 75%; Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\", \"endsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 700
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}",
+        "{\"labels\": {\"alertname\": \"CigarsUnhealthy\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\", \"scope\": \"host\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Humidity: 75%\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 1000
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\", \"endsAt\": \"2026-01-01T00:00:00+00:00\"}",
+        "{\"labels\": {\"alertname\": \"CigarsUnhealthy\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\", \"scope\": \"host\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Humidity: 75%\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\", \"endsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 2300
+    }
+  ],
+  "legacy_to_technical_condition_firing": [
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 300
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\", \"endsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 700
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 1000
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\", \"endsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 2300
+    }
+  ],
+  "legacy_to_technical_condition_pending_299": [
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 599
+    }
+  ],
+  "technical_condition_to_legacy_firing": [
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 300
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\", \"endsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 700
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 1000
+    },
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\", \"endsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 2300
+    }
+  ],
+  "technical_condition_to_legacy_pending_299": [
+    {
+      "alerts": [
+        "{\"labels\": {\"alertname\": \"CigarsTelemetryFailure\", \"severity\": \"critical\", \"source\": \"appdaemon-health-check\", \"checker\": \"cigars\"}, \"annotations\": {\"summary\": \"Cigars health check is critical\", \"description\": \"Sensor: unavailable\"}, \"startsAt\": \"2026-01-01T00:00:00+00:00\"}"
+      ],
+      "t": 599
+    }
+  ]
+}

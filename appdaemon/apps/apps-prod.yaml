@@ -1579,8 +1579,16 @@ imagegen_health_checker:
   queue_stuck_after_s: 1800
   unreachable_after_s: 900
   request_timeout_s: 10
+  # Two failures, two alert names (OP1566): a stuck queue stays
+  # ImageGenQueueStuck; the API being unreachable is ImageGenUnreachable, so
+  # the responder's per-alertname cooldown never mistakes one for the other.
+  # namespace=ai names the ComfyUI workload's namespace.
   alerting:
     alertname: ImageGenQueueStuck
+    check_alertnames:
+      API Reachable: ImageGenUnreachable
+    labels:
+      namespace: ai
 
 media_dashboard_app:
   module: media_dashboard_app.media_dashboard_app
