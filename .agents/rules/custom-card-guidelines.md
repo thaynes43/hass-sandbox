@@ -8,6 +8,9 @@ Guidelines for building custom Home Assistant Lovelace cards that work across al
 - **iOS**: Home Assistant Companion App (iPhone, iPad)
 - **Android**: Home Assistant Companion App, UniFi Connect Display (wall-mounted touchscreen)
 
+**The wall panel is another front end.** Both UniFi Connect wall displays run `panel/` since 24 December 2026. It has its own code for most of
+these cards and reads the same sensors. If you change what a card reads or sends, look at `dashboards.md` first.
+
 ## 1) Communication: relay script pattern only
 
 Cards **must not** use `fire_event`, `callApi("POST", "events/...")`, or `connection.sendMessagePromise({ type: "fire_event" })`. These require **admin privileges** and fail silently on non-admin device accounts.

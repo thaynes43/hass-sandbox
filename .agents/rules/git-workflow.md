@@ -1,6 +1,7 @@
-# Git workflow for AppDaemon development
+# Git workflow
 
-> **Applies to:** `appdaemon/**`
+> **Applies to:** every pull request in this repository. Version and rollout steps are those of AppDaemon. For the panel they are in
+> `.agents/playbooks/panel-feature.md`.
 
 ## Branch strategy
 
@@ -29,7 +30,7 @@ All work must go through a feature branch and pull request. Never commit directl
 
    <optional body explaining why>
    ```
-   Prefix with `appdaemon:` for AppDaemon changes, `home-assistant:` for HA YAML, `ci:` for workflow changes.
+   Prefix with `appdaemon:` for AppDaemon changes, `Panel:` for the wall panel, `Board:` for the Vestaboard program, `home-assistant:` for HA YAML, `ci:` for workflow changes.
 
 3. **Push and create the PR ready for review** against `main`:
    ```bash
@@ -93,12 +94,15 @@ All workflows trigger on every PR but skip expensive work when irrelevant files 
 | Docs Site Audit | Every PR push (same four types) | `appdaemon/`, `home-assistant/`, `docs/` | Optional, advisory |
 | Code Review | Every PR push (same four types) | — | Optional, advisory |
 | Build AppDaemon | PR push (build+push dev tags) + push to `main` (build+push semver tags) | `appdaemon/`, `docker/`, `VERSION` | Required to pass |
+| Panel CI (`panel`) | Every PR push + push to `main` | `panel/`, `board/boardkeeper/`, `board/preview/` and three AppDaemon files (`paths` in the workflow) | **Not required by GitHub.** Do not merge while it is red |
+| Panel Image | PR push (build and try) + push to `main` (publish) | `panel/` | Not required by GitHub, same rule |
+| Board CI, Board Image | PR push + push to `main` | `board/` | Not required by GitHub, same rule |
 | CI Auto-Fix | Unit Tests workflow fails on PR | — | Auto-creates fix commit |
 | Deploy Docs | Push to `main` | `docs/`, `mkdocs.yml` | Deploys to GitHub Pages |
 
 ## Versioning
 
-The `VERSION` file at the repo root controls Docker image tags.
+The `VERSION` file at the repo root controls the Docker image tags of **AppDaemon**. The panel has `panel/VERSION`, and its rollout is in `.agents/playbooks/panel-feature.md` step 8. A change to `panel/` or `board/` alone does not touch the root `VERSION`.
 
 - Agents must bump `VERSION` on the feature branch before creating or updating a PR, unless the user explicitly says not to.
 - A PR is not ready to open if the branch changes AppDaemon code, Docker build inputs, or deployment behavior and `VERSION` has not been updated.

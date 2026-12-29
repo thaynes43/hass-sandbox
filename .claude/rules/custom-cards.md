@@ -2,6 +2,9 @@
 
 When working on `**/*.js` card files, read `.agents/rules/custom-card-guidelines.md` for full detail.
 
+The wall panel (`panel/`) shows most of the same things from the same sensors. Before you change what a card reads or sends, read
+`.agents/rules/dashboards.md`.
+
 ## Critical patterns
 
 **Communication**: Use `hass.callService("script", "<app>_relay", { command, payload })` only. Never `fire_event` — fails silently for non-admin users.

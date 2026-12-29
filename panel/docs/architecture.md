@@ -1,5 +1,12 @@
 # Wall panel architecture decision (OP1022)
 
+**Where it stands, 29 December 2026.** Both UniFi Connect wall displays run the panel since 24 December 2026, with controls. Cameras, photos,
+movies, the Vestaboard studio, health repairs and Music Assistant, which the first plan left for later, are built and switched on. Every card
+reads what Home Assistant and the AppDaemon apps publish. No native backend port has started, except the Vestaboard program in `board/`,
+which runs as a silent test. The table of what feeds each card is in
+[`.agents/rules/dashboards.md`](../../.agents/rules/dashboards.md). The text below is the decision of 6 December with its later rulings.
+Where it speaks of a pilot or of the kitchen display on the old dashboard, that is over.
+
 ## Decision and evidence
 
 Tom decided on 6 December 2026 to put the custom Web Mode panel in the existing

@@ -1,5 +1,9 @@
 # Wall panel
 
+The panel is one of two front ends on the same AppDaemon apps. What feeds each card, and
+what else depends on it, is in [dashboards.md](../.agents/rules/dashboards.md). To build
+something, follow [the playbook](../.agents/playbooks/panel-feature.md).
+
 Start with the [architecture decision](docs/architecture.md). It defines the
 client, gateway, feature and rollout contracts for the adjustable Home MVP
 (OP1097), under the Panel platform epic (OP1021) and saga OP547.

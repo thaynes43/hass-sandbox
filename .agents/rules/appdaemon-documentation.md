@@ -14,7 +14,7 @@ Every app directory must have a README.md covering:
 2. **How it works** — high-level flow (numbered steps)
 3. **Dependencies** — providers and other shared libraries used
 4. **Self-provisioned entities** — table of HA entities created on startup (entity ID pattern, type, purpose)
-5. **Associated card** — JS card filename if the app has a Lovelace card
+5. **Associated card** — JS card filename if the app has a Lovelace card, and whether the wall panel shows it too
 6. **Config reference** — required and optional config keys with defaults (from apps.yaml)
 7. **Manual setup required** — anything the provisioner cannot create (shell commands, `local_file` cameras, directories, Lovelace resources)
 8. **Upstream/downstream dependencies** — other apps this app depends on or that depend on it
@@ -50,6 +50,9 @@ The `docs/` directory is a **mkdocs-material** static site (built with `mkdocs s
 Internal reference material for agents and developers — roadmaps, setup guides, button mappings. Not published to the doc site.
 
 ## Documentation map
+
+Which app feeds which card, on the Lovelace dashboards and on the wall panel, is in `dashboards.md` §3. Update that table when an app gets, loses or
+renames a card, a published sensor or a relay script.
 
 Update this map when adding new apps, providers, or docs. Agents creating new apps or providers must add the README to this map.
 

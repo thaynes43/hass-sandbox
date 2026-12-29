@@ -4,10 +4,24 @@ Guidance for AI coding agents (Codex and any other tool that reads `AGENTS.md`) 
 
 ## What this repo is
 
-A Home Assistant YAML sandbox + AppDaemon Python apps.
+One repository with everything of our own that runs around Home Assistant: the backend apps, the wall panel, the Vestaboard program and
+copies of the HA configuration.
 
-- `home-assistant/` — repo mirror for HA YAML (automations, scripts, cards, helpers); changes are copy-pasted into/from the HA UI editor. No CI; reference/backup, not source of truth for HA.
-- `appdaemon/` — Python AppDaemon apps. Dev here; merge to `main` builds the Docker image automatically, and the rollout is a haynes-ops `tag:` bump + reconcile done in the same session (`.agents/rules/git-workflow.md` step 6).
+| Path | What it is | Tests, from the repo root | How it gets into the house |
+|---|---|---|---|
+| `appdaemon/` | Python apps: the backend of **every** dashboard, plus notifications, AI and health checks. The card JS of an app is beside it | `cd appdaemon && python -m pytest tests/ -v --tb=short` in `.venv` | root `VERSION` → image `appdaemon` → `tag:` in haynes-ops `home-automation/appdaemon` |
+| `panel/` | the wall panel on both UniFi Connect displays: Svelte client and Python gateway | `panel/README.md`, "Local CI checks" | image `panel-runtime:<panel/VERSION>-<commit>` → `tag:` in haynes-ops `home-automation/panel-gateway` |
+| `board/` | the new Vestaboard program. A silent test beside AppDaemon, it writes to no real board yet | `cd board && uv sync --locked && uv run --locked pytest` (`board/README.md`) | image `boardkeeper:<version>-<commit>` → `tag:` in haynes-ops `home-automation/boardkeeper` |
+| `home-assistant/` | copies of HA YAML: automations, scripts, cards, dashboards, blueprints. For reference, Home Assistant itself is what counts | none for most. `scripts/automation-tests/`, `scripts/seasonal-lighting-tests/` | pasted in the HA UI, or set through the HA MCP server |
+| `docs/`, `mkdocs.yml` | the public documentation site, for people | `mkdocs build --strict` | GitHub Pages, by itself on `main` |
+| `agent-docs/` | reference for agents: displays, button mappings, runbooks | none | nothing to install |
+| `backlog/`, `scripts/`, `tools/`, `docker/` | parked work, helper scripts, the AppDaemon image | | |
+
+No merge installs anything except the docs site. Each image needs its own haynes-ops pull request, in the same session.
+
+**How the parts hang together:** AppDaemon apps publish sensors in Home Assistant and take commands through relay scripts. The Lovelace cards
+and the wall panel are two front ends on the same sensors and the same scripts. A change to one of these reaches both.
+`.agents/rules/dashboards.md` has the table of which app feeds which card.
 
 ## Agent file structure
 
@@ -37,6 +51,13 @@ A Home Assistant YAML sandbox + AppDaemon Python apps.
   - `.agents/rules/button-mappings-doc-sync.md` — button mapping doc must stay in sync
   - `.agents/rules/night-lights-import.md` — night light automation import process
   - `.agents/rules/ha-entity-and-device-settings.md` — entity vs device registry, area assignment via MCP
+- Anything a dashboard shows or does (`panel/`, `board/`, card JS, card YAML, or an app that feeds a card):
+  - `.agents/rules/dashboards.md` — the two front ends, what feeds each card, where a change belongs, how to change a sensor or relay command without breaking the other side
+- `panel/`:
+  - `panel/README.md`, `panel/docs/architecture.md` — the parts and their contracts
+  - `.agents/playbooks/panel-feature.md` — from the idea to the verified rollout
+- `board/`:
+  - `board/README.md` — how it decides, how to write a source, what may not get into this repository
 - Custom Lovelace cards or frontend JS:
   - `.agents/rules/custom-card-guidelines.md` — touch/click dedup, relay scripts, focus guards, cache busting
 - Docs site (`docs/`, `mkdocs.yml`):
@@ -114,9 +135,14 @@ appdaemon/
 
 ## Panel
 
-- Start with `panel/README.md` and the architecture decision it links to.
+- Start with `.agents/rules/dashboards.md`, then `panel/README.md` and the architecture decision it links to. To build something:
+  `.agents/playbooks/panel-feature.md`.
+- The client never talks to Home Assistant. The gateway reads the sensors of the AppDaemon apps and calls their relay scripts.
 - Use `panel/VERSION` for Panel releases. The root `VERSION` belongs to AppDaemon.
 - Keep one side per pull request. Keep Panel changes out of `appdaemon/`.
+- Size limits are fixed. Do not raise one to get a change through.
+- Panel CI and Board CI are not required checks on `main`. Do not merge while they are red.
+- Only the owner tries real locks and garage doors. Tests use a pretended Home Assistant.
 
 ## Home Assistant MCP guidance
 
@@ -146,6 +172,7 @@ Use these when the task clearly matches:
 - `.agents/playbooks/ha-automations-scripts.md`
 - `.agents/playbooks/ha-helpers.md`
 - `.agents/playbooks/ha-dashboard.md`
+- `.agents/playbooks/panel-feature.md`
 - `.agents/playbooks/occupancy-based-lighting.md`
 - `.agents/playbooks/multi-agent-plan.md`
 - `.agents/playbooks/cache-busting-playbook.md`
