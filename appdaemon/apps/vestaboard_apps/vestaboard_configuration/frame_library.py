@@ -90,7 +90,7 @@ class FrameLibrary:
         self._path = storage_path
         self._log = log_fn or (lambda msg: None)
         self._frames: list[LibraryFrame] = []
-        self._save_poisoned = False  # True if load failed — blocks saves
+        self._save_poisoned = True  # until load() has worked — blocks saves
 
     # ------------------------------------------------------------------
     # Persistence
@@ -116,9 +116,7 @@ class FrameLibrary:
                 self._log(f"[FrameLibrary] ERROR loading {path!r}: {exc}")
                 damaged.append(path)
                 continue
-            if path == bak_path:
-                self._restore_backup(damaged=self._path in damaged)
-            self._save_poisoned = False
+            self._save_poisoned = path == bak_path and not self._restore_backup(damaged=self._path in damaged)
             return
 
         self._frames = []
@@ -138,14 +136,25 @@ class FrameLibrary:
         self._save_poisoned = False
         self.save()
 
-    def _restore_backup(self, damaged: bool) -> None:
-        """Make the backup the primary again. A damaged primary may hold newer frames, so it is kept aside."""
+    def _restore_backup(self, damaged: bool) -> bool:
+        """Make the backup the primary again. A damaged primary may hold newer frames, so it is kept aside.
+
+        Returns whether the library may be saved: not over a damaged file that could not be replaced.
+        """
         self._log("[FrameLibrary] primary file missing/corrupt — restoring it from the backup")
-        if damaged:
-            shutil.copy2(self._path, self._path + ".damaged")
-        temporary = self._path + ".tmp"
-        shutil.copy2(self._path + ".bak", temporary)
-        os.replace(temporary, self._path)
+        try:
+            if damaged:
+                shutil.copy2(self._path, self._path + ".damaged")
+            temporary = self._path + ".tmp"
+            shutil.copy2(self._path + ".bak", temporary)
+            os.replace(temporary, self._path)
+            return True
+        except OSError as exc:
+            self._log(
+                f"[FrameLibrary] WARNING: failed to restore backup: {exc}"
+                + (" — saves are BLOCKED to prevent data loss. Manually inspect the file." if damaged else "")
+            )
+            return not damaged
 
     def refresh(self) -> bool:
         """Read the file again, for an app that only shows frames.

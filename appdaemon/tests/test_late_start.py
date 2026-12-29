@@ -7,6 +7,7 @@ that stops answering.
 from __future__ import annotations
 
 import asyncio
+import errno
 import importlib
 import itertools
 import json
@@ -213,6 +214,7 @@ class Neighbour:
 def house(share, monkeypatch):
     share.HANGS_S = 30.0
     monkeypatch.setattr(LateStart, "ANSWER_S", 0.2)
+    monkeypatch.setattr("providers.late_start._READERS", {})
     monkeypatch.setattr(LateStart, "PAUSES_S", (0.01,))
     made = House()
     yield made
@@ -660,6 +662,24 @@ def test_every_command_from_a_card_has_its_own_rule(case, house, share, tmp_path
     assert got == [(command, 1) for command in lasting] + second
 
 
+def test_a_new_countdown_from_long_ago_is_saved_without_its_picture(house, share, tmp_path, monkeypatch, clock):
+    case = Countdown(house, tmp_path / "media", monkeypatch)
+    case.app._handle_generate_image = MagicMock()
+    _waits(case, house, share)
+    new = {"target_datetime": "2199-01-01T00:00:00", "image_prompt": "x", "auto_generate": True}
+    house.command(case.asked, "save_countdown", title="Old", **new)
+    house.turn_over(case.entry)
+    clock.return_value += 121
+    house.command(case.asked, "save_countdown", title="Young", **new)
+    house.turn_over(case.entry)
+    share.answers()
+    wait_for(case.begins)
+    house.turn_over(case.entry)
+    saved = {row.get("title"): row["id"] for row in json.loads(case.path.read_text(encoding="utf-8"))["countdowns"]}
+    assert {"Old", "Young"} < set(saved)
+    case.app._handle_generate_image.assert_called_once_with({"id": saved["Young"]})
+
+
 def test_a_tap_on_a_notice_is_never_carried_out_later(house, share, tmp_path, monkeypatch):
     case = Notices(house, tmp_path / "media", monkeypatch)
     case.app._handle_command = MagicMock()
@@ -875,6 +895,18 @@ def test_one_try_takes_ten_seconds_at_most(monkeypatch):
     assert waited == [10]
 
 
+def test_an_app_that_is_started_again_and_again_while_it_waits_has_one_thread(house, share, tmp_path, monkeypatch):
+    """AppDaemon starts all apps again after each lost connection to Home Assistant."""
+    case = Countdown(house, tmp_path / "media", monkeypatch)
+    _waits(case, house, share)
+    for times in (2, 3, 4):
+        house.start(case.entry)
+        wait_for(lambda: len(house.started) == times and len(case.says_it_waits()) == times)
+    assert _workers() == 1
+    share.answers()
+    wait_for(case.works)
+
+
 def test_what_is_written_never_shows_half(tmp_path):
     """Whoever has the old file open, or is cut off, has the whole old one."""
     file = tmp_path / "saved.json"
@@ -913,6 +945,52 @@ def test_a_damaged_file_is_kept_before_the_defaults_take_its_place(tmp_path):
     assert len(said) == 1 and "damaged" in said[0]
 
 
+@pytest.fixture
+def no_copies(monkeypatch):
+    """A share that can be read, and on which no copy can be made."""
+
+    def refused(*_: Any, **__: Any) -> None:
+        raise OSError(errno.EROFS, "Read-only file system")
+
+    monkeypatch.setattr("shutil.copyfile", refused)
+    return monkeypatch
+
+
+def test_a_damaged_file_that_cannot_be_copied_is_never_saved_over(tmp_path, no_copies):
+    file, said = tmp_path / "saved.json", []
+    file.write_text('{"half": ', encoding="utf-8")
+    assert read_saved(str(file), said.append) is None, "the app starts all the same"
+    assert len(said) == 1 and "NOTHING IS SAVED" in said[0]
+    with pytest.raises(PermissionError, match="no copy of it"):
+        write_saved(str(file), "{}")
+    assert file.read_text(encoding="utf-8") == '{"half": '
+    write_saved(str(tmp_path / "other.json"), "{}")
+
+    file.write_text("{}", encoding="utf-8")  # somebody repaired it, and the app starts again
+    assert read_saved(str(file), said.append) == {}
+    write_saved(str(file), "[]")
+    assert file.read_text(encoding="utf-8") == "[]"
+
+
+@pytest.mark.parametrize("case, command, payload", [
+    (Photos, "update_config", Photos.saved),
+    (PhotoFrame, "set_interval", {"seconds": 5}),
+    (Countdown, "set_rotation_interval", {"seconds": 50}),
+    (Films, "like", {"id": "c"}),
+], ids=lambda value: getattr(value, "__name__", ""))
+def test_an_app_whose_damaged_file_cannot_be_copied_works_and_saves_nothing(
+        house, share, tmp_path, monkeypatch, no_copies, case, command, payload):
+    app = case(house, tmp_path / "media", monkeypatch)
+    app.save()
+    app.path.write_text(app.text()[:-5], encoding="utf-8")
+    house.start(app.entry)
+    wait_for(lambda: house.started and app.begins())
+    house.command(app.asked, command, **payload)
+    house.turn_over(app.entry)
+    assert app.path.read_text(encoding="utf-8") == app.text()[:-5]
+    assert [text for text in house.told(app.entry, "ERROR") if "no copy of it could be kept" in text]
+
+
 @pytest.mark.parametrize("case", [Photos, PhotoFrame, Countdown, Films], ids=lambda case: case.__name__)
 def test_an_app_with_half_a_file_starts_and_keeps_it(case, house, share, tmp_path, monkeypatch):
     app = case(house, tmp_path / "media", monkeypatch)
@@ -938,6 +1016,33 @@ OLD, NEW = (json.dumps([BoardLibrary.saved[0] | {"name": name}]) for name in ("O
 
 def _names(library: FrameLibrary) -> list[str]:
     return [frame.name for frame in library.list_frames()]
+
+
+def test_a_damaged_library_that_cannot_be_copied_is_shown_from_its_backup_and_never_saved_over(tmp_path, no_copies):
+    library, path, said = _library(tmp_path)
+    path.write_text(NEW[:-5], encoding="utf-8")
+    Path(f"{path}.bak").write_text(OLD, encoding="utf-8")
+    library.load()
+    assert _names(library) == ["Old"] and [text for text in said if "BLOCKED" in text]
+    library.save()
+    assert path.read_text(encoding="utf-8") == NEW[:-5]
+
+
+def test_a_backup_that_cannot_be_put_back_is_shown_and_can_be_saved(tmp_path, no_copies):
+    """There is no other file that this could destroy."""
+    library, path, _ = _library(tmp_path)
+    Path(f"{path}.bak").write_text(OLD, encoding="utf-8")
+    library.load()
+    assert _names(library) == ["Old"]
+    library.save()
+    assert _names(library) == ["Old"] and path.read_text(encoding="utf-8")
+
+
+def test_a_library_that_was_never_read_is_not_saved(tmp_path):
+    library, path, _ = _library(tmp_path)
+    path.write_text(NEW, encoding="utf-8")
+    library.add_frame(LibraryFrame(**BoardLibrary.saved[0]))
+    assert path.read_text(encoding="utf-8") == NEW
 
 
 @pytest.mark.parametrize("errors", range(1, 8))

@@ -106,7 +106,9 @@ class CountdownApp(hass.Hass):
         # What only changes the saved list is carried out however late. A picture, which costs money, is not.
         self._late = LateStart(self)
         settings = {"save_countdown", "delete_countdown", "update_style", "set_rotation_interval"}
-        self.listen_event(self._late.holds(self._on_command, settings), COMMAND_EVENT)
+        self.listen_event(
+            self._late.holds(self._on_command, settings, when_old=self._without_picture), COMMAND_EVENT
+        )
         self._late.when_read(self._load_state, startup=self._async_startup)
 
     # ------------------------------------------------------------------
@@ -228,6 +230,7 @@ class CountdownApp(hass.Hass):
             "rotation_interval_s": self._rotation_interval_s,
         }
         try:
+            LateStart.may_save(state_file)
             with open(tmp_file, "w", encoding="utf-8") as fh:
                 json.dump(data, fh, indent=2, ensure_ascii=False)
             os.replace(tmp_file, state_file)
@@ -386,6 +389,18 @@ class CountdownApp(hass.Hass):
     # ------------------------------------------------------------------
     # Command routing
     # ------------------------------------------------------------------
+
+    def _without_picture(self, data: dict) -> dict:
+        """The same command, but a new countdown does not order the picture that it asked for long ago."""
+        try:
+            raw = data.get("payload")
+            payload = json.loads(raw) if isinstance(raw, str) else raw
+            if not payload.pop("auto_generate", False):
+                return data
+        except (ValueError, TypeError, AttributeError):
+            return data  # _on_command says what is wrong with it
+        self.log("A countdown from long ago is saved, but its picture is not generated", level="INFO")
+        return data | {"payload": payload}
 
     def _on_command(self, event_name: str, data: dict, kwargs: Any) -> None:
         """Route commands dispatched by the relay script."""

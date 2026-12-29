@@ -185,6 +185,7 @@ class ImmichFetcherApp(hass.Hass):
         """Atomically persist a candidate, leaving the existing file on failure."""
         temporary_path = None
         try:
+            LateStart.may_save(self._config_file)
             destination = Path(self._config_file)
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=destination.parent,

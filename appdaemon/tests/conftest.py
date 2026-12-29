@@ -189,6 +189,8 @@ def start_app(app) -> None:
     awaits ``app._async_startup()``. Whatever else the app hands to ``create_task`` or ``run_in`` goes to the
     doubles of the test.
     """
+    if not hasattr(app, "name"):  # AppDaemon has always set it
+        app.name = type(app).__name__
     create_task, run_in = app.create_task, app.run_in
     reading, steps = [], []
     app.create_task = reading.append

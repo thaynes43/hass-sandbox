@@ -20,30 +20,47 @@ from typing import Any, Callable, Collection, Coroutine, Hashable, Optional
 from providers.file_worker import FileWorker
 
 
+#: Damaged files of which no copy could be kept. Nothing is saved over them until the app starts again.
+_NOT_KEPT: set[str] = set()
+
+
 def read_saved(path: str, log: Callable[[str], None], parse: Callable[[str], Any] = json.loads) -> Any:
     """What the app saved in *path*, or None when there is no such file.
 
     Only that leads to defaults. Any other ``OSError`` goes up: the share has not answered yet. A file
-    that is there and makes no sense is kept as ``<path>.damaged``, for the app saves over it.
+    that is there and makes no sense is kept as ``<path>.damaged``, for the app saves over it. When that
+    is not possible, as on a read-only share, the app starts too, but :meth:`LateStart.may_save` forbids to save.
     """
+    _NOT_KEPT.discard(path)
     try:
         with open(path, "r", encoding="utf-8") as fh:
             return parse(fh.read())
     except FileNotFoundError:
         return None
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
-        shutil.copyfile(path, f"{path}.damaged")
-        log(f"{path} is damaged ({exc!r}). A copy is kept as {path}.damaged, and the app starts with its defaults")
+        try:
+            shutil.copyfile(path, f"{path}.damaged")
+            kept = f"A copy is kept as {path}.damaged"
+        except OSError as why:
+            _NOT_KEPT.add(path)
+            kept = f"No copy of it could be kept ({why!r}), so NOTHING IS SAVED until it is repaired and the app restarted"
+        log(f"{path} is damaged ({exc!r}). {kept}. The app starts with its defaults")
         return None
 
 
 def write_saved(path: str, text: str) -> None:
     """Write *path* so that it always holds the old text or the new one, never half of it."""
+    LateStart.may_save(path)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     temporary = f"{path}.tmp"
     with open(temporary, "w", encoding="utf-8") as fh:
         fh.write(text)
     os.replace(temporary, path)
+
+
+#: One reader per app, also for one that AppDaemon starts again while its first try still hangs. It does that
+#: with every app after each lost connection to Home Assistant, and each would leave another thread behind.
+_READERS: dict[str, FileWorker] = {}
 
 
 def by_command(data: dict) -> Hashable:
@@ -72,12 +89,12 @@ class LateStart:
 
     def __init__(self, app: Any) -> None:
         self._app = app
-        self._files = FileWorker(self.ANSWER_S)
+        self._files = _READERS.setdefault(app.name, FileWorker(self.ANSWER_S))
         self._state = "waits"  # then "runs", or "failed"
         self._saved: Any = None
         self._then: Optional[Callable[[Any], None]] = None
         self._startup: Optional[Callable[[], Coroutine]] = None
-        self._kept: dict[Hashable, tuple[float, bool, str, Callable[[], None]]] = {}
+        self._kept: dict[Hashable, tuple[float, bool, str, Callable[[bool], None]]] = {}
 
     def when_read(
         self,
@@ -98,11 +115,13 @@ class LateStart:
         callback: Callable[[str, dict, dict], None],
         settings: Collection[str] = (),
         target: Callable[[dict], Hashable] = by_command,
+        when_old: Callable[[dict], dict] = lambda data: data,
     ) -> Callable[[str, dict, dict], None]:
         """An event callback that keeps what comes before the app has its files.
 
         The commands in *settings* only change what is saved: all of them are carried out, however old.
-        Of the others the app gets the last one for each *target*, and only when it is still young.
+        *when_old* says what is left of one that is no longer young. Of the other commands the app gets the
+        last one for each *target*, and only when it is still young.
         """
 
         @functools.wraps(callback)
@@ -115,10 +134,17 @@ class LateStart:
                 key: Hashable = object() if lasting else (callback, target(data))
                 self._kept.pop(key, None)  # so that the last one also comes last
                 self._kept[key] = (
-                    time.monotonic(), lasting, str(command or event), lambda: callback(event, data, kwargs)
+                    time.monotonic(), lasting, str(command or event),
+                    lambda old: callback(event, when_old(data) if old else data, kwargs),
                 )
 
         return held
+
+    @staticmethod
+    def may_save(path: str) -> None:
+        """Raises when saving to *path* would destroy the only copy of a damaged file."""
+        if path in _NOT_KEPT:
+            raise PermissionError(f"{path} is damaged and no copy of it could be kept, so nothing is saved over it")
 
     async def _wait(self, read: Callable[[], Any]) -> None:
         began = time.monotonic()
@@ -176,11 +202,12 @@ class LateStart:
         kept, self._kept = self._kept, {}
         dropped = []
         for came, lasting, name, carry_out in kept.values():
-            if not lasting and time.monotonic() - came > self.STILL_MEANT_S:
+            old = time.monotonic() - came > self.STILL_MEANT_S
+            if old and not lasting:
                 dropped.append(name)
                 continue
             try:
-                carry_out()
+                carry_out(old)
             except Exception:
                 self._app.log(f"{name} failed:\n{traceback.format_exc()}", level="ERROR")
         if dropped:
