@@ -112,12 +112,13 @@ raised, and the old name can resolve before the new one has promoted to the
 same severity (Image Gen, stuck queue to unreachable: the unreachable warning
 fires during the stuck alert's hold, then about six minutes pass with no
 critical firing).  When both fail at once both alerts fire, each for its own
-checks.  Every stream is keyed ``(checker_id, alertname)``, so moving a name
-between ``alertname`` and the map keeps its key; adding or removing the map
-moves a firing alert's state to the stream with the same labels (severity
-aside) instead of resolving it.  ``for_overrides`` still apply by
-``checker_id`` to every stream.  An invalid
-entry, or a check name the checker does not report, falls back to
+checks.  Every stream is keyed ``(checker_id, "alertname", name)``, a shape
+no condition key can take, so moving a name between ``alertname`` and the
+map keeps its key.  Adding or removing the map moves a firing or pending
+alert's state to the stream with the same labels (severity aside) instead of
+resolving it; a reshape without the map on either side behaves exactly as
+before.  ``for_overrides`` still apply by ``checker_id`` to every stream.
+An invalid entry, or a check name the checker does not report, falls back to
 ``alertname`` with one warning, so a typo can never drop a failure.  The map
 is ignored, with a warning, on a checker that declares ``conditions``.
 
@@ -179,9 +180,21 @@ SOURCE_LABEL = "appdaemon-health-check"
 _MAX_DESCRIPTION_LEN = 600
 
 # A legacy checker alert keeps its existing string key.  Split physical and
-# technical conditions use a tuple, which cannot collide with an ordinary
+# technical conditions use a 2-tuple, which cannot collide with an ordinary
 # checker_id (checker IDs are strings throughout the controller protocol).
-AlertKey = Union[str, Tuple[str, str]]
+# ``check_alertnames`` streams use a tagged 3-tuple, which cannot collide with
+# a condition key even for an alert literally named ``physical``.
+AlertKey = Union[str, Tuple[str, str], Tuple[str, str, str]]
+_NAMED_TAG = "alertname"
+
+
+def _named_key(checker_id: str, alertname: str) -> Tuple[str, str, str]:
+    """The stream key of a ``check_alertnames`` alert."""
+    return (checker_id, _NAMED_TAG, alertname)
+
+
+def _is_named_key(key: AlertKey) -> bool:
+    return isinstance(key, tuple) and len(key) == 3 and key[1] == _NAMED_TAG
 
 _CONDITION_NAMES = ("physical", "technical")
 _RESERVED_LABELS = {"alertname", "severity", "source", "checker"}
@@ -346,7 +359,7 @@ class AlertmanagerBridge:
                     if self._key_belongs_to_checker(key, checker_id)
                     and key not in live_keys
                 ),
-                key=self._stream_name,
+                key=repr,
             )
             for stream_key in stale_keys:
                 target = self._carry_target(checker_id, stream_key, live)
@@ -611,12 +624,14 @@ class AlertmanagerBridge:
     def _key_belongs_to_checker(key: AlertKey, checker_id: str) -> bool:
         """Whether an alert state key belongs to *checker_id*."""
         return key == checker_id or (
-            isinstance(key, tuple) and len(key) == 2 and key[0] == checker_id
+            isinstance(key, tuple) and len(key) in (2, 3) and key[0] == checker_id
         )
 
     @staticmethod
     def _stream_name(key: AlertKey) -> str:
         """Human-readable stream name for bridge logs."""
+        if _is_named_key(key):
+            return f"{key[0]} (alert {key[2]})"
         if isinstance(key, tuple):
             return f"{key[0]} ({key[1]})"
         return key
@@ -722,7 +737,7 @@ class AlertmanagerBridge:
 
         Checks named in ``check_alertnames`` go to their alert name's stream;
         every other check stays on the default name.  Every stream is keyed
-        ``(checker_id, alertname)`` and returned on every sync, healthy or
+        ``(checker_id, "alertname", name)`` and returned on every sync, healthy or
         not, so a stream whose checks recover resolves through the normal
         path (improvement hold included) and only a removed name is resolved
         as stale.  Moving to or from the legacy single stream changes the
@@ -779,7 +794,7 @@ class AlertmanagerBridge:
                 stream_checker["_alert_labels"] = dict(checker_labels)
             # Keyed by alert name, the default included, so moving a name
             # between ``alertname`` and the map never changes its key.
-            streams.append(((checker_id, alertname), stream_checker))
+            streams.append((_named_key(checker_id, alertname), stream_checker))
         return streams
 
     @staticmethod
@@ -1129,6 +1144,13 @@ class AlertmanagerBridge:
         the normal gates and holds handle a severity difference.  A different
         label set (another name, extra label or ``scope``) is a different
         alert and is resolved as before.
+
+        Only a reshape with a ``check_alertnames`` stream on one side
+        carries state: the stale key is a named-alert key (the previous
+        registration used the map) or the target is (the current one does).
+        Every other reshape, such as a condition stream to the legacy stream
+        and back, resolves and re-gates exactly as it did before the map
+        existed.
         """
         held = self._active.get(stale_key) or (
             self._pending.get(stale_key) or {}
@@ -1137,6 +1159,8 @@ class AlertmanagerBridge:
             return None
         identity = {k: v for k, v in held["labels"].items() if k != "severity"}
         for live_key, stream_checker in live:
+            if not (_is_named_key(stale_key) or _is_named_key(live_key)):
+                continue
             if (
                 live_key in self._active
                 or live_key in self._pending
