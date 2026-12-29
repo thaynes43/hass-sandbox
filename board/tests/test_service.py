@@ -242,6 +242,16 @@ def test_after_a_power_cut_the_house_is_asked_again_soon_and_nothing_is_lost(hom
     running.join(5)
 
 
+def test_a_value_that_is_gone_for_good_is_no_outage(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Else all of the house would be asked more often for ever."""
+    program, missing = made(home, tmp_path), list[str]()
+    assert program._look()
+    monkeypatch.setattr(program.reader, "read", lambda house, now: missing)
+    for missing, well in ((["Water: HTTPError 404", "weather by the hour: TimeoutError"], True), (["Water: HTTPError 503", "family: HTTPError 503"], False)):
+        assert program._look() is well
+        assert set(failed(program)) == {f"read {what.split(': ')[0]}" for what in missing}
+
+
 def test_what_never_answers_is_not_asked_so_often_for_ever(home: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service, "SOON", 0.02)
     monkeypatch.setattr(service, "EARLY", 0.2)

@@ -78,20 +78,21 @@ class Service:
         self.keeper.tick()
         self._stepped = monotonic()
 
-    def read_house(self) -> bool:
-        """What gives no answer keeps what was known. Too old weather is thrown away by the house itself. No if something gave none."""
+    def read_house(self) -> set[str]:
+        """What gives no answer keeps what was known. Too old weather is thrown away by the house itself. It says what gave none."""
         missing = dict(what.split(": ", 1) for what in self.reader.read(self.house, self.clock()))
         for name in {*missing, *(who.removeprefix("read ") for who in self.keeper.broken() if who.startswith("read "))}:
             self.keeper.fault(f"read {name}", missing.get(name, ""))
-        return not missing
+        return {*missing}
 
     def _look(self) -> bool:
-        """No if something gave no answer, or if there is something that nobody has read since the start."""
+        """No if the weather, the school or a calendar gave no answer, or was not read since the start. A single value that is gone for good is
+        no reason to ask for all of it more often. If the whole house is away, the others are missing too."""
         try:
-            all_told = self.read_house()
+            missing = self.read_house()
         finally:
             self._looked.set()
-        return all_told and not self.house.unread
+        return not (self.house.unread or missing & self.reader.reads())
 
     def read_old(self) -> None:
         told, now = self.reader.about(self.plan.old), self.clock()

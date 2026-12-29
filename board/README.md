@@ -180,8 +180,8 @@ folder of another machine. Only a look at the past waits for the disk, and it gi
 
 **After a power cut** the house may need some minutes longer than the board. Until something was read once nobody knows whether a card about it is
 still true, so such a card is taken down, waits, and comes back with the rest of its time. For a quarter of an hour what gave no answer is asked
-again every ten seconds, and later every two minutes, however long it takes. So all is read again within five minutes after Home Assistant
-knows it again. The program is not started again for that: it would lose time and gain nothing, because each question is a new connection anyway.
+again every ten seconds, and later every two minutes, however long it takes. A single value that is missing alone waits for the next look,
+five minutes later. So all is read again within five minutes after Home Assistant knows it again. The program is not started again for that: it would lose time and gain nothing, because each question is a new connection anyway.
 
 **In the shadow** it also writes down what the old program shows (`old` in the plan), so that a day of both can be laid side by side. The
 saved messages of the old one are taken over again and again (`old_library`), and the old one is not changed. Of these only messages with
