@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
+
+from vestaboard_apps._shared.reel import Shot
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +79,10 @@ class BoardFrame:
         retry_until: A failed write of it is tried again only until this Unix
             time.  After that, what it says is no longer true.
         by_person: Somebody sent it (a card, the panel), not an automation.
+        look: How the flaps get to ``characters``: a transition of the board
+            (see ``reel.py``).  None = all at once.
+        reel: The pictures that follow, each at its own time.  ``advance``
+            makes the one that is due the frame's ``characters``.
     """
 
     frame_id: str
@@ -99,6 +105,15 @@ class BoardFrame:
     holds_from_all: Optional[float] = field(default=None)
     retry_until: Optional[float] = field(default=None)
     by_person: bool = field(default=False)
+    look: Optional[dict[str, Any]] = field(default=None)
+    reel: list[Shot] = field(default_factory=list)
+
+    def advance(self, now: float) -> bool:
+        """Go to the picture of the reel that is due at *now*. Returns whether it is another one."""
+        due = [shot for shot in self.reel if shot.at <= now]
+        if due:
+            self.characters, self.look, self.reel = due[-1].grid, due[-1].look, self.reel[len(due):]
+        return bool(due)
 
 
 @dataclass
@@ -234,6 +249,7 @@ class FrameQueue:
             for old in self._fallback + self._pending:
                 if old.source == frame.source:
                     old.characters, old.created_at, old.max_age_s = frame.characters, frame.created_at, frame.max_age_s
+                    old.look, old.reel = frame.look, list(frame.reel)
                     old.holds_until, old.holds_from_all, old.retry_until = (
                         frame.holds_until, frame.holds_from_all, frame.retry_until)
 

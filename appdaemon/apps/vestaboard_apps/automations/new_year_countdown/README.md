@@ -42,6 +42,34 @@ It is one event, not a yearly one. After `ends_at` it does nothing, whatever res
    its way when it was switched off is dropped by the controller, because the stored config says it is off. Switching
    it on again goes on with the value of now. The wall panel does not know this automation: it has no switch for it.
 
+### What moves: `show` and `roll`
+
+Both are on in production. Each can be switched off alone in the configuration card, or with `set_automation_config`,
+without a deploy; the change counts from the next step. With both off it is the quiet countdown described above.
+
+`show` (`show.py`):
+
+- Every step has its own firework: 8 large and 3 small shapes in 11 palettes, with the words left, right or in the
+  middle for five minutes at a time.
+- At every five-minute mark until five minutes before midnight the whole board turns to color in one of 5 patterns,
+  and 9 seconds later opens on the new time. Both use one of the board's own transitions.
+- While more than an hour is left, the firework also changes once a minute between those marks. The words stand still.
+- From 5:00 on all flaps turn at once, so that the seconds are true.
+- After midnight a new scene comes every 20 seconds for five minutes, then every minute.
+
+`roll` replaces the steps 60, 45, 30 and 10:
+
+- 78 seconds before midnight the board says THE LAST MINUTE.
+- Then each second one number lands beside the one before, ten in a row: 60 to 51, 50 to 41, and so on. A second after
+  it has landed its flaps turn to color. The colors draw the new year. 10 to 1 stay in a line at the bottom.
+- A flap only turns forward, and a digit needs seconds to come round. So every number has its own place, and its flaps
+  start `roll_lead_s` before it is due. That value has to fit the board; see it in a rehearsal.
+- 0.4 seconds before midnight red and orange turn to gold and the rest goes dark. That is a few flaps. The step of
+  midnight writes the same cells again at 00:00:00, in case that picture got lost.
+
+The pictures travel with the frame as a reel, and the controller plays them (see "Reels" in the controller's README).
+They come faster than the 15 seconds between steps. Vestaboard documents no limit for its local API.
+
 ### The board belongs to the event
 
 A frame with `holds_until` holds the board until that time, whatever comes:
@@ -62,7 +90,8 @@ A frame with `holds_until` holds the board until that time, whatever comes:
 `vb_auto_generate` with `generate_kwargs: {"rehearsal_s": 75}` plays the last stretch once with a midnight that many
 seconds from now (clamped to 60–300 s): the last minute with the fuse, both midnight scenes for a minute, then the true
 countdown again (before `starts_at`: a free board). It runs only while the automation is on, so that nothing of a
-switched-off countdown holds the board. A second request while one runs is ignored. From 23:30 a rehearsal is refused.
+switched-off countdown holds the board. `show`, `roll` and `roll_lead_s` in the same request are tried in that
+rehearsal only. With `roll` use 78 or more seconds, or the first numbers are missing. A second request while one runs is ignored. From 23:30 a rehearsal is refused.
 Switching off ends it. Any other preview request shows the countdown of now (or a 30-second preview frame when it is
 off or before `starts_at`). AppDaemon calls the request handler on its main thread; it hands the request to a worker
 thread with a 0-second timer, so all looks run on worker threads.
@@ -73,7 +102,8 @@ thread with a 0-second timer, so all looks run on worker threads.
 NewYearCountdownApp
   → Evening.plan(now, last push)              pure: what to push now, when to look again
   → scenes.countdown / midnight / cheers / afterglow   pure: the 6×22 pictures
-  → push_frame(holds_until, holds_from_all, retry_until, renews=True)
+  → show.count_film / roll_film / party_film           pure: what moves, as a picture and its reel
+  → push_frame(holds_until, holds_from_all, retry_until, look, reel, renews=True)
   → fire_event("vestaboard_controller_command", command="push_automation_frame")
   → VestaboardControllerApp → FrameQueue (the hold) → VestaboardClient
 ```
@@ -106,6 +136,9 @@ Preview for it, and its board status calls what the board shows "Other source", 
 | `starts_at` | Yes | — | `YYYY-MM-DD HH:MM:SS`, local time. The first frame, then the hold begins |
 | `midnight` | Yes | — | `YYYY-MM-DD HH:MM:SS`. The moment counted down to; its year is the year shown |
 | `ends_at` | Yes | — | `YYYY-MM-DD HH:MM:SS`. The hold ends and the app does nothing more |
+| `show` | No | `false` | Changing fireworks, transitions and scenes |
+| `roll` | No | `false` | The last minute rolls over the board, a number every second |
+| `roll_lead_s` | No | `3` | Seconds the flaps of a rolling number start before it is due (0 to 10) |
 | `lead_s` | No | `5` | Seconds a step is written before it is true (0 to 10) |
 
 ### UI-editable config (stored in controller's `automation_config_path`)
@@ -113,6 +146,8 @@ Preview for it, and its board status calls what the board shows "Other source", 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `enabled` | bool | `true` | Off gives the board back at once and stops the timer |
+| `show` | bool | from YAML | Changing fireworks and transitions |
+| `roll` | bool | from YAML | Rolling last minute |
 
 ### YAML example
 
@@ -125,6 +160,9 @@ new_year_countdown:
   midnight: "2027-01-01 00:00:00"
   ends_at: "2027-01-01 00:30:00"
   lead_s: 5
+  show: true
+  roll: true
+  roll_lead_s: 3
 ```
 
 For another year, change the three dates. The words and pictures need no change.
@@ -136,7 +174,7 @@ None beyond the controller's prerequisites.
 ## Upstream/downstream dependencies
 
 - **Upstream**: `vestaboard_controller`, which must know `holds_until`, `holds_from_all` and `retry_until` (AppDaemon
-  1.38.0 or later). An older controller ignores them, and the countdown would then be an ordinary frame that others
+  1.38.0 or later), and `look` and `reel` (1.39.0) for what moves. An older controller ignores them, and the countdown would then be an ordinary frame that others
   can replace.
 - **Downstream**: None.
 
@@ -144,4 +182,4 @@ None beyond the controller's prerequisites.
 
 `appdaemon/tests/test_vestaboard_new_year_countdown.py`: the plan alone, and whole evenings on the real controller with
 a simulated clock, the clock and the weather automations, restarts, messages, off and on, a dead app, failed writes and
-rehearsals.
+rehearsals. `appdaemon/tests/test_vestaboard_new_year_show.py`: the same with `show` and `roll` on.

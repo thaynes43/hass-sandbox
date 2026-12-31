@@ -79,7 +79,7 @@ Automation apps are independent AppDaemon apps that register with the controller
 | **ai_message_generator** | Writes a message about an idea, a saved one or readings from the home |
 | **calendar_summary** | Monitors HA calendar entities and shows upcoming event reminders (multi-instance) |
 | **weather_schedule** | Displays weather conditions from a HA weather entity at configured daily times |
-| **new_year_countdown** | One New Year's Eve: counts down to midnight with a growing firework, wishes a happy new year, and keeps the board until half past twelve |
+| **new_year_countdown** | One New Year's Eve: counts down to midnight with fireworks that change every minute and a wave of color every five, rolls 60, 59, 58 over the board in the last minute, wishes a happy new year, and keeps the board until half past twelve |
 
 Each automation that uses AI is independently configured with its own `ai_provider_conf` bundle so different models can be used per automation.
 
