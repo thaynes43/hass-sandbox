@@ -25,7 +25,7 @@ from vestaboard_apps._shared.config_store import AutomationConfigStore
 from vestaboard_apps._shared.frame_queue import HELD_WAIT_MAX_S
 from vestaboard_apps.automations.calendar_clock import calendar_clock_app
 from vestaboard_apps.automations.new_year_countdown import scenes
-from vestaboard_apps.automations.new_year_countdown.evening import MIN_GAP_S, Evening
+from vestaboard_apps.automations.new_year_countdown.evening import MIDNIGHT_GAP_S, MIN_GAP_S, REPEAT_S, Evening, Push
 from vestaboard_apps.automations.new_year_countdown.new_year_countdown_app import NewYearCountdownApp
 from vestaboard_apps.automations.weather_schedule.weather_schedule_app import WeatherScheduleApp
 
@@ -58,16 +58,17 @@ def words(grid: list[list[int]]) -> str:
                              for row in grid).split())
 
 
-def true_when_settled(text: str, written: float, lead_s: float = LEAD) -> bool:
+def true_when_settled(text: str, written: float, lead_s: float = LEAD, early: float = 2) -> bool:
     """Whether a countdown frame says what is true when it has settled, *lead_s* after its write. Minutes are counted
-    up, seconds are exact."""
+    up. Seconds are exact, or the frame has settled up to *early* seconds before its moment, as the 10 seconds do. It
+    never settles after its moment."""
     left = MIDNIGHT - written - lead_s
     parts = text.split()
     if "SECONDS" in parts or "SECOND" in parts:
-        return int(parts[parts.index("NEW") + 2]) == round(left)
+        return 0 <= round(left) - int(parts[parts.index("NEW") + 2]) <= early
     if "GO" in parts:
         minutes, seconds = parts[parts.index("NEW") + 2].split(":")
-        return int(minutes) * 60 + int(seconds) == round(left)
+        return 0 <= round(left) - (int(minutes) * 60 + int(seconds)) <= early
     count = dict(zip(parts[1::1], parts[0::1]))
     hours = int(count.get("HOURS", count.get("HOUR", 0)))
     minutes = int(count.get("MINUTES", count.get("MINUTE", 0)))
@@ -211,6 +212,7 @@ class Night(Wall):
     async def until(self, end: float) -> None:
         """Move the clock to *end*, firing every timer and controller tick on the way at its own second."""
         assert end >= self.now, "the clock only goes forward"
+        await self.settle()  # what was started at this second first, such as a 0-second timer from a task
         while True:
             timer = min(self.timers, key=lambda t: (t.when, t.seq), default=None)
             if timer is not None and timer.when <= min(self.tick_at, end):
@@ -221,7 +223,7 @@ class Night(Wall):
                     self.timers.append(timer)
                 timer.callback(timer.kwargs)
             elif self.tick_at <= end:
-                self.now = self.tick_at
+                self.now = max(self.now, self.tick_at)  # a push that blocked may have moved the clock on
                 self.tick_at += 15
                 await self.app._tick()
             else:
@@ -279,8 +281,9 @@ def test_the_steps_of_the_evening_follow_the_clock() -> None:
     assert "22:55:55" not in steps and steps["22:59:55"] == ("count", 3600)
     assert steps["23:00:55"] == ("count", 59 * 60) and steps["23:53:55"] == ("count", 360)
     assert [steps[f"23:5{m}"] for m in ("4:55", "5:25", "8:25")] == [("count", 300), ("count", 270), ("count", 90)]
-    assert [steps[t] for t in ("23:58:55", "23:59:10", "23:59:25", "23:59:45")] == [("count", s) for s in (60, 45, 30, 10)]
-    assert steps["00:00:00"] == ("midnight", 0) and steps["00:00:15"] == ("cheers", 0)
+    # The 10 seconds are written 2 s early and the scene after midnight 2 s late: 17 s on both sides of midnight.
+    assert [steps[t] for t in ("23:58:55", "23:59:10", "23:59:25", "23:59:43")] == [("count", s) for s in (60, 45, 30, 10)]
+    assert steps["00:00:00"] == ("midnight", 0) and steps["00:00:17"] == ("cheers", 0)
     assert [steps[f"00:{m}:55"] for m in ("04", "09", "14", "19", "24")] == [("afterglow", n) for n in range(1, 6)]
     assert max(step.write_at for step in evening().steps) < END
     assert len([s for s in steps.values() if s[0] == "count"]) == 195 + 55 + 8 + 4
@@ -291,11 +294,15 @@ def test_every_two_writes_of_the_evening_are_15_seconds_apart_and_each_settles_t
     plan = evening(lead_s)
     writes = [step.write_at for step in plan.steps]
     assert min(b - a for a, b in zip(writes, writes[1:])) >= MIN_GAP_S
-    midnight = next(step for step in plan.steps if step.kind == "midnight")
-    assert midnight.write_at <= MIDNIGHT + MIN_GAP_S - min(plan.lead_s, 10) and midnight.write_at + plan.lead_s >= MIDNIGHT
+    at_midnight = next(index for index, step in enumerate(plan.steps) if step.must)
+    assert writes[at_midnight] - writes[at_midnight - 1] >= MIDNIGHT_GAP_S
+    assert writes[at_midnight + 1] - writes[at_midnight] >= MIDNIGHT_GAP_S
+    assert MIDNIGHT - plan.lead_s <= writes[at_midnight] <= MIDNIGHT  # never later than midnight for the distance
     for step in plan.steps:
         if step.kind == "count":
-            assert true_when_settled(words(plan._grid(step.kind, step.number)), step.write_at, plan.lead_s), hms(step.write_at)
+            text = words(plan._grid(step.kind, step.number))
+            # With the lead of the house the 10 seconds are the only ones that settle early, by 2 s.
+            assert true_when_settled(text, step.write_at, plan.lead_s, early=2 if lead_s == LEAD else 10), hms(step.write_at)
 
 
 def test_the_words_are_right() -> None:
@@ -340,14 +347,17 @@ def _wording(left_s: int) -> tuple[str, ...]:
 
 def test_a_restart_finds_its_place() -> None:
     plan = evening()
-    late = plan.plan(at("17:32"), None)  # the countdown claims the board with the value of now
-    assert words(late.push.grid).endswith("6 HOURS 28 MINUTES") and hms(late.wake) == "17:34:55"
+    late = plan.plan(at("17:32"), None)  # the countdown claims the board with the value of now, and again 17 s later
+    assert words(late.push.grid).endswith("6 HOURS 28 MINUTES") and late.push.first and hms(late.wake) == "17:32:17"
+    again = plan.plan(at("17:32:17"), late.push)
+    assert again.push.grid == late.push.grid and not again.push.first and hms(again.wake) == "17:34:55"
+    assert plan.plan(at("17:32:40"), again.push).push is None
     last_minute = plan.plan(at("23:59:20"), None)  # 35 seconds when it has settled; 30 is too near and left out
-    assert words(last_minute.push.grid).endswith("35 SECONDS") and hms(last_minute.wake) == "23:59:45"
+    assert words(last_minute.push.grid).endswith("35 SECONDS") and hms(last_minute.wake) == "23:59:43"
     before_midnight = plan.plan(at("23:59:50"), None)  # midnight is near: nothing now, and midnight on time
     assert before_midnight.push is None and hms(before_midnight.wake) == "00:00:00"
     after = plan.plan(at("00:10:30"), None)
-    assert words(after.push.grid) == words(scenes.afterglow(2, 2027)) and hms(after.wake) == "00:14:55"
+    assert words(after.push.grid) == words(scenes.afterglow(2, 2027)) and hms(after.wake) == "00:10:47"
     assert plan.plan(at("00:30"), None) == plan.plan(at("00:31"), None) == plan.plan(at("02:00"), None)
     assert plan.plan(at("02:00"), None).push is None and plan.plan(at("02:00"), None).wake is None
     # A timer three seconds late shows the present, not the step it was for, and only when no step is near.
@@ -386,9 +396,12 @@ def test_the_whole_evening_belongs_to_the_countdown_and_ends_at_half_past_twelve
             if "COUNTDOWN" in text:
                 assert true_when_settled(text, moment), (hms(moment), text)
         by_time = {hms(moment): text for moment, text in during}
-        assert by_time["23:59:45"].endswith("10 SECONDS") and by_time["00:00:00"] == "HAPPY NEW YEAR"
-        assert "00:00:15" in by_time and by_time["00:00:15"] == "HAPPY NEW YEAR"
-        assert len(during) == len(evening().steps) - 3 - 92 + 1  # the steps from 14:35 on, the start included
+        assert by_time["23:59:43"].endswith("10 SECONDS") and by_time["00:00:00"] == "HAPPY NEW YEAR"
+        assert by_time["00:00:17"] == "HAPPY NEW YEAR"
+        # The start, its second write 17 s later, then every step of the plan on its second.
+        assert moments == [at("14:35:10"), at("14:35:27")] + [s.write_at for s in evening().steps if s.write_at > at("14:35:10")]
+        assert by_time["14:35:27"] == by_time["14:35:10"]
+        assert at("00:00:00") - at("23:59:43") >= MIDNIGHT_GAP_S and at("00:00:17") - at("00:00:00") >= MIDNIGHT_GAP_S
         # Within one tick after 00:30 the clock comes back with the time of now, and nothing of the afternoon.
         after = house.written(END)
         assert after and after[0][0] <= END + 15 and "12:30 AM" in after[0][1]
@@ -402,7 +415,7 @@ def test_the_whole_evening_belongs_to_the_countdown_and_ends_at_half_past_twelve
 @pytest.mark.parametrize("clock_first", [False, True])
 @pytest.mark.parametrize("moment, first, then", [
     ("17:32", "6 HOURS 28 MINUTES", (at("17:34:55"), "6 HOURS 25 MINUTES")),
-    ("23:59:20", "35 SECONDS", (at("23:59:45"), "10 SECONDS")),
+    ("23:59:20", "35 SECONDS", (at("23:59:43"), "10 SECONDS")),
     ("00:10", "HAPPY NEW YEAR", (at("00:14:55"), "HAPPY NEW YEAR")),
 ])
 def test_a_restart_during_the_evening_takes_up_the_countdown_where_it_is(
@@ -421,6 +434,12 @@ def test_a_restart_during_the_evening_takes_up_the_countdown_where_it_is(
         await house.settle()
         assert house.writes[-1][0] == at(moment) and first in house.board
         assert house.displayed_source() == COUNTDOWN
+        claimed = house.writes[-1][1]
+        await house.until(at(moment) + REPEAT_S + 1)
+        # Two writes in one second (the clock, then the countdown): the board may drop the second. So the countdown
+        # writes the same cells again 17 s later, unless its next step comes sooner than that and 15 s.
+        again = [(when, grid) for when, grid in house.writes if when == at(moment) + REPEAT_S]
+        assert again == ([] if then[0] < at(moment) + REPEAT_S + MIN_GAP_S else [(at(moment) + REPEAT_S, claimed)])
         await house.until(then[0] + 1)
         assert house.writes[-1][0] == then[0] and then[1] in house.board
         await house.until(at("00:40"))
@@ -581,7 +600,7 @@ def test_a_failed_write_is_not_tried_again_when_it_would_be_false_or_too_near_th
         # A minute is true for a minute: tried again with the next tick.
         assert [(hms(moment), ok) for moment, _, ok in house.attempts[-2:]] == [("23:29:55", False), ("23:30:07", True)]
         assert house.board.endswith("30 MINUTES")
-        await house.until(at("23:59:44"))
+        await house.until(at("23:59:40"))
         before = len(house.attempts)
         house.away = "Cannot connect to host"
         await house.until(at("00:00:02"))
@@ -590,9 +609,9 @@ def test_a_failed_write_is_not_tried_again_when_it_would_be_false_or_too_near_th
         # Seconds are not true any more 5 s later, and a second try of midnight would come too near the next scene,
         # which brings the same words.
         assert [(hms(moment), text, ok) for moment, text, ok in house.attempts[before:]] == [
-            ("23:59:45", "COUNTDOWN TO NEW YEAR 10 SECONDS", False),
+            ("23:59:43", "COUNTDOWN TO NEW YEAR 10 SECONDS", False),
             ("00:00:00", "HAPPY NEW YEAR", False),
-            ("00:00:15", "HAPPY NEW YEAR", True),
+            ("00:00:17", "HAPPY NEW YEAR", True),
         ]
 
     asyncio.run(story())
@@ -605,14 +624,14 @@ def test_a_rehearsal_plays_the_last_stretch_and_then_the_real_countdown_goes_on(
         house.countdown()
         await house.until(at("20:00:30"))
         house.dispatch("vb_auto_generate", {"automation_id": COUNTDOWN, "generate_kwargs": json.dumps({"rehearsal_s": 75})})
-        await house.settle()
+        await house.until(house.now)
         house.dispatch("vb_auto_generate", {"automation_id": COUNTDOWN, "generate_kwargs": {"rehearsal_s": 75}})  # ignored
         house.item("A TREE", "art_from_library")  # waits
         await house.until(at("20:03:00"))
         shown = house.written(at("20:00:30"), at("20:03"))
         assert [(hms(moment), text.split()[-2:] if "COUNTDOWN" in text else text) for moment, text in shown] == [
             ("20:00:40", ["60", "SECONDS"]), ("20:00:55", ["45", "SECONDS"]), ("20:01:10", ["30", "SECONDS"]),
-            ("20:01:30", ["10", "SECONDS"]), ("20:01:45", "HAPPY NEW YEAR"), ("20:02:00", "HAPPY NEW YEAR"),
+            ("20:01:28", ["10", "SECONDS"]), ("20:01:45", "HAPPY NEW YEAR"), ("20:02:02", "HAPPY NEW YEAR"),
             ("20:02:45", ["58", "MINUTES"]),
         ]
         assert house.board.endswith("3 HOURS 58 MINUTES") and len(house.timers_of(COUNTDOWN)) == 1
@@ -622,31 +641,31 @@ def test_a_rehearsal_plays_the_last_stretch_and_then_the_real_countdown_goes_on(
     asyncio.run(story())
 
 
-def test_a_rehearsal_is_clamped_refused_late_and_ends_when_switched_off(night: Any) -> None:
+def test_a_rehearsal_is_clamped_refused_when_off_or_late_and_ends_when_switched_off(night: Any) -> None:
     async def story() -> None:
         house = night("19:00")
         house.clock()
         app = house.countdown()
         await house.until(at("19:00:30"))
         house.dispatch("vb_auto_generate", {"automation_id": COUNTDOWN, "generate_kwargs": {"rehearsal_s": 5}})
-        await house.settle()
+        await house.until(house.now)
         assert app._rehearsal.midnight == at("19:01:30")
         house.command("deactivate_automation", automation_id=COUNTDOWN)
         await house.settle()
         assert app._rehearsal is None and not house.timers_of(COUNTDOWN) and "PM" in house.board
-        # Switched off, a rehearsal plays and then gives the board back by itself.
+        # Switched off, nothing of it may hold the board: no rehearsal.
         house.dispatch("vb_auto_generate", {"automation_id": COUNTDOWN, "generate_kwargs": {"rehearsal_s": 1000}})
-        await house.settle()
-        assert app._rehearsal.midnight == at("19:05:30")
-        await house.until(at("19:06:20"))
-        assert house.board == "HAPPY NEW YEAR"
-        await house.until(at("19:06:46"))
-        assert "PM" in house.board and not house.timers_of(COUNTDOWN) and app._rehearsal is None
-        assert not house.app._queue.holds(COUNTDOWN, house.now)
+        await house.until(at("19:10"))
+        assert app._rehearsal is None and not house.timers_of(COUNTDOWN)
+        assert not countdown_writes(house, at("19:00:31")) and not house.app._queue.holds(COUNTDOWN, house.now)
         house.command("activate_automation", automation_id=COUNTDOWN)
+        await house.until(at("19:10:20"))
+        house.dispatch("vb_auto_generate", {"automation_id": COUNTDOWN, "generate_kwargs": {"rehearsal_s": 1000}})
+        await house.until(house.now)
+        assert app._rehearsal.midnight == at("19:15:20")
         await house.until(at("23:30:30"))
         house.dispatch("vb_auto_generate", {"automation_id": COUNTDOWN, "generate_kwargs": {"rehearsal_s": 60}})
-        await house.settle()
+        await house.until(house.now)
         assert app._rehearsal is None, "from 23:30 the real one is near"
 
     asyncio.run(story())
@@ -666,7 +685,8 @@ def test_twice_initialized_and_many_config_events_give_one_timer_and_no_extra_pu
         assert len(house.timers_of(COUNTDOWN)) == 1 and len(countdown_writes(house)) == 1
         assert len([entry for entry in house.listeners if entry[0] == "vb_auto_config"]) == 1
         await house.until(at("18:30"))
-        assert len(countdown_writes(house)) == 1 + 6
+        assert [hms(moment) for moment, _ in countdown_writes(house)] == [
+            "18:00:00", "18:00:17", "18:04:55", "18:09:55", "18:14:55", "18:19:55", "18:24:55", "18:29:55"]
 
     asyncio.run(story())
 
@@ -677,13 +697,206 @@ def test_a_preview_shows_the_countdown_and_its_preview_frame_is_the_design(night
         app = house.countdown()
         await house.until(at("20:01:30"))
         house.command("preview_automation", automation_id=COUNTDOWN)
-        await house.settle()
+        await house.until(house.now)
         assert house.writes[-1][0] == at("20:01:30") and house.board.endswith("3 HOURS 59 MINUTES")
         assert app.get_preview_frame() == scenes.countdown(4 * 3600)
         house.command("deactivate_automation", automation_id=COUNTDOWN)
         house.command("preview_automation", automation_id=COUNTDOWN)
-        await house.settle()
+        await house.until(house.now)
         frame = house.app._queue._displayed
         assert frame.source == COUNTDOWN and frame.holds_until is None and frame.ttl_s == 30
+
+    asyncio.run(story())
+
+
+# ---------------------------------------------------------------------------
+# Late timers, slow pushes, failures and races
+# ---------------------------------------------------------------------------
+
+
+def _pushed(plan: Evening, clock: str) -> Push:
+    step = next(s for s in plan.steps if hms(s.write_at) == clock)
+    return plan._of(step, step.write_at)
+
+
+def test_a_late_timer_never_shows_a_false_count_and_midnight_is_never_left_out() -> None:
+    plan = evening()
+    # A little late (the jitter of a timer) it is still its step.
+    late = plan.plan(at("23:59:10") + 0.3, _pushed(plan, "23:58:55"))
+    assert words(late.push.grid).endswith("45 SECONDS") and hms(late.wake) == "23:59:25"
+    # A second late it would be false when it settles, and the present would come too near the 30: left out. The
+    # 30 is not late because of it.
+    late = plan.plan(at("23:59:11"), _pushed(plan, "23:58:55"))
+    assert late.push is None and hms(late.wake) == "23:59:25"
+    thirty = plan.plan(at("23:59:25"), _pushed(plan, "23:58:55"))
+    assert words(thirty.push.grid).endswith("30 SECONDS") and thirty.push.slot == at("23:59:25")
+    # 2:30 to go, 3 s late: the present, which is true when it settles, and the next step on its second.
+    late = plan.plan(at("23:57:28"), _pushed(plan, "23:56:55"))
+    assert words(late.push.grid).endswith("2:27 TO GO") and hms(late.wake) == "23:57:55"
+    # The 10 seconds have 2 s of reserve: 2 s late they settle at their moment, 3 s late they are left out.
+    late = plan.plan(at("23:59:45"), _pushed(plan, "23:59:25"))
+    assert words(late.push.grid).endswith("10 SECONDS") and hms(late.wake) == "00:00:00"
+    late = plan.plan(at("23:59:46"), _pushed(plan, "23:59:25"))
+    assert late.push is None and hms(late.wake) == "00:00:00"
+    # Midnight however late. The scene after it keeps its distance, or is left out when the next one is near.
+    ten = _pushed(plan, "23:59:43")
+    late = plan.plan(at("00:00:03"), ten)
+    assert late.push.grid == scenes.midnight(2027) and hms(late.wake) == "00:00:18"
+    assert plan.plan(at("00:00:18"), late.push).push.grid == scenes.cheers(2027)
+    late = plan.plan(at("00:04:50"), ten)
+    assert late.push.grid == scenes.midnight(2027) and hms(late.wake) == "00:05:05"
+    assert plan.plan(at("00:05:05"), late.push).push.grid == scenes.afterglow(1, 2027)
+
+
+@pytest.mark.parametrize("late", [0.3, 1.0, 2.5, 3.0, 9.0])
+def test_timers_that_all_come_late_show_midnight_and_nothing_false(late: float) -> None:
+    plan, now, last, pushes = evening(), at("23:50"), None, []
+    while True:
+        step = plan.plan(now, last)
+        if step.push is not None:
+            pushes.append((now, step.push))
+            last = step.push
+        if step.wake is None:
+            break
+        now = step.wake + late
+    assert [push for _, push in pushes if push.grid == scenes.midnight(2027)]
+    times = [moment for moment, _ in pushes]
+    assert min(b - a for a, b in zip(times, times[1:])) >= MIN_GAP_S - 0.5
+    for moment, push in pushes:
+        if push.grid != scenes.midnight(2027) and "COUNTDOWN" in words(push.grid):
+            assert true_when_settled(words(push.grid), moment), (hms(moment), push.label)
+
+
+def test_a_push_that_blocks_for_seconds_does_not_make_the_next_steps_late(night: Any) -> None:
+    async def story() -> None:
+        house = night("23:57")
+        app = house.countdown()
+        real = app.fire_event
+
+        def slow(event: str, **data: Any) -> Any:
+            if data.get("command") == "push_automation_frame":
+                house.now += 3  # fire_event waits for Home Assistant
+            return real(event, **data)
+
+        app.fire_event = slow
+        await house.until(at("00:00:30"))
+        # Each look comes on its second; what it pushes reaches the board 3 s later.
+        assert [(hms(moment), text.split()[-2:] if "COUNTDOWN" in text else text)
+                for moment, text in house.written(at("23:58:50"))] == [
+            ("23:58:58", ["60", "SECONDS"]), ("23:59:13", ["45", "SECONDS"]), ("23:59:28", ["30", "SECONDS"]),
+            ("23:59:46", ["10", "SECONDS"]), ("00:00:03", "HAPPY NEW YEAR"), ("00:00:20", "HAPPY NEW YEAR"),
+        ]
+
+    asyncio.run(story())
+
+
+def test_a_push_or_a_plan_that_fails_does_not_end_the_chain_of_timers(night: Any) -> None:
+    async def story() -> None:
+        house = night("21:00")
+        app = house.countdown()
+        await house.until(at("21:00:30"))
+        real, failures = app.fire_event, iter([True])
+
+        def away(event: str, **data: Any) -> Any:
+            if data.get("command") == "push_automation_frame" and next(failures, False):
+                raise TimeoutError("Home Assistant did not answer")
+            return real(event, **data)
+
+        app.fire_event = away
+        await house.until(at("21:05:30"))  # the step of 21:04:55 is lost
+        assert house.board.endswith("3 HOURS") and len(house.timers_of(COUNTDOWN)) == 1
+        await house.until(at("21:10:00"))
+        assert house.writes[-1][0] == at("21:09:55") and house.board.endswith("2 HOURS 50 MINUTES")
+        planned, failures = app._evening.plan, iter([True])
+
+        def broken(now: float, last: Optional[Push]) -> Any:
+            if next(failures, False):
+                raise RuntimeError("a bug")
+            return planned(now, last)
+
+        app._evening.plan = broken
+        await house.until(at("21:15:30"))  # the look of 21:14:55 fails; 15 s later it looks again
+        assert house.writes[-1][0] == at("21:15:10") and house.board.endswith("2 HOURS 45 MINUTES")
+        await house.until(at("21:20:00"))
+        assert house.writes[-1][0] == at("21:19:55") and len(house.timers_of(COUNTDOWN)) == 1
+
+    asyncio.run(story())
+
+
+def test_a_step_that_crosses_the_off_switch_does_not_put_the_countdown_back(night: Any) -> None:
+    async def story() -> None:
+        house = night("23:40")
+        house.clock()
+        house.countdown()
+        await house.until(at("23:58:54"))
+        held, real = [], house.dispatch
+        house.dispatch = lambda event, data: held.append((event, data)) if event == "vb_auto_enabled" else real(event, data)
+        house.command("deactivate_automation", automation_id=COUNTDOWN)
+        await house.settle()
+        assert "PM" in house.board
+        await house.until(at("23:58:56"))  # the step of 23:58:55 comes before the switch reached the countdown
+        assert "PM" in house.board and house.displayed_source() == "calendar_clock"
+        assert not house.app._queue.holds(COUNTDOWN, house.now)
+        house.dispatch = real
+        for event, data in held:
+            real(event, data)
+        await house.until(at("00:20"))
+        assert not countdown_writes(house, at("23:58:54")) and not house.timers_of(COUNTDOWN)
+        assert "12:20 AM" in house.board
+
+    asyncio.run(story())
+
+
+def test_a_start_in_the_last_seconds_writes_midnight_on_time_and_the_scene_after_it_writes_again(night: Any) -> None:
+    async def story() -> None:
+        house = night("23:50")
+        house.countdown()
+        house.clock()
+        await house.until(at("23:59:52"))
+        house.restart()
+        house.clock()
+        await house.settle()
+        house.countdown()
+        await house.until(at("00:00:40"))
+        assert [hms(moment) for moment, _ in countdown_writes(house, at("23:59:52"))] == ["00:00:00", "00:00:17"]
+
+    asyncio.run(story())
+
+
+def test_clear_board_is_ignored_from_ten_to_midnight_and_works_before(night: Any) -> None:
+    async def story() -> None:
+        house = night("23:00")
+        house.clock()
+        house.countdown()
+        await house.until(at("23:10:30"))
+        house.command("clear_board")
+        await house.settle()
+        assert house.board == "" and house.displayed_source() is None
+        await house.until(at("23:11:00"))
+        assert house.board.endswith("49 MINUTES"), "its next step takes the board back"
+        await house.until(at("23:56:01"))
+        house.command("clear_board")
+        await house.settle()
+        assert house.writes[-1][0] < at("23:56:01") and "COUNTDOWN" in house.board
+        assert house.displayed_source() == COUNTDOWN
+        assert [text for _, text in house.lines if "clear_board ignored" in text] == [
+            "clear_board ignored — 'new_year_countdown' holds the board for everybody until 00:30:00"]
+
+    asyncio.run(story())
+
+
+def test_a_request_from_the_card_is_handed_to_a_worker_thread(night: Any) -> None:
+    async def story() -> None:
+        house = night("20:00")
+        app = house.countdown()
+        await house.until(at("20:01:30"))
+        looks: list[float] = []
+        app._look = lambda kwargs=None: looks.append(house.now)
+        # AppDaemon runs this coroutine on its main thread: it only sets a 0-second timer for a worker.
+        await app._handle_generate_request({}, False)
+        assert looks == [] and [(t.when, t.callback) for t in house.timers if t.callback == app._on_request] == [
+            (house.now, app._on_request)]
+        await house.until(house.now)
+        assert looks == [house.now]
 
     asyncio.run(story())

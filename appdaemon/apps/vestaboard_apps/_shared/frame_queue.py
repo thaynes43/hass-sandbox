@@ -24,6 +24,8 @@ FALLBACK_MIN_TTL_S = 30
 
 # When a frame stops holding the board, what waited longer than this behind it is dropped: it is stale by then.
 HELD_WAIT_MAX_S = 600
+#: The reason of a ``clear`` that changed nothing, because a frame holds the board for everybody.
+KEPT_FOR_ALL = "a frame holds the board for everybody"
 
 
 # ---------------------------------------------------------------------------
@@ -508,8 +510,11 @@ class FrameQueue:
         if self._displayed is not None and self._displayed.displayed_at is not None:
             self._displayed.displayed_at = min(now, self._displayed.displayed_at + seconds)
 
-    def clear(self) -> FrameQueueAction:
-        """Empty the queue entirely, returning all dropped frames."""
+    def clear(self, now: Optional[float] = None) -> FrameQueueAction:
+        """Empty the queue entirely, returning all dropped frames. Given *now*, nothing changes while a frame holds the
+        board for everybody (its ``holds_from_all`` has passed): the reason is then ``KEPT_FOR_ALL``."""
+        if now is not None and self.closed_to_all(now) is not None:
+            return FrameQueueAction(display_frame=None, dropped_frames=[], reason=KEPT_FOR_ALL)
         dropped: list[BoardFrame] = []
         if self._displayed is not None:
             dropped.append(self._displayed)
@@ -558,6 +563,13 @@ class FrameQueue:
     def holds(self, source: str, now: float) -> bool:
         """Whether a frame of *source* holds the board now."""
         return any(f.source == source for f in self._all() if _holds(f, now))
+
+    def closed_to_all(self, now: float) -> Optional[BoardFrame]:
+        """The frame that holds the board now for everybody, since its ``holds_from_all`` has passed, or None."""
+        holder = self._holder(now)
+        if holder is not None and holder.holds_from_all is not None and now >= holder.holds_from_all:
+            return holder
+        return None
 
     # ------------------------------------------------------------------
     # Internal helpers

@@ -21,7 +21,7 @@ import hassapi as hass
 
 from vestaboard_apps._shared.base import VestaboardAutomation
 from vestaboard_apps.automations.new_year_countdown import scenes
-from vestaboard_apps.automations.new_year_countdown.evening import Evening, Push, clock
+from vestaboard_apps.automations.new_year_countdown.evening import MIN_GAP_S, Evening, Push, clock
 
 _FORMAT = "%Y-%m-%d %H:%M:%S"
 #: A rehearsal counts down so many seconds, and shows midnight for a minute.
@@ -119,6 +119,9 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
         self._rehearsal = None
         self._last = None
 
+    # initialize, the config and enabled events and controller ready run on AppDaemon worker threads, like the
+    # timer callbacks. Only the generate request comes on the main thread; it hands over to a worker (_on_request).
+
     def _on_controller_ready(self, event_name: str, data: dict, kwargs: dict) -> None:
         # A controller that started anew has nothing of the countdown: the next look pushes the present.
         self._last = None
@@ -137,31 +140,45 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
             self._timer = None
 
     def _look(self, kwargs: Optional[dict] = None) -> None:
-        """Push what should hang now, and set the one timer for the next look."""
+        """Push what should hang now, and set the one timer for the next look. Nothing that fails here ends the chain
+        of timers."""
         self._stop()
         evening = self._rehearsal or self._evening
-        if evening is None or (self._rehearsal is None and not self.args.get("enabled", False)):
+        if evening is None or not self.args.get("enabled", False):
             return
-        now = time.time()
-        plan = evening.plan(now, self._last)
+        try:
+            plan = evening.plan(time.time(), self._last)
+        except Exception as exc:
+            self.log(f"Countdown plan failed: {exc!r} — looking again in {MIN_GAP_S} s", level="ERROR")
+            self._timer = self.run_in(self._look, MIN_GAP_S)
+            return
+        if plan.wake is not None:
+            # The timer first, from the time of now: a push that blocks (fire_event waits for Home Assistant) or
+            # fails must not delay or lose the next step.
+            self._timer = self.run_in(self._look, max(0.0, plan.wake - time.time()))
+            self.log(f"Next look at {clock(plan.wake)}", level="DEBUG")
         if plan.push is not None:
             self._push(evening, plan.push)
-        if plan.wake is not None:
-            self._timer = self.run_in(self._look, max(0.0, plan.wake - now))
-            self.log(f"Next look at {clock(plan.wake)}", level="DEBUG")
-        elif self._rehearsal is not None:
+        if plan.wake is None and self._rehearsal is not None:
             self.log("Rehearsal over", level="INFO")
             self._rehearsal = None
-            self._look()  # back to the real countdown, or nothing: the rehearsal's frame then leaves by itself
-        elif now >= evening.ends_at and kwargs is not None:
+            self._look()  # back to the real countdown; before it starts the rehearsal's frame leaves by itself
+        elif plan.wake is None and kwargs is not None:
             self.log("New Year countdown over — it does nothing more", level="INFO")
 
     def _push(self, evening: Evening, push: Push) -> None:
-        self.push_frame(
-            push.grid, ttl_s=None, max_age_s=None, override_ttl=False, should_expire=False, renews=True,
-            holds_until=evening.holds_until, holds_from_all=evening.holds_from_all, retry_until=push.retry_until,
-        )
+        # Counted as pushed even when the push fails: it may have reached the controller, and the next step keeps
+        # its distance from it either way.
         self._last = push
+        try:
+            self.push_frame(
+                push.grid, ttl_s=None, max_age_s=None, override_ttl=False, should_expire=False, renews=True,
+                holds_until=evening.holds_until, holds_from_all=evening.holds_from_all, retry_until=push.retry_until,
+            )
+        except Exception as exc:
+            self.log(f"Countdown step {push.label} not pushed: {exc!r} — the next step comes as planned",
+                     level="WARNING")
+            return
         self.log(f"Countdown step {push.label}{' (rehearsal)' if evening is self._rehearsal else ''}", level="INFO")
 
     # ------------------------------------------------------------------
@@ -169,8 +186,16 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
     # ------------------------------------------------------------------
 
     async def _handle_generate_request(self, generate_kwargs: dict, preview_only: bool) -> None:
+        """Runs on AppDaemon's main thread, where run_in, cancel_timer and fire_event return tasks. The request goes to
+        a worker thread, so that ``_look`` only ever runs there."""
+        handle = self.run_in(self._on_request, 0, generate_kwargs=dict(generate_kwargs), preview_only=preview_only)
+        if hasattr(handle, "__await__"):
+            await handle
+
+    def _on_request(self, kwargs: dict) -> None:
         """``rehearsal_s`` runs the last stretch once with midnight that far ahead. Anything else shows what should
         hang now: the countdown while it runs."""
+        generate_kwargs, preview_only = kwargs.get("generate_kwargs") or {}, kwargs.get("preview_only", False)
         if preview_only:
             self.fire_event("vestaboard_controller_command", command="push_ai_art_preview_result",
                             payload=json.dumps({"characters": json.dumps(self.get_preview_frame()), "subject": ""}))
@@ -199,6 +224,10 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
 
     def _rehearse(self, seconds: Any) -> None:
         evening, now = self._evening, time.time()
+        if not self.args.get("enabled", False):
+            # Switched off, nothing of it may hold the board.
+            self.log("Rehearsal refused — the New Year countdown is switched off", level="WARNING")
+            return
         if now >= evening.midnight - REHEARSAL_UNTIL_S:
             self.log(f"Rehearsal refused — from {clock(evening.midnight - REHEARSAL_UNTIL_S)} on the real one is near",
                      level="WARNING")
@@ -211,8 +240,8 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
         except (TypeError, ValueError):
             count_s = REHEARSAL_S[0]
         midnight = now + count_s
-        running = self.args.get("enabled", False) and now >= evening.starts_at
-        # Its frames hold the board as long as the real countdown would, or only until the rehearsal ends.
+        running = now >= evening.starts_at
+        # Its frames hold the board as long as the real countdown would, or before that only until the rehearsal ends.
         self._rehearsal = Evening(now, midnight, midnight + REHEARSAL_MIDNIGHT_S, evening.year, evening.lead_s,
                                   holds_until=evening.holds_until if running else midnight + REHEARSAL_MIDNIGHT_S)
         self.log(f"Rehearsal: midnight at {clock(midnight)}, {count_s} s from now, then "
