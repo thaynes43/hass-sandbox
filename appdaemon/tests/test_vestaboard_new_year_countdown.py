@@ -25,7 +25,9 @@ from vestaboard_apps._shared.config_store import AutomationConfigStore
 from vestaboard_apps._shared.frame_queue import HELD_WAIT_MAX_S
 from vestaboard_apps.automations.calendar_clock import calendar_clock_app
 from vestaboard_apps.automations.new_year_countdown import scenes
-from vestaboard_apps.automations.new_year_countdown.evening import MIDNIGHT_GAP_S, MIN_GAP_S, REPEAT_S, Evening, Push
+from vestaboard_apps.automations.new_year_countdown.evening import (
+    MIDNIGHT_GAP_S, MIN_GAP_S, ON_TIME_S, REPEAT_S, Evening, Push,
+)
 from vestaboard_apps.automations.new_year_countdown.new_year_countdown_app import NewYearCountdownApp
 from vestaboard_apps.automations.weather_schedule.weather_schedule_app import WeatherScheduleApp
 
@@ -58,17 +60,17 @@ def words(grid: list[list[int]]) -> str:
                              for row in grid).split())
 
 
-def true_when_settled(text: str, written: float, lead_s: float = LEAD, early: float = 2) -> bool:
+def true_when_settled(text: str, written: float, lead_s: float = LEAD, early: float = 2, late: float = 0) -> bool:
     """Whether a countdown frame says what is true when it has settled, *lead_s* after its write. Minutes are counted
-    up. Seconds are exact, or the frame has settled up to *early* seconds before its moment, as the 10 seconds do. It
-    never settles after its moment."""
+    up. Seconds are exact, or the frame has settled up to *early* seconds before its moment, as the 10 seconds do, or
+    up to *late* seconds after it, when its timer came late."""
     left = MIDNIGHT - written - lead_s
     parts = text.split()
     if "SECONDS" in parts or "SECOND" in parts:
-        return 0 <= round(left) - int(parts[parts.index("NEW") + 2]) <= early
+        return -late <= round(left) - int(parts[parts.index("NEW") + 2]) <= early
     if "GO" in parts:
         minutes, seconds = parts[parts.index("NEW") + 2].split(":")
-        return 0 <= round(left) - (int(minutes) * 60 + int(seconds)) <= early
+        return -late <= round(left) - (int(minutes) * 60 + int(seconds)) <= early
     count = dict(zip(parts[1::1], parts[0::1]))
     hours = int(count.get("HOURS", count.get("HOUR", 0)))
     minutes = int(count.get("MINUTES", count.get("MINUTE", 0)))
@@ -722,11 +724,12 @@ def _pushed(plan: Evening, clock: str) -> Push:
 def test_a_late_timer_never_shows_a_false_count_and_midnight_is_never_left_out() -> None:
     plan = evening()
     # A little late (the jitter of a timer) it is still its step.
-    late = plan.plan(at("23:59:10") + 0.3, _pushed(plan, "23:58:55"))
-    assert words(late.push.grid).endswith("45 SECONDS") and hms(late.wake) == "23:59:25"
-    # A second late it would be false when it settles, and the present would come too near the 30: left out. The
-    # 30 is not late because of it.
-    late = plan.plan(at("23:59:11"), _pushed(plan, "23:58:55"))
+    for seconds in (0.3, 1, 2):
+        late = plan.plan(at("23:59:10") + seconds, _pushed(plan, "23:58:55"))
+        assert words(late.push.grid).endswith("45 SECONDS") and hms(late.wake) == "23:59:25"
+    # Later it would be false when it settles, and the present would come too near the 30: left out. The 30 is not
+    # late because of it.
+    late = plan.plan(at("23:59:12") + 0.5, _pushed(plan, "23:58:55"))
     assert late.push is None and hms(late.wake) == "23:59:25"
     thirty = plan.plan(at("23:59:25"), _pushed(plan, "23:58:55"))
     assert words(thirty.push.grid).endswith("30 SECONDS") and thirty.push.slot == at("23:59:25")
@@ -748,7 +751,7 @@ def test_a_late_timer_never_shows_a_false_count_and_midnight_is_never_left_out()
     assert plan.plan(at("00:05:05"), late.push).push.grid == scenes.afterglow(1, 2027)
 
 
-@pytest.mark.parametrize("late", [0.3, 1.0, 2.5, 3.0, 9.0])
+@pytest.mark.parametrize("late", [0.3, 1.0, 2.0, 2.5, 3.0, 9.0])
 def test_timers_that_all_come_late_show_midnight_and_nothing_false(late: float) -> None:
     plan, now, last, pushes = evening(), at("23:50"), None, []
     while True:
@@ -764,7 +767,10 @@ def test_timers_that_all_come_late_show_midnight_and_nothing_false(late: float) 
     assert min(b - a for a, b in zip(times, times[1:])) >= MIN_GAP_S - 0.5
     for moment, push in pushes:
         if push.grid != scenes.midnight(2027) and "COUNTDOWN" in words(push.grid):
-            assert true_when_settled(words(push.grid), moment), (hms(moment), push.label)
+            assert true_when_settled(words(push.grid), moment, late=ON_TIME_S), (hms(moment), push.label)
+    if late <= ON_TIME_S:  # a timer that is a little late must not cost the last minute its numbers
+        shown = [words(push.grid) for _, push in pushes]
+        assert all(any(text.endswith(f" {n} SECONDS") for text in shown) for n in (60, 45, 30, 10))
 
 
 def test_a_push_that_blocks_for_seconds_does_not_make_the_next_steps_late(night: Any) -> None:

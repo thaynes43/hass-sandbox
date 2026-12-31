@@ -23,8 +23,8 @@ It is one event, not a yearly one. After `ends_at` it does nothing, whatever res
 3. One timer at a time: each look sets the timer for the next step first, from the time of now, and then pushes. A
    push that blocks (AppDaemon's `fire_event` waits for Home Assistant, up to 10 s) or fails does not delay or lose
    the next step, and an error in a look only makes it look again 15 seconds later.
-4. A late look never pushes a count that is false when it settles. Up to half a second late it is its step; the
-   10 seconds may be 2 seconds late. Later it pushes the present value, or nothing when a step is less than 15
+4. A late look never pushes a count that is false when it settles. Up to two seconds late it is its step,
+   because it was planned `lead_s` ahead. Later it pushes the present value, or nothing when a step is less than 15
    seconds away. Midnight is pushed however late; the scene after it then keeps its distance or is left out.
 5. The first push after a start, a controller that started anew or a switch on shows the present at once, leaving out
    a step that is less than 15 seconds away (not midnight). After a restart the board may get two writes in one second

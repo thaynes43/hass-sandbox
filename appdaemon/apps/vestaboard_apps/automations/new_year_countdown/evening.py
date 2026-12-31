@@ -28,8 +28,9 @@ from vestaboard_apps.automations.new_year_countdown import scenes
 MIN_GAP_S = 15
 #: The planned distance before and after midnight: 2 seconds of reserve for a write that comes a little late.
 MIDNIGHT_GAP_S = MIN_GAP_S + 2
-#: A push this late still stands for its step: the count it shows is still true, rounded, when it has settled.
-ON_TIME_S = 0.5
+#: A push this late still stands for its step: it was planned ``lead_s`` ahead, so it still settles close to its moment.
+#: On the live system a timer came up to 0.4 seconds late (30 of them measured, 31 Dec 2026).
+ON_TIME_S = 2
 #: After a first push (a start, a controller that started anew, a switch on) the frame is pushed once more so much
 #: later. When the board took a second write in the same second it may have dropped the first.
 REPEAT_S = 17
@@ -230,7 +231,7 @@ class Evening:
             if not any(s.must for s in soon) and (last is None or not soon):
                 push = self.present(now, next((s.write_at for s in ahead if s.write_at >= now + MIN_GAP_S),
                                               self.ends_at))
-        if push is not None and last is not None and (push.grid == last.grid or push.slot < last.slot + MIN_GAP_S):
+        if push is not None and last is not None and (push.grid == last.grid or max(push.slot, now) < last.slot + MIN_GAP_S):
             return None
         return push
 
