@@ -656,6 +656,19 @@ weather_schedule:
     - "07:30:00"
     - "15:00:00"
 
+# One evening, not every year: after ends_at it does nothing. On by itself the first time it registers.
+# From its first frame until ends_at the board is the countdown's; a person's message may still interrupt until
+# 23:50. Switching it off on the card gives the board back at once.
+new_year_countdown:
+  module: vestaboard_apps.automations.new_year_countdown.new_year_countdown_app
+  class: NewYearCountdownApp
+  disable: true
+  starts_at: "2026-12-31 06:45:00"
+  midnight: "2027-01-01 00:00:00"
+  ends_at: "2027-01-01 00:30:00"
+  # Each step is written so many seconds before it is true, so the flaps have stopped by then (0 to 10).
+  lead_s: 5
+
 calendar_hot_tub_maintenance:
   module: calendar_from_schedule_app.calendar_schedule_app
   class: CalendarScheduleApp

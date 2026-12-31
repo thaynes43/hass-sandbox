@@ -22,6 +22,11 @@ from typing import Callable, Optional
 # expire on the very next tick.
 FALLBACK_MIN_TTL_S = 30
 
+# When a frame stops holding the board, what waited longer than this behind it is dropped: it is stale by then.
+HELD_WAIT_MAX_S = 600
+#: The reason of a ``clear`` that changed nothing, because a frame holds the board for everybody.
+KEPT_FOR_ALL = "a frame holds the board for everybody"
+
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -63,6 +68,15 @@ class BoardFrame:
             same source still waits or was interrupted gets its cells.
         only_renews: If True, it does nothing more than that.  If nothing of
             its source is there any more, it is not a reason to come back.
+        holds_until: Until this Unix time the board belongs to it, whatever
+            its TTL: no frame of another automation takes its place, also not
+            with ``override_ttl``, and they wait.  It leaves then, wherever it
+            is, and what waited longer than ``HELD_WAIT_MAX_S`` leaves with it.
+        holds_from_all: From this Unix time on, a person's frame waits as well.
+            Before it, a person's frame may interrupt for its own time.
+        retry_until: A failed write of it is tried again only until this Unix
+            time.  After that, what it says is no longer true.
+        by_person: Somebody sent it (a card, the panel), not an automation.
     """
 
     frame_id: str
@@ -81,6 +95,10 @@ class BoardFrame:
     own_time: bool = field(default=False)
     renews: bool = field(default=False)
     only_renews: bool = field(default=False)
+    holds_until: Optional[float] = field(default=None)
+    holds_from_all: Optional[float] = field(default=None)
+    retry_until: Optional[float] = field(default=None)
+    by_person: bool = field(default=False)
 
 
 @dataclass
@@ -125,6 +143,8 @@ class FrameQueueState:
 
 def _is_expired(frame: BoardFrame, now: float) -> bool:
     """Return True if the frame's absolute expiration has passed."""
+    if frame.holds_until is not None and now >= frame.holds_until:
+        return True
     if frame.max_age_s is None:
         return False
     return now >= frame.created_at + frame.max_age_s
@@ -143,6 +163,11 @@ def _ttl_expired(frame: BoardFrame, now: float) -> bool:
     if frame.displayed_at is None:
         return False
     return now >= frame.displayed_at + frame.ttl_s
+
+
+def _holds(frame: Optional[BoardFrame], now: float) -> bool:
+    """Whether the board belongs to this frame now."""
+    return frame is not None and frame.holds_until is not None and now < frame.holds_until
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +207,8 @@ class FrameQueue:
         self._pending: list[BoardFrame] = []
         # fallback: index 0 = first displaced (FIFO — re-promoted first)
         self._fallback: list[BoardFrame] = []
+        # Whether a frame held the board when the queue last looked: its end is noticed once.
+        self._held = False
 
     # ------------------------------------------------------------------
     # Public API
@@ -197,12 +224,18 @@ class FrameQueue:
 
         # Step 1: Prune expired frames everywhere
         dropped += self._prune_expired(now)
+        dropped += self._end_hold(now)
+        if frame.holds_until is not None and not _holds(frame, now):
+            self._log(f"[FrameQueue] push → its hold is over, dropped | frame={frame.frame_id} source={frame.source!r}")
+            return FrameQueueAction(display_frame=None, dropped_frames=dropped + [frame], reason="its hold is over")
 
         # What was interrupted must not come back with an old time or countdown.
         if frame.renews:
             for old in self._fallback + self._pending:
                 if old.source == frame.source:
                     old.characters, old.created_at, old.max_age_s = frame.characters, frame.created_at, frame.max_age_s
+                    old.holds_until, old.holds_from_all, old.retry_until = (
+                        frame.holds_until, frame.holds_from_all, frame.retry_until)
 
         # Step 2: Decide whether to display now or queue
         # Same-source frames always replace the displayed frame (e.g. clock updates)
@@ -212,12 +245,13 @@ class FrameQueue:
         )
         if frame.only_renews and not same_source:
             return FrameQueueAction(display_frame=None, dropped_frames=dropped, reason="only renews what is there")
+        held = self._hold_decision(frame, now)
         should_display_now = (
             frame.override_ttl
             or self._displayed is None
             or _ttl_expired(self._displayed, now)
             or same_source
-        )
+        ) if held is None else held
 
         if should_display_now:
             # Move old displayed to fallback (if it hasn't expired),
@@ -257,6 +291,8 @@ class FrameQueue:
             else:
                 frame.displayed_at = now
             self._displayed = frame
+            if _holds(frame, now):  # it is the only one of its source
+                dropped += self._take_out(lambda f: f.source == frame.source)
 
             if frame.override_ttl:
                 reason = "override_ttl=True — pre-empting any active TTL"
@@ -335,6 +371,13 @@ class FrameQueue:
             )
             dropped.append(self._displayed)
             self._displayed = None
+
+        dropped += self._end_hold(now)
+        holder = self._holder(now)
+        if holder is not None:
+            if holder is self._displayed or self._kept_by_person(holder, now, by_push=False):
+                return FrameQueueAction(display_frame=None, dropped_frames=dropped, reason="held")
+            return self._promote(holder, now, dropped, "it holds the board")
 
         # Step 3: If nothing displayed or TTL expired, try to promote
         #
@@ -467,8 +510,11 @@ class FrameQueue:
         if self._displayed is not None and self._displayed.displayed_at is not None:
             self._displayed.displayed_at = min(now, self._displayed.displayed_at + seconds)
 
-    def clear(self) -> FrameQueueAction:
-        """Empty the queue entirely, returning all dropped frames."""
+    def clear(self, now: Optional[float] = None) -> FrameQueueAction:
+        """Empty the queue entirely, returning all dropped frames. Given *now*, nothing changes while a frame holds the
+        board for everybody (its ``holds_from_all`` has passed): the reason is then ``KEPT_FOR_ALL``."""
+        if now is not None and self.closed_to_all(now) is not None:
+            return FrameQueueAction(display_frame=None, dropped_frames=[], reason=KEPT_FOR_ALL)
         dropped: list[BoardFrame] = []
         if self._displayed is not None:
             dropped.append(self._displayed)
@@ -514,9 +560,83 @@ class FrameQueue:
             reason=f"remove_source({source!r})",
         )
 
+    def holds(self, source: str, now: float) -> bool:
+        """Whether a frame of *source* holds the board now."""
+        return any(f.source == source for f in self._all() if _holds(f, now))
+
+    def closed_to_all(self, now: float) -> Optional[BoardFrame]:
+        """The frame that holds the board now for everybody, since its ``holds_from_all`` has passed, or None."""
+        holder = self._holder(now)
+        if holder is not None and holder.holds_from_all is not None and now >= holder.holds_from_all:
+            return holder
+        return None
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _all(self) -> list[BoardFrame]:
+        return ([self._displayed] if self._displayed is not None else []) + self._fallback + self._pending
+
+    def _holder(self, now: float) -> Optional[BoardFrame]:
+        """The frame that holds the board now, wherever it is."""
+        return next((f for f in self._all() if _holds(f, now)), None)
+
+    def _hold_decision(self, frame: BoardFrame, now: float) -> Optional[bool]:
+        """Whether *frame* is shown now because of a hold, or None when no hold has a say."""
+        holder = self._holder(now)
+        if _holds(frame, now) and (holder is None or holder.source == frame.source):
+            self._held = True
+            return not self._kept_by_person(frame, now, by_push=True)
+        if holder is None or holder.source == frame.source:
+            return None
+        if frame.by_person and (holder.holds_from_all is None or now < holder.holds_from_all):
+            return True  # a person may still interrupt, for the time of the message
+        return False
+
+    def _kept_by_person(self, holder: BoardFrame, now: float, by_push: bool) -> bool:
+        """Whether a person's frame keeps the board from *holder* for now. One without a TTL keeps it until the
+        holder's next push; none keeps it from ``holds_from_all`` on."""
+        shown = self._displayed
+        if shown is None or not shown.by_person or shown is holder:
+            return False
+        if holder.holds_from_all is not None and now >= holder.holds_from_all:
+            return False
+        if shown.ttl_s is None:
+            return not by_push
+        return not _ttl_expired(shown, now)
+
+    def _promote(self, frame: BoardFrame, now: float, dropped: list[BoardFrame], why: str) -> FrameQueueAction:
+        """Show *frame* now, from where it waited. What was shown is interrupted and goes to fallback."""
+        self._take_out(lambda f: f is frame)
+        if self._displayed is not None:
+            displaced = self._displayed
+            if displaced.ttl_s is not None and displaced.displayed_at is not None:
+                displaced.remaining_ttl_s = max(0.0, displaced.ttl_s - (now - displaced.displayed_at))
+            old_fb = [f for f in self._fallback if f.source == displaced.source]
+            self._fallback = [f for f in self._fallback if f.source != displaced.source] + [displaced]
+            dropped += old_fb
+        frame.displayed_at = now
+        self._displayed = frame
+        self._log(f"[FrameQueue] promoted | frame={frame.frame_id} source={frame.source!r} | {why}")
+        return FrameQueueAction(display_frame=frame, dropped_frames=dropped, reason=why)
+
+    def _take_out(self, which: Callable[[BoardFrame], bool]) -> list[BoardFrame]:
+        """Remove the waiting and interrupted frames for which *which* is true, and return them."""
+        out = [f for f in self._pending + self._fallback if which(f)]
+        self._pending = [f for f in self._pending if not which(f)]
+        self._fallback = [f for f in self._fallback if not which(f)]
+        return out
+
+    def _end_hold(self, now: float) -> list[BoardFrame]:
+        """Once no frame holds the board any more: what waited behind it longer than ``HELD_WAIT_MAX_S`` is stale."""
+        if not self._held or self._holder(now) is not None:
+            return []
+        self._held = False
+        stale = self._take_out(lambda f: now - f.created_at > HELD_WAIT_MAX_S)
+        self._log(f"[FrameQueue] the hold is over — dropped {len(stale)} frame(s) that waited longer than "
+                  f"{HELD_WAIT_MAX_S}s | pending={len(self._pending)} fallback={len(self._fallback)}")
+        return stale
 
     def _prune_expired(self, now: float) -> list[BoardFrame]:
         """Remove expired frames from pending and fallback; return them."""
