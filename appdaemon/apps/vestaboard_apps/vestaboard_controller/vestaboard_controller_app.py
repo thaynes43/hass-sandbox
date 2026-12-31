@@ -489,6 +489,9 @@ class VestaboardControllerApp(hass.Hass):
             else:
                 self._board_io.stop_retry()  # its time is over
             return
+        if displayed.retry_until is not None and now > displayed.retry_until:
+            self._board_io.stop_retry()  # what it says is no longer true, and its next frame is near
+            return
         # The values of now, not those of the write that failed.
         await self._fill_live_values(displayed)
         if self._queue._displayed is displayed and not self._writers:
