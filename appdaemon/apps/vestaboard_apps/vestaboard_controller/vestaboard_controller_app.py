@@ -146,7 +146,8 @@ class VestaboardControllerApp(hass.Hass):
         # Until the saved settings are there nobody is registered, and nothing goes to the board. Of what was
         # meant for the board only something young is shown afterwards.
         self._late = LateStart(self)
-        self.listen_event(self._late.holds(self._on_command, self.LASTING, self._meant_for), self.COMMAND_EVENT)
+        held = self._late.holds(self._on_command, self.LASTING, self._meant_for, still_true=self._still_true)
+        self.listen_event(held, self.COMMAND_EVENT)
         self._late.when_read(self._init_config_store, startup=self._async_startup)
 
     # ------------------------------------------------------------------
@@ -315,6 +316,13 @@ class VestaboardControllerApp(hass.Hass):
             return data.get("command"), str(payload.get("automation_id") or payload.get("kind"))
         except (ValueError, TypeError, AttributeError):
             return data.get("command"), ""
+
+    @classmethod
+    def _still_true(cls, data: dict) -> bool:
+        """A frame may say until when it is true, as each step of the New Year countdown does. A later one is not
+        missing: its automation registers again when the controller is ready, and pushes what is true then."""
+        until = cls._payload_of(data).get("retry_until")
+        return until is None or time.time() <= float(until)
 
     def _on_command(self, event_name: str, data: dict, kwargs: dict) -> None:
         """Route incoming commands to the command router."""

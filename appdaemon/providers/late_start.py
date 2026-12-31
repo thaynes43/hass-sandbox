@@ -118,7 +118,7 @@ class LateStart:
         self._saved: Any = None
         self._then: Optional[Callable[[Any], None]] = None
         self._startup: Optional[Callable[[], Coroutine]] = None
-        self._kept: dict[Hashable, tuple[float, bool, str, Callable[[bool], None]]] = {}
+        self._kept: dict[Hashable, tuple[float, bool, str, Callable[[], bool], Callable[[bool], None]]] = {}
 
     def when_read(
         self,
@@ -142,12 +142,13 @@ class LateStart:
         settings: Collection[str] = (),
         target: Callable[[dict], Hashable] = by_command,
         when_old: Callable[[dict], dict] = lambda data: data,
+        still_true: Callable[[dict], bool] = lambda data: True,
     ) -> Callable[[str, dict, dict], None]:
         """An event callback that keeps what comes before the app has its files.
 
         The commands in *settings* only change what is saved: all of them are carried out, however old.
         *when_old* says what is left of one that is no longer young. Of the other commands the app gets the
-        last one for each *target*, and only when it is still young.
+        last one for each *target*, and only when it is still young and *still_true* says so.
         """
 
         @functools.wraps(callback)
@@ -160,7 +161,7 @@ class LateStart:
                 key: Hashable = object() if lasting else (callback, target(data))
                 self._kept.pop(key, None)  # so that the last one also comes last
                 self._kept[key] = (
-                    time.monotonic(), lasting, str(command or event),
+                    time.monotonic(), lasting, str(command or event), lambda: still_true(data),
                     lambda old: callback(event, when_old(data) if old else data, kwargs),
                 )
 
@@ -229,12 +230,12 @@ class LateStart:
         _NOT_STARTED.pop(self._app.name, None)
         kept, self._kept = self._kept, {}
         dropped = []
-        for came, lasting, name, carry_out in kept.values():
+        for came, lasting, name, is_true, carry_out in kept.values():
             old = time.monotonic() - came > self.STILL_MEANT_S
-            if old and not lasting:
-                dropped.append(name)
-                continue
             try:
+                if not lasting and (old or not is_true()):
+                    dropped.append(name)
+                    continue
                 carry_out(old)
             except Exception:
                 self._app.log(f"{name} failed:\n{traceback.format_exc()}", level="ERROR")

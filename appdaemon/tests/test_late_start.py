@@ -577,7 +577,10 @@ def test_no_app_of_the_house_waits_for_the_share_and_the_z_wave_check_goes_on(ho
     assert [text for name, level, text in house.logs if "initialize() failed" in text] == []
 
     waiting = [name for name, app in house.apps.items() if getattr(app, "_late", None)]
-    assert len(waiting) == 24
+    assert len(waiting) == 24 and set(not_started()) == set(waiting), "the health check names these and no other"
+    # The New Year countdown needs no file. It has registered, and shows itself once the controller has its settings.
+    assert "new_year_countdown" in [json.loads(data["payload"])["automation_id"] for _, data in house.events
+                                    if data.get("command") == "register_automation"]
     wait_for(lambda: _workers() == 24)
     # They are threads of their own. All ten of the pool, which every other app needs, are free.
     assert len(list(house.pool.map(lambda _: threading.current_thread(), range(10), timeout=8))) == 10
@@ -789,7 +792,11 @@ def automation_of(house, tmp_path, monkeypatch):
     def running(name: str) -> Any:
         entry = PROD[name]
         _secrets(entry, monkeypatch)
-        app = house.add(_class_of(entry), name, _here(entry, tmp_path) | {"time_list": ["07:30:00", "15:00:00"]})
+        args = _here(entry, tmp_path) | {"time_list": ["07:30:00", "15:00:00"]}
+        if "midnight" in entry:  # the one evening of the New Year countdown is in the middle of the test, whatever the date
+            args |= {key: str(datetime.now().replace(microsecond=0) + timedelta(hours=hours))
+                     for key, hours in (("starts_at", -1), ("midnight", 1), ("ends_at", 2))}
+        app = house.add(_class_of(entry), name, args)
 
         async def two_events(*_: Any) -> list[dict]:
             await asyncio.sleep(0)
@@ -927,6 +934,21 @@ def test_one_command_that_fails_does_not_take_the_others_with_it():
     assert app.log.call_args.kwargs["level"] == "ERROR"
     held("event", {"command": "set", "value": 3}, {})
     assert app.apply.call_args.args[1]["value"] == 3
+
+
+def test_what_is_no_longer_true_is_dropped_however_young_and_a_setting_never():
+    def still_true(data: dict) -> bool:
+        return data["until"] > 5
+
+    app = MagicMock()
+    late = LateStart(app)
+    held = late.holds(app.apply, settings={"set"}, target=lambda data: data["value"], still_true=still_true)
+    for value, command, until in ((1, "show", 5), (2, "show", 6), (3, "show", None), (4, "set", 0), (5, "show", 7)):
+        held("event", {"command": command, "value": value, "until": until}, {})
+    late._release()
+    assert [call.args[1]["value"] for call in app.apply.call_args_list] == [2, 4, 5], "and one that cannot be asked takes no other with it"
+    failed, dropped = app.log.call_args_list
+    assert failed.kwargs["level"] == "ERROR" and dropped.args[0].endswith("after the wait: show")
 
 
 # --------------------------------------------------------------------- the wait itself
