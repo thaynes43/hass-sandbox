@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 import pytest
+from conftest import start_app
 from test_vestaboard_controller_app import _make_app
 
 from providers.vestaboard.character_encoding import decode_grid, text_to_grid
@@ -32,7 +33,7 @@ class Wall:
         monkeypatch.setattr(time, "time", lambda: self.now)
         monkeypatch.setattr(module, "VestaboardClient", lambda **_: self)
         self.app = app = _make_app()
-        app.initialize()
+        start_app(app)
         app.create_task = asyncio.ensure_future
         app.log = lambda text, level="INFO": self.lines.append((level, text))
         app.get_state = AsyncMock(return_value="1")

@@ -79,6 +79,7 @@ Update this map when adding new apps, providers, or docs. Agents creating new ap
 | `ai_art_generator` | `appdaemon/apps/vestaboard_apps/automations/ai_art_generator/README.md` | Pictures from a wish: a bundled drawing, or three AI designs of which a second look picks the best |
 | `ai_message_generator` | `appdaemon/apps/vestaboard_apps/automations/ai_message_generator/README.md` | Messages from an idea, a saved one or readings, laid out and checked before anybody sees them |
 | `weather_schedule` | `appdaemon/apps/vestaboard_apps/automations/weather_schedule/README.md` | Weather summary displayed on a daily schedule |
+| `new_year_countdown` | `appdaemon/apps/vestaboard_apps/automations/new_year_countdown/README.md` | One New Year's Eve: counts down to midnight and holds the board until 00:30 |
 | `health_checks` | `appdaemon/apps/health_checks/README.md` | System health monitoring: controller + network protocol checkers + dashboard cards |
 | `media_dashboard_app` | `appdaemon/apps/media_dashboard_app/README.md` | Media dashboard: Plex new arrivals, in-theaters, coming-soon with showtimes and thumbs up/down |
 | `countdown_app` | `appdaemon/apps/countdown_app/README.md` | Multiple countdowns with AI-generated backgrounds, auto-rotation, text styling |
@@ -184,7 +185,8 @@ vestaboard_controller (vestaboard_apps/vestaboard_controller)
        ├─ art_from_library          fires register_automation + push_automation_frame + update_next_fire_time
        ├─ ai_art_generator          fires register_automation + push_automation_frame + push_ai_art_preview_result + update_next_fire_time
        ├─ ai_message_generator      fires register_automation + push_automation_frame + update_next_fire_time
-       └─ weather_schedule          fires register_automation + push_automation_frame
+       ├─ weather_schedule          fires register_automation + push_automation_frame
+       └─ new_year_countdown        fires register_automation + push_automation_frame (holds_until: the board is its own)
   └─ fires vestaboard_controller_ready on startup (automations re-register automatically)
   └─ fires vb_auto_ai to ai_art_generator and ai_message_generator (both on _shared/ai_maker.AiMaker), which
   |    answer with ai_result and ai_desk; published as ai_studio for the wall panel

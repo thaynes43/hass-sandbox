@@ -317,6 +317,9 @@ class VestaboardAutomation:
         refresh_interval_minutes: Optional[int] = None,
         renews: Optional[bool] = None,
         only_renews: bool = False,
+        holds_until: Optional[float] = None,
+        holds_from_all: Optional[float] = None,
+        retry_until: Optional[float] = None,
     ) -> None:
         """Push a frame to the controller's queue via event.
 
@@ -333,6 +336,11 @@ class VestaboardAutomation:
                 date as well (None = ``renews_itself``).
             only_renews: Bring up to date what is there of this automation, and
                 do nothing if there is nothing.
+            holds_until: Unix time until which the board belongs to this frame:
+                no other automation takes its place, and it leaves then.
+            holds_from_all: Unix time from which a person's frame waits too.
+            retry_until: Unix time after which a failed write of it is not
+                tried again, because it would no longer be true.
         """
         # Apply preview overrides if set by _handle_generate_request.
         # Preview overrides intentionally do not affect template/refresh fields —
@@ -363,6 +371,9 @@ class VestaboardAutomation:
             payload["template"] = template
         if refresh_interval_minutes is not None:
             payload["refresh_interval_minutes"] = refresh_interval_minutes
+        for key, value in (("holds_until", holds_until), ("holds_from_all", holds_from_all), ("retry_until", retry_until)):
+            if value is not None:
+                payload[key] = value
 
         self.fire_event(
             "vestaboard_controller_command",
