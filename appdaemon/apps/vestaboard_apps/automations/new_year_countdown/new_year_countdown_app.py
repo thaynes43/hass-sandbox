@@ -92,9 +92,13 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
 
     def _moves(self) -> dict[str, Any]:
         """What of it moves: ``show``, ``roll`` and how it rolls, as they are set now."""
-        return {"show": bool(self.args.get("show", False)), "roll": bool(self.args.get("roll", False)),
-                "roll_lead_s": float(self.args.get("roll_lead_s", ROLL_LEAD_S)),
-                "roll_sweeps": int(self.args.get("roll_sweeps", 3))}
+        moves: dict[str, Any] = {key: bool(self.args.get(key, False)) for key in ("show", "roll")}
+        for key, number, default in (("roll_lead_s", float, ROLL_LEAD_S), ("roll_sweeps", int, 3)):
+            try:
+                moves[key] = number(self.args.get(key, default))
+            except (TypeError, ValueError):
+                moves[key] = default  # a bad value is stored: it must not stop the others
+        return moves
 
     def _plan_evening(self) -> Evening:
         midnight = _at(self.args["midnight"])

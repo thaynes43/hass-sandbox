@@ -217,8 +217,8 @@ def test_the_evening_with_everything_that_moves(night: Any) -> None:
         await house.until(at("21:10:30"))
         shown = [(hms(m), "WIPE" if full(g) else words(g)[22:]) for m, g in house.grids(at("21:04:30"), at("21:10:30"))]
         assert shown == [
-            ("21:04:55", "WIPE"), ("21:05:11", "2 HOURS 55 MINUTES"), *[(f"21:0{m}:55", "2 HOURS 55 MINUTES") for m in range(5, 9)],
-            ("21:09:55", "WIPE"), ("21:10:11", "2 HOURS 50 MINUTES")]
+            ("21:04:55", "WIPE"), ("21:05:13", "2 HOURS 55 MINUTES"), *[(f"21:0{m}:55", "2 HOURS 55 MINUTES") for m in range(5, 9)],
+            ("21:09:55", "WIPE"), ("21:10:13", "2 HOURS 50 MINUTES")]
         assert len({str(g) for _, g in house.grids(at("21:05"), at("21:09:30"))}) == 5
         assert all(look for moment, look in house.looks if moment > at("21:04:30"))
         house._timer(at("23:59:30"), lambda _: house.item("WEATHER NOW", "weather_schedule"), {})
@@ -252,9 +252,45 @@ def test_a_restart_in_the_last_minute_joins_the_sweep_that_runs(night: Any) -> N
         house.countdown()
         await house.until(at("00:00:05"))
         joined, *later = house.grids(at("23:59:21"), MIDNIGHT + 5)
-        # Written at 38 s, it has settled at 35.5: the number of then is the first.
-        assert joined[0] == at("23:59:22") and first_number(joined[1]) == 36
+        # In the middle of a sweep: its last picture at once, and the next sweep starts from that.
+        assert joined == (at("23:59:22"), show._numbers(2, 2027))
         assert [round(m - MIDNIGHT, 3) for m, _ in later] == [-22.5, 0] and later[-1][1] == show.midnight(2027)
+
+    asyncio.run(story())
+
+
+@pytest.mark.parametrize("late", [0.4, 1.9, 2.5, 4.5])
+def test_a_late_timer_makes_the_count_late_but_never_stops_it(late: float) -> None:
+    plan = evening()
+    last = plan.plan(plan.steps[0].write_at, None).push
+    pushes = []
+    for step in plan.steps[1:]:
+        now = step.write_at + late
+        push = plan.plan(now, last).push
+        if push is not None:
+            last = push
+            pushes += [(now, push.grid, push.look), *((shot.at, shot.grid, shot.look) for shot in push.reel if shot.at < step.until)]
+    sweeps = [(round(MIDNIGHT - m + late, 1), look["step_interval_ms"]) for m, _, look in pushes if MIDNIGHT - 70 < m < MIDNIGHT - 10]
+    assert sweeps == [(66.5, 1000), (44.5, 1000), (22.5, 1000)]
+    before = [m for m, _, _ in pushes if m < MIDNIGHT + late + 1]
+    assert min(b - a for a, b in zip(before, before[1:])) >= MIN_GAP_S
+
+
+def test_a_start_just_before_a_sweep_leaves_the_board_to_it() -> None:
+    plan = evening()
+    for left in (80, 70, 58, 46, 36, 24):
+        found = plan.plan(MIDNIGHT - left, None)
+        assert found.push is None and found.wake in (MIDNIGHT - 66.5, MIDNIGHT - 44.5, MIDNIGHT - 22.5), left
+
+
+def test_a_bad_number_in_the_configuration_does_not_stop_the_others(night: Any) -> None:
+    async def story() -> None:
+        house = night("21:00")
+        app = house.countdown(roll=False)
+        for config in ({"roll_sweeps": "x", "roll_lead_s": None}, {"roll": True}):
+            house.command("set_automation_config", automation_id=COUNTDOWN, config=config)
+            await house.settle()
+        assert app._evening.roll and (app._evening.roll_sweeps, app._evening.roll_lead_s) == (3, ROLL_LEAD)
 
     asyncio.run(story())
 
@@ -354,7 +390,9 @@ def test_at_any_second_a_start_shows_the_countdown() -> None:
     plan = evening()
     for second in range(int(at("22:50")), int(END), 7):
         push = plan.plan(second, None).push
-        if MIDNIGHT - MIN_GAP_S < second < MIDNIGHT:
+        sweeps = [s.write_at for s in plan.steps if s.must or s.kind == "roll" and s.number]
+        if any(0 < write - second < MIN_GAP_S for write in sweeps):
+            assert push is None, hms(second)
             continue
         assert push is not None and all(shot.at > second for shot in push.reel), hms(second)
         assert full(push.grid) or any(word in words(push.grid) for word in ("COUNTDOWN", "LAST MINUTE", "HAPPY")) or \

@@ -52,7 +52,7 @@ without a deploy; the change counts from the next step. With both off it is the 
 - Every step has its own firework: 8 large and 3 small shapes in 11 palettes, with the words left, right or in the
   middle for five minutes at a time.
 - At every five-minute mark until five minutes before midnight the whole board turns to color in one of 5 patterns,
-  and 16 seconds later opens on the new time. Both use one of the board's own transitions.
+  and 18 seconds later opens on the new time. Both use one of the board's own transitions.
 - While more than an hour is left, the firework also changes once a minute between those marks. The words stand still.
 - From 5:00 on all flaps turn at once, so that the seconds are true.
 - After midnight a new scene comes every 20 seconds for five minutes, then every minute.
@@ -69,6 +69,9 @@ without a deploy; the change counts from the next step. With both off it is the 
   two rows lower a number of the next sweep comes up. The first number that is left is the time that is left.
 - The last sweep draws the year in gold. HAPPY NEW YEAR is written at 00:00:00.
 - `roll_lead_s` is the time from a write to the first flap. The numbers are true when it fits the board.
+- A sweep that begins up to 5 seconds late is still a sweep; the count is late by as much. A restart in the last
+  minute shows the numbers of the next sweep and waits for it, or writes nothing when a sweep is less than 15 seconds
+  away. Do not change `roll` in the last 90 seconds.
 - `roll_sweeps: 1` is the way out should the board not take one sweep after the other: 90 and 60 seconds as before,
   then the numbers from 21 down and the last sweep alone.
 

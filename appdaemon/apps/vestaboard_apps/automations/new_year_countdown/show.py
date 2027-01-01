@@ -117,7 +117,7 @@ def countdown(left_s: int, art: Optional[int] = None) -> Grid:
 # ---------------------------------------------------------------------------
 
 #: From the wipe to the new picture. The board would not take it sooner.
-WIPE_S = 16
+WIPE_S = 18
 _STRIPES = ("ROYGBV", "WBVBW", "RWB", "YOROY", "BGYGB", "VRVW")
 
 
@@ -194,9 +194,10 @@ def _numbers(part: int, year: int) -> Grid:
 
 
 def roll_film(part: int, year: int, sweeps: int = 3, since_s: float = 0) -> Film:
-    """Picture *part* of the last minute, *since_s* after the board began with it: a sweep that runs already is joined
-    with the columns that are over, and stands still from there."""
-    if part == ROLLS[sweeps][0][1]:
+    """Picture *part* of the last minute, *since_s* after the board began with it. Who comes late to a sweep gets its
+    last picture at once, from which the next sweep starts. Only the last sweep is joined where it is, and stands still
+    there: the year must not come early."""
+    if part == ROLLS[sweeps][0][1] or 0 < since_s and part < len(_FIRST):
         return Film(_numbers(part, year), _look("column", 90))
     if since_s <= 0:
         return Film(_numbers(part, year), _SWEEP)
