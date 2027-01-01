@@ -14,7 +14,7 @@ from test_vestaboard_new_year_countdown import (
     ARGS, COUNTDOWN, END, LEAD, MIDNIGHT, Night, _nothing, at, hms, words,
 )
 
-from providers.vestaboard.character_encoding import CHAR_TO_CODE, CODE_TO_CHAR, COLOR_CODES
+from providers.vestaboard.character_encoding import CHAR_TO_CODE, COLOR_CODES
 from vestaboard_apps._shared.reel import MAX_SHOTS, Shot, clean_look, pack, unpack
 from vestaboard_apps.automations.new_year_countdown import show
 from vestaboard_apps.automations.new_year_countdown.evening import MIDNIGHT_GAP_S, MIN_GAP_S, Evening
@@ -122,7 +122,7 @@ def test_every_picture_of_the_evening_is_on_the_wheel_and_the_words_are_whole() 
             assert len(grid) == 6 and all(len(row) == 22 for row in grid) and {c for row in grid for c in row} <= allowed
             if step.kind == "count" and not full(grid):
                 assert words(grid).startswith("COUNTDOWN TO NEW YEAR"), words(grid)
-            if step.kind in ("midnight", "cheers", "afterglow"):
+            if step.kind in ("cheers", "afterglow"):
                 assert "HAPPY" in words(grid) and "NEW YEAR" in words(grid)
     assert pictures > 1000
 
@@ -150,47 +150,76 @@ def test_the_firework_changes_every_minute_and_the_board_turns_to_color_every_fi
 
 
 def number_cells(number: int) -> list[tuple[int, int, int]]:
-    row, col, text = show._place(number)
-    return [(row, col + i, CHAR_TO_CODE[char]) for i, char in enumerate(text)]
+    row, col = show._place(number)
+    return [(row, col + i, CHAR_TO_CODE[char]) for i, char in enumerate(str(number))]
 
 
-def test_every_number_of_the_last_minute_has_its_own_place() -> None:
-    cells = [(row, col) for number in range(60, 0, -1) for row, col, _ in number_cells(number)]
-    assert len(cells) == len(set(cells)) == 51 * 2 + 9 and all(0 <= r < 6 and 0 <= c < 22 for r, c in cells)
-    assert [show._place(n)[0] for n in (60, 51, 50, 41, 21, 20, 11, 10, 1)] == [0, 0, 1, 1, 3, 4, 4, 5, 5]
+def bottom(grid: list[list[int]]) -> str:
+    return words([grid[5]])
 
 
-@pytest.mark.parametrize("lead", [0, 1.5, 3.0, 4.2, 6])
-def test_each_second_one_number_lands_and_no_flap_is_asked_twice_on_its_way(lead: float) -> None:
-    film = show.roll_film(MIDNIGHT, 2027, lead)
+def orders(film: show.Film) -> dict[tuple[int, int], list[tuple[float, int]]]:
+    """What each flap is told, and when."""
     shots = [Shot(MIDNIGHT - show.ROLL_S, film.grid), *film.reel]
-    asked: dict[tuple[int, int], list[tuple[float, int]]] = {}
+    told: dict[tuple[int, int], list[tuple[float, int]]] = {}
     for before, after in zip(shots, shots[1:]):
         for r in range(6):
             for c in range(22):
                 if before.grid[r][c] != after.grid[r][c]:
-                    asked.setdefault((r, c), []).append((after.at, after.grid[r][c]))
-    for number in range(60, 0, -1):
+                    told.setdefault((r, c), []).append((after.at, after.grid[r][c]))
+    return told
+
+
+def test_every_number_down_to_eleven_has_its_own_place() -> None:
+    cells = [(row, col) for number in range(60, 10, -1) for row, col, _ in number_cells(number)]
+    assert len(cells) == len(set(cells)) == 100 and all(0 <= r < 5 and 0 <= c < 22 for r, c in cells)
+    assert [show._place(n)[0] for n in (60, 51, 50, 41, 21, 20, 11)] == [0, 0, 1, 1, 3, 4, 4]
+
+
+@pytest.mark.parametrize("lead", [0, 1.5, 3.0, 4.2, 6])
+def test_each_second_one_number_lands_and_no_flap_is_told_twice_on_its_way(lead: float) -> None:
+    told = orders(show.roll_film(MIDNIGHT, 2027, lead))
+    for number in range(60, 10, -1):
         for r, c, code in number_cells(number):
-            starts = [moment for moment, asked_code in asked[r, c] if asked_code == code and moment < MIDNIGHT - number + 0.001]
+            starts = [moment for moment, told_code in told[r, c] if told_code == code]
             assert starts == [pytest.approx(MIDNIGHT - number - lead)], number
-            left = [moment for moment, _ in asked[r, c] if moment > starts[0]]
-            assert left[0] >= MIDNIGHT - number + 1 - show.REVEAL_S - 0.001, number  # it can be read for its second
-            before = [moment for moment, _ in asked[r, c] if moment < starts[0]]
+            left = [moment for moment, _ in told[r, c] if moment > starts[0]]
+            assert left[0] >= MIDNIGHT - number + 1 - 0.001, number  # it can be read for its second
+            assert left[0] <= MIDNIGHT - number + 3, number
+            before = [moment for moment, _ in told[r, c] if moment < starts[0]]
             assert not before or starts[0] - before[-1] >= 6, number  # the place was dark in time
-    last = shots[-2].grid
-    assert words(last) == "10 9 8 7 6 5 4 3 2 1" and all(full([row]) for row in last[:5])
+
+
+@pytest.mark.parametrize("lead", [0, 1.5, 3.0, 4.2, 6])
+def test_the_last_ten_stand_still_and_only_the_one_that_is_over_turns_a_few_flaps(lead: float) -> None:
+    film = show.roll_film(MIDNIGHT, 2027, lead)
+    told = orders(film)
+    for left in range(12, 0, -1):
+        shown = [shot.grid for shot in film.reel if shot.at <= MIDNIGHT - left][-1]
+        numbers = bottom(shown).replace("!", "").split()
+        assert numbers == [str(n) for n in range(min(left, 10), 0, -1)], left  # the first number is the count
+    for (row, _), orders_of_cell in told.items():
+        if row == 5:
+            (stands, digit), (over, mark) = orders_of_cell
+            assert stands <= MIDNIGHT - 14 and mark == CHAR_TO_CODE["!"] and 1 <= mark - digit <= 10
+            assert round(MIDNIGHT - over - show.REVEAL_S, 3) in range(0, 10)
+    last = film.reel[-2].grid
+    assert all(full([row]) for row in last[:5]) and bottom(last) == "!! ! ! ! ! ! ! ! ! 1"
+    gaps = [b.at - a.at for a, b in zip(film.reel, film.reel[1:])]
+    assert min(gaps) >= 0.5 and len(film.reel) < 70
 
 
 def test_midnight_is_a_few_flaps_away_from_the_last_picture_of_the_roll() -> None:
     film = show.roll_film(MIDNIGHT, 2027, ROLL_LEAD)
     before, after = film.reel[-2].grid, film.reel[-1].grid
-    assert film.reel[-1].at == MIDNIGHT - show.REVEAL_S and after == show.midnight(2027)
-    turns = [(new - old) % 71 for r in range(5) for old, new in zip(before[r][:21], after[r][:21])]
-    assert max(turns) <= 6
+    assert film.reel[-1].at == MIDNIGHT - show.REVEAL_S and after == show.midnight(2027, wish=False)
+    turns = [(new - old) % 71 for r in range(6) for old, new in zip(before[r], after[r])]
+    assert max(turns) <= 10
     gold = [(r, c) for r in range(5) for c in range(22) if after[r][c] == COLOR_CODES["yellow"]]
     assert gold and all(before[r][c] in (63, 64) for r, c in gold)
-    assert [CODE_TO_CHAR.get(after[r][21]) for r in (1, 2, 3)] == ["E", "S", "T"]
+    assert bottom(after) == "!! ! ! ! ! ! ! ! ! !"
+    wish = show.midnight_film(MIDNIGHT, 2027)
+    assert wish.grid == after and words(wish.reel[0].grid) == "HAPPY NEW YEAR"
 
 
 # ---------------------------------------------------------------------------
@@ -216,12 +245,12 @@ def test_the_evening_with_everything_that_moves(night: Any) -> None:
         roll = house.grids(MIDNIGHT - show.ROLL_S, MIDNIGHT + 10)
         assert words(roll[0][1]) == "THE LAST MINUTE OF 2026"
         assert [round(m - MIDNIGHT, 3) for m, _ in roll] == sorted(
-            [-78, -61.5, *(-n - ROLL_LEAD for n in range(60, 0, -1)), -0.4, 0])
-        assert roll[-1][1] == roll[-2][1] == show.midnight(2027)
+            [-78, -61.5, *(-s for s in range(63, 10, -1)), *(-s - 0.4 for s in range(9, -1, -1)), 0, 4])
+        assert roll[-2][1] == roll[-3][1] == show.midnight(2027, wish=False) and roll[-1][1] == show.midnight(2027)
         party = house.grids(MIDNIGHT + 10, MIDNIGHT + 290)
         assert party[0][0] == MIDNIGHT + MIDNIGHT_GAP_S and len(party) == 14
         assert all(a[1] != b[1] for a, b in zip(party, party[1:]))
-        assert all("HAPPY" in words(g) for _, g in house.grids(MIDNIGHT, END))
+        assert all("HAPPY" in words(g) for _, g in house.grids(MIDNIGHT + 1, END))
         assert not [text for _, text in house.written(at("21:03:10")) if "WEATHER" in text]
         after = house.written(END)
         assert after[0][0] <= END + 15 and "12:30 AM" in after[0][1] and "HAPPY" not in str(after)
@@ -241,10 +270,9 @@ def test_a_restart_in_the_last_minute_rolls_on_where_it_is(night: Any) -> None:
         house.countdown()
         await house.until(at("00:01"))
         roll = house.grids(at("23:59:31"), MIDNIGHT + 5)
-        assert roll[0][0] == at("23:59:31") and roll[0][1] == show.rolling(26, 2027, ROLL_LEAD)
+        assert roll[0][0] == at("23:59:31") and roll[0][1] == show.rolling(29, 2027, ROLL_LEAD)
         assert roll[-1][1] == show.midnight(2027)
-        numbers = [m for m, g in roll if 0 < m - at("23:59:31") and m < MIDNIGHT - 1]
-        assert {round(MIDNIGHT - m - ROLL_LEAD) for m in numbers} >= set(range(1, 26))
+        assert {round(MIDNIGHT - m, 1) for m, _ in roll} >= {*range(11, 29), *(s + 0.4 for s in range(10))}
         assert not [text for _, text in house.written(at("23:59:31")) if "COUNTDOWN" in text]
 
     asyncio.run(story())
@@ -260,8 +288,8 @@ def test_a_lost_push_of_the_roll_costs_only_the_first_numbers(night: Any) -> Non
         app.fire_event = fire
         await house.until(at("00:00:05"))
         roll = house.grids(at("23:58:42"), MIDNIGHT)
-        assert roll[0] == (MIDNIGHT - 61.5, show.rolling(59, 2027, ROLL_LEAD)) and roll[-1][1] == show.midnight(2027)
-        assert len(roll) == 1 + 58 + 1
+        assert roll[0] == (MIDNIGHT - 61.5, show.rolling(62, 2027, ROLL_LEAD))
+        assert roll[-1][1] == show.midnight(2027, wish=False) and len(roll) == 1 + 51 + 10
 
     asyncio.run(story())
 
@@ -275,12 +303,12 @@ def test_a_picture_that_is_lost_or_hangs_costs_only_itself(night: Any) -> None:
         await house.until(at("23:59:24"))
         house.hangs = False
         await house.until(at("23:59:25"))
-        assert house.writes[-1][1] == show.rolling(32, 2027, ROLL_LEAD)
+        assert house.writes[-1][1] == show.rolling(35, 2027, ROLL_LEAD)
         house.away = "Cannot connect to host"
         await house.until(at("23:59:58"))
         house.away = ""
         await house.until(at("00:00:01"))
-        assert house.writes[-1][1] == show.midnight(2027)
+        assert house.writes[-1][1] == show.midnight(2027, wish=False)
 
     asyncio.run(story())
 
@@ -332,7 +360,7 @@ def test_a_rehearsal_rolls_with_the_wishes_of_the_request(night: Any) -> None:
         assert app._rehearsal.roll and not app._rehearsal.show
         await house.until(at("20:04"))
         rolls = [round(at("20:02") - m, 3) for m, g in house.grids(at("20:00:30"), at("20:02")) if "COUNTDOWN" not in words(g)]
-        assert rolls[1:] == sorted([61.5, *(float(n + 4) for n in range(60, 0, -1)), 0.4], reverse=True)
+        assert rolls[1:] == sorted([61.5, *(float(s) for s in range(64, 10, -1)), *(s + 0.4 for s in range(10))], reverse=True)
         assert app._evening.roll_lead_s == ROLL_LEAD and app._rehearsal is None
         assert house.board.endswith("3 HOURS 57 MINUTES")
 
@@ -366,4 +394,4 @@ def test_at_any_second_a_start_shows_the_countdown() -> None:
             continue
         assert push is not None and all(shot.at > second for shot in push.reel), hms(second)
         assert full(push.grid) or any(word in words(push.grid) for word in ("COUNTDOWN", "LAST MINUTE", "HAPPY")) or \
-            MIDNIGHT - show.ROLL_S < second < MIDNIGHT, hms(second)
+            MIDNIGHT - show.ROLL_S < second < MIDNIGHT + show.WISH_S, hms(second)
