@@ -57,25 +57,24 @@ without a deploy; the change counts from the next step. With both off it is the 
 - From 5:00 on all flaps turn at once, so that the seconds are true.
 - After midnight a new scene comes every 20 seconds for five minutes, then every minute.
 
-`roll` replaces the steps of the last 90 seconds by four pictures. Three of them are sweeps:
+`roll` replaces the steps 60, 45, 30 and 10 by four pictures:
 
-- The board shows one picture in about 15 seconds. It answers yes to more, and its API then reports the newest one, but
-  the flaps do not follow. 1.39.0 and 1.39.1 sent a picture every second: the log was perfect, and the board stood
-  on 60 and then jumped (seen by the owner on 31 Dec 2026). So no two writes are less than 15 seconds apart any more.
-- But the board turns one picture as slowly as it is told. A sweep is the transition `column` with a step of 1000 ms:
-  22 columns in 22 seconds, without another write.
-- The first picture stands from 84 seconds on: THE LAST MINUTE, and the numbers from 60 down, each upright in its own
-  column. At 64, 42 and 20 seconds a sweep begins. Each second the next column turns: its number becomes color, and
-  two rows lower a number of the next sweep comes up. The first number that is left is the time that is left.
-- The last sweep draws the year in gold. HAPPY NEW YEAR is written at 00:00:00.
-- `roll_lead_s` is the time from a write to the first flap. The numbers are true when it fits the board.
-- A sweep that begins up to 5 seconds late is still a sweep; the count is late by as much. A restart in the last
-  minute shows the numbers of the next sweep and waits for it, or writes nothing when a sweep is less than 15 seconds
-  away. Do not change `roll` in the last 90 seconds.
-- `roll_sweeps: 1` is the way out should the board not take one sweep after the other: 90 and 60 seconds as before,
-  then the numbers from 21 down and the last sweep alone.
+- 60 and 45 in tall digits. Then, from 27 seconds on, GET READY above the line `10 9 8 7 6 5 4 3 2 1`.
+- At 9.5 seconds the last picture begins. It is one write with the transition `column` and a step of 500 ms, so the board
+  itself turns a column every half second. A number of the line goes each second, and the year comes in gold above it.
+  The first number that is left is the time that is left.
+- HAPPY NEW YEAR is written 15 seconds after that write, which is 3 seconds after midnight, and the next scene 17 seconds
+  later.
+- `roll_lead_s` is the time from a write to the first flap. The numbers are true when it fits the board. It can be set
+  with `set_automation_config`, like `show` and `roll`; the value is stored.
+- A last picture that begins up to 5 seconds late still turns slowly; the count is late by as much. A start less than 15
+  seconds before it writes nothing.
 
-The API tells only what the board was sent, not where its flaps are. How it looks can only be seen on the board.
+Why not a picture every second: the board shows one in about 15 seconds. It answers yes to more, and its API then
+reports the newest one, but the flaps do not follow. 1.39.0 and 1.39.1 did that: the log was perfect, and the board
+stood on 60 and then jumped (seen by the owner on 31 Dec 2026). So no two writes are less than 15 seconds apart any
+more. 1.39.2 swept 60 numbers off the board, two digits upright in each column. The board did it, but nobody could read
+it. Each picture has to make sense by itself.
 
 ### The board belongs to the event
 
@@ -94,11 +93,11 @@ A frame with `holds_until` holds the board until that time, whatever comes:
 
 ### Rehearsal
 
-`vb_auto_generate` with `generate_kwargs: {"rehearsal_s": 105}` plays the last stretch once with a midnight that many
+`vb_auto_generate` with `generate_kwargs: {"rehearsal_s": 85}` plays the last stretch once with a midnight that many
 seconds from now (clamped to 60–300 s): the last minute with the fuse, both midnight scenes for a minute, then the true
 countdown again (before `starts_at`: a free board). It runs only while the automation is on, so that nothing of a
-switched-off countdown holds the board. `show`, `roll`, `roll_lead_s` and `roll_sweeps` in the same request are tried in
-that rehearsal only. With `roll` use 105 or more seconds, or the first picture is missing. A second request while one runs is ignored. From 23:30 a rehearsal is refused.
+switched-off countdown holds the board. `show`, `roll` and `roll_lead_s` in the same request are tried in that rehearsal
+only. A second request while one runs is ignored. From 23:30 a rehearsal is refused.
 Switching off ends it. Any other preview request shows the countdown of now (or a 30-second preview frame when it is
 off or before `starts_at`). AppDaemon calls the request handler on its main thread; it hands the request to a worker
 thread with a 0-second timer, so all looks run on worker threads.
@@ -144,9 +143,8 @@ Preview for it, and its board status calls what the board shows "Other source", 
 | `midnight` | Yes | — | `YYYY-MM-DD HH:MM:SS`. The moment counted down to; its year is the year shown |
 | `ends_at` | Yes | — | `YYYY-MM-DD HH:MM:SS`. The hold ends and the app does nothing more |
 | `show` | No | `false` | Changing fireworks, transitions and scenes |
-| `roll` | No | `false` | The last minute is swept off the board, a number every second |
+| `roll` | No | `false` | The last ten numbers are wiped off the board, one a second |
 | `roll_lead_s` | No | `2.5` | Seconds from a write until the board begins to turn (0 to 10) |
-| `roll_sweeps` | No | `3` | Sweeps in the last minute: 3, or 1 for the last 20 seconds only |
 | `lead_s` | No | `5` | Seconds a step is written before it is true (0 to 10) |
 
 ### UI-editable config (stored in controller's `automation_config_path`)
@@ -155,7 +153,7 @@ Preview for it, and its board status calls what the board shows "Other source", 
 |-----|------|---------|-------------|
 | `enabled` | bool | `true` | Off gives the board back at once and stops the timer |
 | `show` | bool | from YAML | Changing fireworks and transitions |
-| `roll` | bool | from YAML | Last minute second by second |
+| `roll` | bool | from YAML | Last ten seconds one by one |
 
 ### YAML example
 

@@ -60,7 +60,7 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
         return {
             "enabled": {"type": "bool", "label": "Enabled", "default": True},
             "show": {"type": "bool", "label": "Changing fireworks and transitions", "default": True},
-            "roll": {"type": "bool", "label": "Last minute second by second", "default": True},
+            "roll": {"type": "bool", "label": "Last ten seconds one by one", "default": True},
         }
 
     def get_preview_frame(self) -> list[list[int]]:
@@ -93,11 +93,10 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
     def _moves(self) -> dict[str, Any]:
         """What of it moves: ``show``, ``roll`` and how it rolls, as they are set now."""
         moves: dict[str, Any] = {key: bool(self.args.get(key, False)) for key in ("show", "roll")}
-        for key, number, default in (("roll_lead_s", float, ROLL_LEAD_S), ("roll_sweeps", int, 3)):
-            try:
-                moves[key] = number(self.args.get(key, default))
-            except (TypeError, ValueError):
-                moves[key] = default  # a bad value is stored: it must not stop the others
+        try:
+            moves["roll_lead_s"] = float(self.args.get("roll_lead_s", ROLL_LEAD_S))
+        except (TypeError, ValueError):
+            moves["roll_lead_s"] = ROLL_LEAD_S  # a bad value is stored: it must not stop the others
         return moves
 
     def _plan_evening(self) -> Evening:
@@ -118,7 +117,7 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
 
     def on_config_updated(self, config: dict[str, Any]) -> None:
         super().on_config_updated(config)
-        if self._evening is not None and {"show", "roll", "roll_lead_s", "roll_sweeps"} & set(config):
+        if self._evening is not None and {"show", "roll", "roll_lead_s"} & set(config):
             try:
                 self._evening = self._plan_evening()
             except (ValueError, TypeError) as exc:
@@ -247,7 +246,7 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
         return self.get_preview_frame()
 
     def _rehearse(self, seconds: Any, wishes: dict) -> None:
-        """``show``, ``roll``, ``roll_lead_s`` and ``roll_sweeps`` in *wishes* are tried in this rehearsal only."""
+        """``show``, ``roll`` and ``roll_lead_s`` in *wishes* are tried in this rehearsal only."""
         evening, now = self._evening, time.time()
         if not self.args.get("enabled", False):
             # Switched off, nothing of it may hold the board.
@@ -266,11 +265,10 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
             count_s = REHEARSAL_S[0]
         moves = self._moves() | {key: str(wishes[key]).lower() in ("true", "1", "on", "yes") for key in ("show", "roll")
                                  if key in wishes}
-        for key, number in (("roll_lead_s", float), ("roll_sweeps", int)):
-            try:
-                moves[key] = number(wishes.get(key, moves[key]))
-            except (TypeError, ValueError):
-                pass
+        try:
+            moves["roll_lead_s"] = float(wishes.get("roll_lead_s", moves["roll_lead_s"]))
+        except (TypeError, ValueError):
+            pass
         midnight = now + count_s
         running = now >= evening.starts_at
         # Its frames hold the board as long as the real countdown would, or before that only until the rehearsal ends.
