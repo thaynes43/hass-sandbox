@@ -1,16 +1,15 @@
-"""The moving part of the New Year countdown: fireworks that change, transitions, and the rolling last minute.
+"""The moving part of the New Year countdown: fireworks that change, transitions, and the last minute.
 
 Pure Python, no AppDaemon. ``scenes.py`` has the pictures that stand still, this module the films: a picture and the
 ones that follow it, each at its own second. The controller plays them (``_shared/reel.py``).
 
 * Until five minutes before midnight each step has its own firework. Every minute it changes its shape and its
   colors. When a step of five minutes comes, the whole board turns to color and then opens on the new time.
-* The last minute rolls over the board: each second one number lands beside the one before, ten in a row, and what it
-  leaves behind turns to color. The colors draw the new year. The last ten stand in
-  a line at the bottom, and each second the first of them becomes an exclamation mark.
-* A flap only turns forward and a digit needs seconds to come round, so no place could count 60, 59, 58. Here every
-  number has a place of its own, and its flaps start ``lead_s`` before it is due.
-* At midnight red and orange turn to gold and the rest goes dark. That is a few flaps, so it is there at once.
+* The board shows one picture in about 15 seconds, however many it says yes to. So nothing can send it 60, 59, 58. But
+  one picture may take its time: the board turns it column by column, at the pace it is told. The last minute is three
+  such sweeps. A picture has a number in each column, and every second the next column turns: its number becomes
+  color, and below it a later number comes up. The first number that is left is the time that is left. The last sweep
+  draws the year in gold.
 """
 
 from __future__ import annotations
@@ -117,8 +116,8 @@ def countdown(left_s: int, art: Optional[int] = None) -> Grid:
 # The wipe of every five minutes
 # ---------------------------------------------------------------------------
 
-#: From the wipe to the new picture: the flaps have come round and the colors stand for a moment.
-WIPE_S = 9
+#: From the wipe to the new picture. The board would not take it sooner.
+WIPE_S = 16
 _STRIPES = ("ROYGBV", "WBVBW", "RWB", "YOROY", "BGYGB", "VRVW")
 
 
@@ -165,22 +164,44 @@ def count_film(left_s: int, write_at: float, until: float) -> Film:
 # The last minute
 # ---------------------------------------------------------------------------
 
-#: The roll is announced so long before midnight. The words have settled and can be read before the first number.
-ROLL_S = 78
-#: And once more, between two numbers, in case the first push got lost.
-ROLL_AGAIN_S = 61.5
-#: A number keeps its place so long after it has landed. Then its flaps turn to color.
-_STAYS_S = 1
-#: The last ten stand in a line by now. They start long before, because nothing else may turn beside them.
-_LINE_S = 17
-#: What is a few flaps away starts so long before its second: midnight, and each of the last ten.
-REVEAL_S = 0.4
-#: The gold year stands alone for so long, then the wish turns in.
-WISH_S = 4
-#: Behind the numbers. From green, blue or violet it is a few flaps to dark.
-_NIGHT_SKY = "GBV"
-#: The year in the colors. From red or orange it is a flap or two to gold.
-_YEAR_COLORS = "ROOR"
+#: The pictures of the last minute by the number of sweeps: the seconds left when the board begins to turn to it, and
+#: the picture. Each picture after the first is a sweep, 22 columns in 22 seconds, and the next begins when it is done.
+#: One sweep alone is the way out should the board not take them one after the other.
+ROLLS = {3: ((84, 0), (64, 1), (42, 2), (20, 3)), 1: ((44, 2), (20, 3))}
+#: Every second the next column. The board keeps that time by itself.
+_SWEEP = _look("column", 1000)
+#: The number in column 0 of the pictures 0, 1 and 2. A number stands upright in its column, in two rows of its own.
+_FIRST = (65, 43, 21)
+_TRAIL = "ROYGBV"
+
+
+def _numbers(part: int, year: int) -> Grid:
+    """Picture *part*: the numbers that are left, first to last, color where numbers were, dark where more will come.
+    The picture after the last number is the year in gold."""
+    if part == len(_FIRST):
+        return _tall(year, "YYYY")
+    grid = _board(["".join(_TRAIL[(col // 2 + row) % 6] for col in range(COLS)) if row < 2 * part else "." * COLS
+                   for row in range(ROWS)])
+    for col in range(COLS):
+        number = _FIRST[part] - col
+        if 1 <= number <= 60:
+            for row, char in enumerate(f"{number:2d}"):
+                grid[2 * part + row][col] = CHAR_TO_CODE[char] if char != " " else 0
+    if part == 0:
+        scenes._write(grid, 4, "THE LAST MINUTE", 0, COLS)
+        scenes._write(grid, 5, f"OF {year - 1}", 0, COLS)
+    return grid
+
+
+def roll_film(part: int, year: int, sweeps: int = 3, since_s: float = 0) -> Film:
+    """Picture *part* of the last minute, *since_s* after the board began with it: a sweep that runs already is joined
+    with the columns that are over, and stands still from there."""
+    if part == ROLLS[sweeps][0][1]:
+        return Film(_numbers(part, year), _look("column", 90))
+    if since_s <= 0:
+        return Film(_numbers(part, year), _SWEEP)
+    over = math.floor(since_s) + 1
+    return Film([new[:over] + old[over:] for new, old in zip(_numbers(part, year), _numbers(part - 1, year))])
 
 
 def _year_cells(year: int) -> dict[tuple[int, int], int]:
@@ -189,79 +210,17 @@ def _year_cells(year: int) -> dict[tuple[int, int], int]:
             for row, line in enumerate(scenes._DIGITS[digit]) for col, cell in enumerate(line) if cell == "X"}
 
 
-def _trail(year: int) -> Grid:
+def _tall(year: int, colors: str) -> Grid:
     digits = _year_cells(year)
-    return _board(["".join(_YEAR_COLORS[digits[row, col]] if (row, col) in digits else _NIGHT_SKY[(col + 2 * row) // 3 % 3]
-                           for col in range(COLS)) for row in range(ROWS - 1)] + ["." * COLS])
-
-
-def _place(number: int) -> tuple[int, int]:
-    """Where a number from 60 to 11 lands: its row and first column."""
-    row, nth = divmod(60 - number, 10)
-    return row, 1 + 2 * nth
-
-
-def _last_ten(grid: Grid, left: int) -> None:
-    """10 9 8 7 6 5 4 3 2 1 in the bottom row. Those that are over are exclamation marks, so the first number that is
-    left is the time that is left. From a digit it is at most ten flaps to the mark."""
-    text = " ".join(str(number) if number <= left else "!" * len(str(number)) for number in range(10, 0, -1))
-    scenes._write(grid, ROWS - 1, text, 0, COLS)
-
-
-def _announce(year: int) -> Grid:
-    rows = ["." * COLS for _ in range(ROWS)]
-    rows[1] = rows[4] = ("ROYGBV" * 4)[:COLS]
-    grid = _board(rows)
-    scenes._write(grid, 2, "THE LAST MINUTE", 0, COLS)
-    scenes._write(grid, 3, f"OF {year - 1}", 0, COLS)
-    return grid
-
-
-def rolling(left_s: float, year: int, lead_s: float) -> Grid:
-    """What the flaps turn to *left_s* before midnight: the numbers that are on their way or just landed, behind them
-    the colors, before them the dark (first the announcement, until the numbers come near), and below the last ten."""
-    grid = _announce(year) if left_s - lead_s > 58 else _board(["." * COLS for _ in range(ROWS)])
-    trail = _trail(year)
-    for number in range(60, 10, -1):
-        if number < left_s - lead_s:
-            break  # not yet
-        row, col = _place(number)
-        if number < left_s + _STAYS_S:
-            for offset, char in enumerate(str(number)):
-                grid[row][col + offset] = CHAR_TO_CODE[char]
-        else:
-            first, last = 0 if col == 1 else col, COLS if col == 19 else col + 2
-            grid[row][first:last] = trail[row][first:last]
-    if left_s <= _LINE_S:
-        _last_ten(grid, math.floor(left_s))
-    return grid
-
-
-def midnight(year: int, colors: str = "YYYY", wish: bool = True) -> Grid:
-    """The year in gold where the colors drew it. Below it HAPPY NEW YEAR, or first what the last ten have become."""
-    digits = _year_cells(year)
-    grid = _board(["".join(colors[digits[row, col]] if (row, col) in digits else "." for col in range(COLS))
+    return _board(["".join(colors[digits[row, col]] if (row, col) in digits else "." for col in range(COLS))
                    for row in range(ROWS - 1)] + ["." * COLS])
-    if wish:
-        scenes._write(grid, ROWS - 1, "HAPPY NEW YEAR", 0, COLS)
-    else:
-        _last_ten(grid, 0)
+
+
+def midnight(year: int, colors: str = "YYYY") -> Grid:
+    """The year as the sweep has drawn it, and HAPPY NEW YEAR below."""
+    grid = _tall(year, colors)
+    scenes._write(grid, ROWS - 1, "HAPPY NEW YEAR", 0, COLS)
     return grid
-
-
-def midnight_film(midnight_at: float, year: int) -> Film:
-    return Film(midnight(year, wish=False), None, (Shot(midnight_at + WISH_S, midnight(year), _look("edges-to-center", 100)),))
-
-
-def roll_film(midnight_at: float, year: int, lead_s: float) -> Film:
-    """The announcement, a number every second from 60 to 1, and midnight."""
-    starts = [number + lead_s for number in range(60, 10, -1)]  # a number starts, and another becomes color
-    after = [left for left in (starts[-1] - n for n in range(1, 11)) if left > 10 + REVEAL_S]  # the last ones become color
-    strikes = [left + REVEAL_S for left in range(9, 0, -1)]
-    rolls = [left for left in starts + after if left > strikes[0] + 0.5]
-    reel = [Shot(midnight_at - left, rolling(left if left >= 10 else math.floor(left), year, lead_s))
-            for left in rolls + strikes]
-    return Film(_announce(year), _look("edges-to-center", 100), (*reel, Shot(midnight_at - REVEAL_S, midnight(year, wish=False))))
 
 
 # ---------------------------------------------------------------------------

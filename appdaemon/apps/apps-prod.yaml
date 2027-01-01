@@ -668,11 +668,11 @@ new_year_countdown:
   ends_at: "2027-01-01 00:30:00"
   # Each step is written so many seconds before it is true, so the flaps have stopped by then (0 to 10).
   lead_s: 5
-  # Changing fireworks and transitions, and the last minute that rolls over the board. Off: the quiet countdown.
+  # Changing fireworks and transitions, and a last minute that sweeps over the board. Off: the quiet countdown.
   show: true
   roll: true
-  # The flaps of a rolling number start so many seconds before it is due.
-  roll_lead_s: 3
+  # The board begins to turn so many seconds after a write.
+  roll_lead_s: 2.5
 
 calendar_hot_tub_maintenance:
   module: calendar_from_schedule_app.calendar_schedule_app
