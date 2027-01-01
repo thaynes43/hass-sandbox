@@ -185,6 +185,8 @@ class Evening:
     def _film(self, step: Step) -> films.Film:
         if step.kind == "roll":
             return films.roll_film(self.midnight, self.year, self.roll_lead_s).at(step.write_at)
+        if self.roll and step.kind == "midnight":
+            return films.midnight_film(self.midnight, self.year)
         if self.show and step.kind == "count":
             return films.count_film(step.number, step.write_at, step.until)
         if self.show and step.kind in ("cheers", "afterglow"):
