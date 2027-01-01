@@ -12,6 +12,8 @@ import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
+from conftest import start_app
+
 # Mock hassapi before importing the app
 mock_hass = MagicMock()
 mock_hass.Hass = type("_MockHass", (), {"__init__": lambda self, *a, **kw: None})
@@ -57,7 +59,7 @@ def _make_app(extra_args: dict | None = None) -> PhotoFrameViewerApp:
     app.create_task = MagicMock()
     app.name = "photo_frame_viewer_wall_display"
 
-    app.initialize()
+    start_app(app)
     # Reset mocks after initialize so tests start clean
     app.call_service.reset_mock()
     app.set_state.reset_mock()
@@ -476,7 +478,7 @@ class TestRuntimeStatePersistence:
         app.create_task = MagicMock()
         app.name = "photo_frame_viewer_wall_display"
 
-        app.initialize()
+        start_app(app)
 
         assert app._interval == 42.0
         assert app.pause_auto_resume_s == 900.0

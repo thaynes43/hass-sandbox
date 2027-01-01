@@ -77,6 +77,7 @@ scripts. Which app feeds which card, and how to change a sensor or a command wit
   - `appdaemon/providers/photo_providers/` — Photo source provider plumbing (Immich; extensible for Google Photos, Apple Photos).
   - `appdaemon/providers/secrets.py` — Env-var secret resolution (`resolve_secret()`).
   - `appdaemon/providers/file_worker.py` — File calls from async code, off the event loop (`appdaemon-coding-guidelines.md`).
+  - `appdaemon/providers/late_start.py` — Start of an app that needs a file from `/media` first (`appdaemon-coding-guidelines.md`).
 - The entire `providers/` tree is deployed into the Docker image and copied to `/conf/apps/providers/` at runtime, importable under prod's `/conf/apps` sys.path.
 
 Do **not** put shared libraries inside `appdaemon/apps/`. Only actual AppDaemon app modules belong there.
@@ -265,6 +266,9 @@ async def _async_startup(self) -> None:
     self.listen_state(self._on_state_change, "input_select.my_picker")
     self.listen_event(self._on_command, "my_app_command")
 ```
+
+An app that needs a file or folder on `/media` before it can work uses `LateStart` instead of these
+two steps, see "No file calls in `initialize()`" in `appdaemon-coding-guidelines.md`.
 
 **Schedule the startup last, and never from a base class's `initialize()`
 that a subclass extends.** AppDaemon can fire the `run_in(..., 0)` callback,

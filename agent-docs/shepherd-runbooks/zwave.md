@@ -32,11 +32,13 @@ the board is not the cause:
   budget. On 2026-12-29 a ping ended a 15-minute jam within 60 ms. Only `ready`
   is a recovery. An accepted press, `unknown`, `unavailable` or `unresponsive`
   is not.
-- **What you do.** Wait for the pings: they are over 150 s after the jam began,
-  before any restart and any page. Do not send `start_repair`: it restarts the
-  board, which does not end a jam and costs one of three restarts. If the detail
-  says `Auto-repair is off, so no ping goes out`, escalate with the button it
-  names.
+- **What you do.** Wait for the pings. When the outage began with the jam, they
+  are over 150 s after that, before the checker restarts anything and before any
+  page. They delay neither. When auto-repair is switched on again during a jam, a
+  ping can go out seconds before the restart. Do not send `start_repair`: it
+  restarts the board, which does not end a jam and costs one of three restarts.
+  If the detail says `Auto-repair is off, so no ping goes out`, escalate with the
+  button it names.
 - **All pings without success** (`Pinged without success: …`): the ladder below
   applies. Say in the escalation which nodes were pinged. A person can still
   look for a device that sends without a pause in the driver log (haynes-ops

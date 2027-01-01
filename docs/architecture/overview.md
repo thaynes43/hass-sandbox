@@ -87,4 +87,4 @@ The [health check system](../features/health-checks.md) uses the event bus as a 
 
 ### Container separation
 
-HA and AppDaemon run in separate Kubernetes pods. They share a `/media` NFS mount for file exchange. AppDaemon cannot access `/config/www/` directly — it uses HA `shell_command` services for file operations in that directory. Because a shell command's result says little about whether the files actually landed, apps confirm the outcome by requesting the same `/local/...` URL the dashboard card will load, and only publish it once Home Assistant answers.
+HA and AppDaemon run in separate Kubernetes pods. They share a `/media` NFS mount for file exchange. When it does not answer while AppDaemon starts, only the apps that need a file there wait, and each starts by itself up to about a minute after it answers. AppDaemon cannot access `/config/www/` directly — it uses HA `shell_command` services for file operations in that directory. Because a shell command's result says little about whether the files actually landed, apps confirm the outcome by requesting the same `/local/...` URL the dashboard card will load, and only publish it once Home Assistant answers.

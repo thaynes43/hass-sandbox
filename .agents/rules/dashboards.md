@@ -127,10 +127,9 @@ ends have to wait for that before they say "done".
 ## 5) Traps between the two sides
 
 - **A new or renamed health checker breaks the panel's tests.** The panel knows the checkers from a fixed table
-  (`checker_rows.py`), and a test compares it with `apps-prod.yaml`. Panel CI skips its tests when only that file changes, so the next panel
-  pull request fails instead. Follow the AppDaemon rollout with a panel pull request at once: the row in the order of `apps-prod.yaml`, the
-  number of checkers in `tests/test_checker_rows.py`, a new kind of dependency in `_SIGNS`, and for a repair button `REPAIRS` in
-  `health_actions.py`.
+  (`checker_rows.py`), and a test compares it with `apps-prod.yaml`. Panel CI runs that test when the file changes. Add to the same pull
+  request: the row in the order of `apps-prod.yaml`, the number of checkers in `tests/test_checker_rows.py`, a new kind of dependency in
+  `_SIGNS`, and for a repair button `REPAIRS` in `health_actions.py`. The card has room for 24 checkers that are no dependency.
 - **More panel tests read files of the other side:** `apps-prod.yaml`, the checkers in `health_checks/checker_apps/`,
   `school_schedule_app.py`, `countdown_app.py`, most of `vestaboard_apps/`, `kitchen-timer-card.js`, and card YAML in
   `home-assistant/cards/unifi-connect/` and `wall-display/`. Panel CI tests a pull request only if it changes one of the paths in its `changes`
@@ -144,7 +143,8 @@ ends have to wait for that before they say "done".
 
 - **`panel` is not a required check on `main`.** GitHub lets you merge while Panel CI or Board CI is red. Look at them yourself.
 - **One side per pull request.** AppDaemon has the root `VERSION`, the panel is released by its commit. A feature on both sides is an AppDaemon
-  pull request, its rollout, then a panel pull request.
+  pull request, its rollout, then a panel pull request. The row of a new health checker is the exception (above): the panel shows it only when
+  the checker reports.
 - **An AppDaemon restart is visible on the walls.** The Vestaboard queue starts empty, and the overall health state reads `unknown` for 30 to
   35 minutes by design. A restart of Home Assistant starts every app anew as well, and the published sensors are gone until then.
 - **A panel rollout reloads both wall displays.** One of them rings the kitchen timers.

@@ -104,8 +104,10 @@ def test_every_reason_and_limit_of_the_ai_apps_is_known_here() -> None:
             assert ("tomorrow" in row["why"]) is (reason == "limit") and row["why"].endswith(".")
             assert ("still work" in row["why"]) is (reason in ("limit", "off"))
             assert row.get("head") == (ideas.DONE if reason == "limit" else None)
+    # The queue of the board has reasons as well, for its log only: they are none of an AI app.
     published = {
-        reason for source in APPS.rglob("*.py") for reason in re.findall(r'(?:AiFailed\(|reason=|"reason": )"(\w+)"', source.read_text())
+        reason for source in APPS.rglob("*.py") if source.name != "frame_queue.py"
+        for reason in re.findall(r'(?:AiFailed\(|reason=|"reason": )"(\w+)"', source.read_text())
     }
     assert published and published <= ideas._WHY.keys()
     apps = "".join(source.read_text() for source in AI.glob("*.py"))

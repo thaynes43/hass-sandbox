@@ -12,6 +12,8 @@ Displays rotating photos from a source directory on a Lovelace dashboard card wi
 6. Dashboard card reads the sensor for the current image URL with cache-busting.
 7. Dashboard-managed slide interval and auto-unpause settings persist across AppDaemon restarts via `state_dir/state.json`, alongside the displayed album title and the generation counter (`next_gen`).
 
+When `/media` does not answer at a restart of AppDaemon, the app logs one warning, waits, and starts by itself with the saved settings when it answers. The card keeps the photo it shows. A new interval or auto-unpause time set in between is saved afterwards. Of pause, next, previous and select, only the last of each is carried out, and only when it is younger than two minutes. A `state.json` that cannot be understood is kept as `state.json.damaged`.
+
 ### Staging verification
 
 **Invariant: a generation is never marked pending — and therefore never published — until Home Assistant is verifiably serving it.**

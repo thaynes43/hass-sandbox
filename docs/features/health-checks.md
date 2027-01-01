@@ -37,6 +37,7 @@ This architecture means adding a new health check is often just a YAML config ch
 | Internet | HTTPS reachability of Google, Cloudflare and Apple, which the cloud integrations depend on | `CloudChecker` |
 | Power | Battery charge and load of each UPS | `UpsChecker` |
 | AppDaemon itself | Heartbeat timestamp — the card detects staleness client-side | Controller heartbeat |
+| Waiting apps | Apps that have waited for the shared folder for 10 minutes, or that did not start at all | `AppStartChecker` |
 | The checkers themselves | Every configured checker has registered; a missing one is restarted, then reported as a red tile | Controller registration watchdog |
 
 ## How It Works
@@ -218,7 +219,7 @@ The budget is the point. This board is fragile — its predecessor was killed by
 
 Any ordinary message breaks that circle. So now, when the controller has been jammed for a minute, the checker pings a range extender: plugged into the wall, nothing connected to it, nothing switches. If the jam does not end within half a minute, it tries the next of three. In December the driver got out of most jams by itself within seconds, which is why it gets that minute first. There are at most six pings an hour, counted since AppDaemon last started, and a ping never counts as a restart.
 
-The restart and the page don't wait for the pings, and they don't need to. The last ping is over two and a half minutes after the jam began, and neither a restart nor a page comes before five. Our first two versions did make them wait, to be tidy, and both times a review found a hole: a radio that jams for ten seconds, recovers for a moment and jams again could put the page off, or have it called off while the trouble went on. So the pings now only add something. If none of them helps, everything else happens at the very second it would have happened without them. What did change is the alert's wording: it says in plain words that the controller cannot send, since when, and which extenders were pinged without success.
+The restart and the page don't wait for the pings, and they don't need to. When the trouble began with the jam, the last ping is over two and a half minutes later, and neither a restart nor a page comes before five. (Switch auto-repair back on in the middle of a jam, and a ping can go out seconds before the restart.) Our first two versions did make them wait, to be tidy, and both times a review found a hole: a radio that jams for ten seconds, recovers for a moment and jams again could put the page off, or have it called off while the trouble went on. So the pings now only add something. If none of them helps, everything else happens at the very second it would have happened without them. What did change is the alert's wording: it says in plain words that the controller cannot send, since when, and which extenders were pinged without success.
 
 **The health checks themselves** can fail too, and for a while that was the quietest failure of all. Each checker announces itself to the controller when it starts. On 3 October 2026, Home Assistant moved to another node, AppDaemon restarted every app, and the Z-Wave checker hit a start-up bug and died before it announced itself. Nothing paged. Its tile simply disappeared, and because the Z-Wave battery and cigar humidor checks depend on it, 36 of them turned grey with "dependency unavailable: zwave". That rule exists so one Z-Wave outage doesn't page once per battery, but it also meant a leak sensor's battery could have gone flat that night without anyone hearing about it. It stayed that way for a little over three hours, until Tom noticed the grey tiles himself.
 
@@ -355,6 +356,7 @@ The shared `check_utils` module provides reusable building blocks like `ping_che
 | Shade Batteries | `BatteryChecker` | PowerView shade battery levels; downgrades implausible drops to warning (disconnect-aware) so a gateway blip isn't a low-battery page | No |
 | Shade Gateway | `ShadeGatewayChecker` | Gateway RF-disconnect detection across all PowerView shades (implausible 0% flaps), gateway-wide episode tracking | Yes — PoE port 32 power-cycle |
 | Cloud | `CloudChecker` | HTTPS reachability of Google, Cloudflare and Apple — the internet connection the cloud integrations need | No |
+| App Start | `AppStartChecker` | Apps that have not finished starting after 10 minutes, mostly because `/media` does not answer (warning), or gave up (critical) | No — a waiting app starts by itself |
 | UPS | `UpsChecker` | Battery charge and load of each UPS; pages straight away, never debounced | No |
 | Z-Wave Batteries | `BatteryChecker` | Z-Wave device battery levels, leak sensors included; shown grey while Z-Wave itself is down | No |
 | Zigbee Batteries | `BatteryChecker` | Zigbee sensor battery levels; shown grey while Zigbee is down | No |

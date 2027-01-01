@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any, Dict
 from unittest.mock import AsyncMock, MagicMock, patch, call
 
+from conftest import start_app
+
 import pytest
 
 # ---------------------------------------------------------------------------
@@ -124,7 +126,7 @@ def _make_app(extra_args=None, tmpdir=None):
     app.name = "countdown_app"
 
     with patch("providers.secrets.resolve_arg_secret", side_effect=lambda cfg, key, **kw: cfg.get(key, kw.get("default", ""))):
-        app.initialize()
+        start_app(app)
 
     return app
 
@@ -135,14 +137,6 @@ def _make_app(extra_args=None, tmpdir=None):
 
 
 class TestLifecycle:
-    def test_initialize_creates_timers(self):
-        app = _make_app()
-        # run_in should be called once for startup callback
-        app.run_in.assert_called_once()
-        call_args = app.run_in.call_args
-        assert call_args[0][0] == app._on_startup
-        assert call_args[0][1] == 0
-
     def test_initialize_sets_countdowns_and_active_index(self):
         app = _make_app()
         assert isinstance(app._countdowns, list)

@@ -20,11 +20,14 @@ class AutomationConfigStore:
         self._config: dict[str, dict] = {}
 
     def load(self) -> dict[str, dict]:
-        """Read YAML config file. Returns empty dict if file doesn't exist."""
-        if self._path.exists():
+        """Read YAML config file. Returns empty dict if file doesn't exist.
+
+        Any other ``OSError`` goes up: the share does not answer, and nobody knows what is saved there.
+        """
+        try:
             with open(self._path, "r", encoding="utf-8") as f:
                 self._config = yaml.safe_load(f) or {}
-        else:
+        except FileNotFoundError:
             self._config = {}
         return self._config
 

@@ -70,6 +70,7 @@ def _load_app(now: datetime) -> ModuleType:
         "sys": SimpleNamespace(path=[]),
         "logging": SimpleNamespace(getLogger=Logger),
         # These imports support lifecycle and commands outside the publisher.
+        "providers.late_start": SimpleNamespace(LateStart=None, read_saved=None),
         "json": SimpleNamespace(),
         "os": SimpleNamespace(),
         "threading": SimpleNamespace(),

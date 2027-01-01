@@ -27,6 +27,7 @@ sys.path.append(str(Path(__file__).resolve().parents[3]))  # adds appdaemon/
 
 import hassapi as hass
 
+from providers.late_start import LateStart
 from providers.secrets import resolve_arg_secret
 from vestaboard_apps.vestaboard_configuration.frame_library import FrameLibrary, LibraryFrame
 
@@ -39,6 +40,12 @@ class VestaboardConfigurationApp(hass.Hass):
     COMMAND_EVENT = "vestaboard_configuration_command"
     CONTROLLER_STATUS_ENTITY = "sensor.vestaboard_controller_status"
     CONTROLLER_COMMAND_EVENT = "vestaboard_controller_command"
+
+    #: Commands that only change what is saved, here or by the controller.
+    LASTING = frozenset({
+        "save_frame", "update_frame", "delete_frame", "move_frame", "quick_save_art", "save_art_to_library",
+        "add_creator", "toggle_automation", "set_automation_config", "ai_keep_idea", "ai_forget_idea",
+    })
 
     def initialize(self) -> None:
         cfg = self.args or {}
@@ -59,18 +66,11 @@ class VestaboardConfigurationApp(hass.Hass):
         # Cached controller status attributes for merging into our published status
         self._controller_attrs: dict[str, Any] = {}
 
-        # Build and load the frame library
+        # The frame library
         self._frame_library = FrameLibrary(
             storage_path=self._frame_library_path,
             log_fn=self.log,
         )
-        self._frame_library.load()
-
-        # Seed Hello World if library is empty
-        self._seed_library()
-
-        # Kick off async provisioning
-        self.run_in(self._async_startup_wrapper, 0)
 
         self.log(
             "VestaboardConfigurationApp initialized — library_path=%r creators=%s",
@@ -78,20 +78,24 @@ class VestaboardConfigurationApp(hass.Hass):
             self._creators,
         )
 
+        # Listen for relay commands from the card
+        self._late = LateStart(self)
+        self.listen_event(self._late.holds(self._on_command, self.LASTING), self.COMMAND_EVENT)
+        self._late.when_read(self._load_library, startup=self._async_startup)
+
+    def _load_library(self) -> None:
+        self._frame_library.load()
+
+        # Seed Hello World if library is empty
+        self._seed_library()
+
     # ------------------------------------------------------------------
     # Async startup — provisioning
     # ------------------------------------------------------------------
 
-    def _async_startup_wrapper(self, kwargs: Any) -> None:
-        self.create_task(self._async_startup())
-
     async def _async_startup(self) -> None:
-        """Provision HA entities and register event listeners."""
+        """Provision HA entities and follow the controller."""
         await self._provision_entities()
-
-        # Listen for relay commands from the card
-        self.listen_event(self._on_command, self.COMMAND_EVENT)
-        self.log("Listening for %s events", self.COMMAND_EVENT)
 
         # Mirror controller status into our sensor
         self.listen_state(self._on_controller_status, self.CONTROLLER_STATUS_ENTITY, attribute="all")

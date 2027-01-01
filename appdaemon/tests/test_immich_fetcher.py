@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from conftest import closing_create_task
+from conftest import closing_create_task, start_app
 
 # ---------------------------------------------------------------------------
 # Mock hassapi before importing the app
@@ -136,7 +136,7 @@ class TestConfigLoading:
                 config_file=os.path.join(td, "nonexistent", "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
             assert len(app._config.filters) == 1
             assert app._config.filters[0].name == "Random"
             assert app._config.num_photos == 5
@@ -153,7 +153,7 @@ class TestConfigLoading:
             Path(cfg_path).write_text(json.dumps(saved_cfg.to_dict()))
 
             app = _make_app(config_file=cfg_path, output_dir=os.path.join(td, "photos"))
-            app.initialize()
+            start_app(app)
             assert len(app._config.filters) == 1
             assert app._config.filters[0].name == "Search"
             assert app._config.num_photos == 20
@@ -164,7 +164,7 @@ class TestConfigLoading:
             Path(cfg_path).write_text("NOT VALID JSON !!!")
 
             app = _make_app(config_file=cfg_path, output_dir=os.path.join(td, "photos"))
-            app.initialize()
+            start_app(app)
             assert app._config.filters[0].name == "Random"
 
     def test_falls_back_on_invalid_config(self):
@@ -173,7 +173,7 @@ class TestConfigLoading:
             Path(cfg_path).write_text(json.dumps({"filters": []}))
 
             app = _make_app(config_file=cfg_path, output_dir=os.path.join(td, "photos"))
-            app.initialize()
+            start_app(app)
             assert app._config.filters[0].name == "Random"
 
 
@@ -185,7 +185,7 @@ class TestConfigPersistence:
                 config_file=cfg_path,
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
             app._config = FetcherConfig(
                 filters=[
                     PhotoFilter(name="MyFilter", selection="all_photos"),
@@ -212,7 +212,7 @@ class TestInitialize:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
 
             event_names = [c.args[1] for c in app.listen_event.call_args_list]
             assert "immich_fetcher_command" in event_names
@@ -223,18 +223,9 @@ class TestInitialize:
             cfg_dir = os.path.join(td, "deep", "config")
             cfg_file = os.path.join(cfg_dir, "config.json")
             app = _make_app(output_dir=out_dir, config_file=cfg_file)
-            app.initialize()
+            start_app(app)
             assert os.path.isdir(out_dir)
             assert os.path.isdir(cfg_dir)
-
-    def test_schedules_startup(self):
-        with tempfile.TemporaryDirectory() as td:
-            app = _make_app(
-                config_file=os.path.join(td, "config.json"),
-                output_dir=os.path.join(td, "photos"),
-            )
-            app.initialize()
-            assert app.run_in.call_count >= 1
 
     def test_initialize_supports_env_backed_urls(self):
         with tempfile.TemporaryDirectory() as td:
@@ -257,7 +248,7 @@ class TestInitialize:
                     "IMMICH_API_KEY": "test-key",
                 }[name],
             ):
-                app.initialize()
+                start_app(app)
 
             assert getattr(app._provider, "_base_url", None) == "https://immich.example.com"
 
@@ -285,7 +276,7 @@ class TestCacheRefresh:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.refresh_metadata = AsyncMock(return_value=metadata)
             await app._refresh_caches()
@@ -313,7 +304,7 @@ class TestSensorPublish:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
             app._status = "idle"
             app._last_fetch = "2025-01-01T00:00:00Z"
             app._last_fetch_count = 10
@@ -346,7 +337,7 @@ class TestFetchLogic:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=out_dir,
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.fetch_photo_ids = AsyncMock(
                 return_value=["asset-1", "asset-2", "asset-3"]
@@ -385,7 +376,7 @@ class TestFetchLogic:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.fetch_photo_ids = AsyncMock(
                 return_value=["asset-1"]
@@ -413,7 +404,7 @@ class TestFetchLogic:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=out_dir,
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.fetch_photo_ids = AsyncMock(
                 return_value=["new-asset"]
@@ -435,7 +426,7 @@ class TestFetchLogic:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=out_dir,
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.fetch_photo_ids = AsyncMock(return_value=[])
             await app._do_fetch()
@@ -453,7 +444,7 @@ class TestFetchLogic:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=out_dir,
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.fetch_photo_ids = AsyncMock(
                 side_effect=Exception("Network error")
@@ -473,7 +464,7 @@ class TestFetchLogic:
                 output_dir=out_dir,
                 extra_args={"num_photos": 5},
             )
-            app.initialize()
+            start_app(app)
 
             pool_ids = [f"asset-{i}" for i in range(50)]
             app._provider.fetch_photo_ids = AsyncMock(return_value=pool_ids)
@@ -494,7 +485,7 @@ class TestFetchLogic:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=out_dir,
             )
-            app.initialize()
+            start_app(app)
             app._status = "fetching"  # simulate already fetching
 
             app._provider.fetch_photo_ids = AsyncMock(return_value=["a1"])
@@ -523,7 +514,7 @@ class TestAlbumSelection:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.fetch_photo_ids = AsyncMock(
                 return_value=["a1", "a2"]
@@ -547,7 +538,7 @@ class TestAlbumSelection:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.fetch_photo_ids = AsyncMock(return_value=[])
             await app._do_fetch()
@@ -566,7 +557,7 @@ class TestConfigUpdateEvent:
         with tempfile.TemporaryDirectory() as td:
             app = _make_app(config_file=os.path.join(td, "config.json"),
                             output_dir=os.path.join(td, "photos"))
-            app.initialize()
+            start_app(app)
             app._people_available = ["Jackson Haynes"]
             app._handle_update_config({
                 "request_id": "save-birthday",
@@ -597,7 +588,7 @@ class TestConfigUpdateEvent:
         with tempfile.TemporaryDirectory() as td:
             app = _make_app(config_file=os.path.join(td, "config.json"),
                             output_dir=os.path.join(td, "photos"))
-            app.initialize()
+            start_app(app)
             original = app._config
             app._persist_config()
             original_file = Path(app._config_file).read_bytes()
@@ -613,7 +604,7 @@ class TestConfigUpdateEvent:
         with tempfile.TemporaryDirectory() as td:
             app = _make_app(config_file=os.path.join(td, "config.json"),
                             output_dir=os.path.join(td, "photos"))
-            app.initialize()
+            start_app(app)
             app._persist_config()
             original = app._config
             original_file = Path(app._config_file).read_bytes()
@@ -638,7 +629,7 @@ class TestConfigUpdateEvent:
         with tempfile.TemporaryDirectory() as td:
             app = _make_app(config_file=os.path.join(td, "config.json"),
                             output_dir=os.path.join(td, "photos"))
-            app.initialize()
+            start_app(app)
             original = app._config
             app._on_command("immich_fetcher_command", {"command": "update_config", "payload": payload}, {})
             assert app._config is original
@@ -654,7 +645,7 @@ class TestConfigUpdateEvent:
         with tempfile.TemporaryDirectory() as td:
             app = _make_app(config_file=os.path.join(td, "config.json"),
                             output_dir=os.path.join(td, "photos"))
-            app.initialize()
+            start_app(app)
             app._people_available = metadata.get("people", [])
             app._albums_available = metadata.get("albums", [])
             original = app._config
@@ -673,7 +664,7 @@ class TestConfigUpdateEvent:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
             app.set_state.reset_mock()
 
             new_config_data = {
@@ -704,7 +695,7 @@ class TestConfigUpdateEvent:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
             original_filters = app._config.filters[:]
 
             # Empty filters is invalid
@@ -719,7 +710,7 @@ class TestConfigUpdateEvent:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
 
             # Simulate that _schedule_fetch ran (as it would in _async_startup)
             app._fetch_handle = MagicMock()
@@ -751,7 +742,7 @@ class TestRefreshNow:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
             app.create_task.reset_mock()
 
             app._on_command(
@@ -1060,7 +1051,7 @@ class TestSyncFilter:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.fetch_photo_ids = AsyncMock(
                 return_value=["asset-1"]
@@ -1090,7 +1081,7 @@ class TestSyncFilter:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.fetch_photo_ids = AsyncMock(
                 return_value=["asset-1"]
@@ -1115,7 +1106,7 @@ class TestSyncFilter:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
             app.create_task.reset_mock()
 
             app._on_command(
@@ -1145,7 +1136,7 @@ class TestSyncFilter:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
             app.create_task.reset_mock()
 
             app._on_command(
@@ -1175,7 +1166,7 @@ class TestSyncFilter:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
             app.create_task.reset_mock()
 
             app._on_command(
@@ -1207,7 +1198,7 @@ class TestSyncFilter:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
             app._active_filter_index = 2
 
             new_config_data = {
@@ -1239,7 +1230,7 @@ class TestSyncFilter:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
             app._active_filter_index = 2
 
             new_config_data = {
@@ -1267,7 +1258,7 @@ class TestSyncFilter:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
 
             new_config_data = {
                 "filters": [
@@ -1294,7 +1285,7 @@ class TestSyncFilter:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
             app.run_in.reset_mock()
 
             new_config_data = {
@@ -1333,7 +1324,7 @@ class TestEmptyFilterTracking:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.fetch_photo_ids = AsyncMock(return_value=[])
 
@@ -1363,7 +1354,7 @@ class TestEmptyFilterTracking:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
 
             # First call (Empty) returns nothing, second call (B) returns a photo
             app._provider.fetch_photo_ids = AsyncMock(
@@ -1396,7 +1387,7 @@ class TestEmptyFilterTracking:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
             app._empty_filter_names = {"A"}
 
             app._provider.fetch_photo_ids = AsyncMock(
@@ -1419,7 +1410,7 @@ class TestEmptyFilterTracking:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=out_dir,
             )
-            app.initialize()
+            start_app(app)
 
             app._provider.fetch_photo_ids = AsyncMock(
                 side_effect=Exception("Network error")
@@ -1446,7 +1437,7 @@ class TestEmptyFilterTracking:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
             app._empty_filter_names = {"Broken"}
 
             app.set_state.reset_mock()
@@ -1473,7 +1464,7 @@ class TestPausedFilters:
             output_dir=out_dir,
             extra_args={"default_filters": filters},
         )
-        app.initialize()
+        start_app(app)
         app._provider.fetch_photo_ids = AsyncMock(return_value=["asset-1"])
         app._provider.download_photo = AsyncMock(return_value=b"JPEG")
         return app
@@ -1560,7 +1551,7 @@ class TestPausedFilters:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
 
             app.set_state.reset_mock()
             app._publish_sensor()
@@ -1682,7 +1673,7 @@ class TestPausedFilters:
                     ]
                 },
             )
-            app.initialize()
+            start_app(app)
 
             app._handle_update_config({
                 "filters": [
@@ -1720,7 +1711,7 @@ class TestProvisionRelay:
                     "ha_token_env": "TOKEN",
                 },
             )
-            app.initialize()
+            start_app(app)
 
             mock_prov = MagicMock()
             mock_prov.ensure_script = AsyncMock(return_value=False)
@@ -1754,7 +1745,7 @@ class TestProvisionRelay:
                 output_dir=os.path.join(td, "photos"),
                 extra_args={"ha_url": "", "ha_token_env": ""},  # override base_args to skip provisioning
             )
-            app.initialize()
+            start_app(app)
 
             with patch(
                 "providers.ha_provisioner.HAProvisioner",
@@ -1779,7 +1770,7 @@ class TestProvisionRelay:
                     "ha_token_env": "TOKEN",
                 },
             )
-            app.initialize()
+            start_app(app)
 
             mock_prov = MagicMock()
             mock_prov.ensure_script = AsyncMock(side_effect=RuntimeError("connection refused"))
@@ -1809,7 +1800,7 @@ class TestOnCommandRouting:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
 
             new_cfg = {
                 "filters": [
@@ -1841,7 +1832,7 @@ class TestOnCommandEdgeCases:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
             app.log.reset_mock()
 
             app._on_command(
@@ -1863,7 +1854,7 @@ class TestOnCommandEdgeCases:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
             app.log.reset_mock()
 
             app._on_command(
@@ -1886,7 +1877,7 @@ class TestOnCommandEdgeCases:
                 config_file=os.path.join(td, "config.json"),
                 output_dir=os.path.join(td, "photos"),
             )
-            app.initialize()
+            start_app(app)
             app.log.reset_mock()
 
             app._on_command(
@@ -1937,7 +1928,7 @@ class TestFilterIndexRecovery:
             "active_filter_index": 2,
             "last_fetch_filter": "Hampton Beach",
         })
-        app.initialize()
+        start_app(app)
         assert app._displaying_filter_index == 2
         assert app._active_filter_index == 3  # next after recovered
         assert app._last_fetch_filter == "Hampton Beach"
@@ -1947,7 +1938,7 @@ class TestFilterIndexRecovery:
             "active_filter_index": 3,  # Robot (last)
             "last_fetch_filter": "Robot",
         })
-        app.initialize()
+        start_app(app)
         assert app._displaying_filter_index == 3
         assert app._active_filter_index == 0  # wraps to first
 
@@ -1955,20 +1946,20 @@ class TestFilterIndexRecovery:
         app = self._make_multi_filter_app(sensor_attrs={
             "active_filter_index": 99,  # way out of range
         })
-        app.initialize()
+        start_app(app)
         assert app._displaying_filter_index == 0
         assert app._active_filter_index == 0
 
     def test_sensor_unavailable_no_crash(self):
         app = self._make_multi_filter_app(sensor_attrs=None)
         # get_state returns None by default
-        app.initialize()
+        start_app(app)
         assert app._displaying_filter_index == 0
         assert app._active_filter_index == 0
 
     def test_sensor_missing_attributes_recovers_index_zero(self):
         """Empty attrs → active_filter_index defaults to 0, which is valid."""
         app = self._make_multi_filter_app(sensor_attrs={})
-        app.initialize()
+        start_app(app)
         assert app._displaying_filter_index == 0
         assert app._active_filter_index == 1  # next after recovered 0

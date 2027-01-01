@@ -12,6 +12,8 @@ Reads a generic YAML maintenance schedule and populates a Home Assistant local c
 6. Persist sync state (file hash, horizon date, event UIDs) to JSON for change detection
 7. Re-sync periodically (default every 6 hours); skip when file hash and horizon are unchanged
 
+When `/media` does not answer at a restart of AppDaemon, the app logs one warning and waits. It starts by itself when it answers. Only a schedule file that is really not there ends the start.
+
 ## Layout
 
 ```
@@ -28,6 +30,7 @@ calendar_from_schedule_app/
 - `providers.ha_provisioner.ha_rest_client` — REST API calls to fetch existing calendar events with UIDs
 - `providers.secrets` — `resolve_secret()` for HA token resolution
 - `providers.file_worker.FileWorker` — reads the schedule and keeps the sync state off AppDaemon's event loop, with a time limit
+- `providers.late_start.LateStart` — looks for the schedule without holding up the other apps
 
 ## Self-provisioned entities
 

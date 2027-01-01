@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from conftest import start_app
+
 
 # Mock hassapi before importing viewer (tests run without AppDaemon)
 class _MockHass:
@@ -49,7 +51,7 @@ def _make_viewer(tmp_media_root: Path) -> DetectionSummaryViewer:
         "media_fs_root": str(tmp_media_root),
         "notification_action_prefix": "GARAGE_DS_VIEW",
     }
-    app.initialize()
+    start_app(app)
     return app
 
 

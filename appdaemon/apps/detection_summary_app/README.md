@@ -154,6 +154,10 @@ whole burst (haynes-ops#3450: an Assist-sized probe took 37 s behind a burst of
   request at a time, so the same work took the same time when the queue lived
   inside Ollama.
 
+### When `/media` does not answer at a restart
+
+The app logs one warning, waits, and starts by itself when `/media` answers. **A motion in that time is not made up for:** the camera would show what is there now, not what moved. There is no summary and no notification for it. The next motion after the start works as usual.
+
 ## Events
 
 | Event | Payload |

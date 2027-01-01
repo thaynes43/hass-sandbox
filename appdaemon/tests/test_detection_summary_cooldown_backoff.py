@@ -206,6 +206,7 @@ class TestComputeBackoffCooldownIntegration:
         ad = MagicMock()
         config = MagicMock()
         app = DetectionSummary(ad, config)
+        app.name = "detection_summary"
         app.args = args
         app.log = MagicMock()
         app.listen_state = MagicMock()

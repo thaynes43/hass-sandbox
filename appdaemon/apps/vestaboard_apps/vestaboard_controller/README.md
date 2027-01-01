@@ -276,6 +276,15 @@ The status sensor says in `displayed_write` whether the displayed frame really h
 nothing. `last_write_ok` tells how the last write ended, whatever was written. The sensor is published anew when one of
 the two changes, and not with each try. Neither the reason nor the address of the board is in it.
 
+### When `/media` does not answer at a restart
+
+The controller logs one warning, waits, and starts by itself with the saved automation settings when `/media` answers. Until then no automation is registered and nothing goes to the board. Commands that arrive in between:
+
+- those that only change settings (register, activate, configure an automation, keep or drop an AI idea) are all carried out afterwards, in their order;
+- those that put something on the board or ask the AI: only the last one of each automation, and only when it is younger than two minutes. A frame with `retry_until` (a step of the New Year countdown) is not shown after that time either: its automation registers again when the controller is ready, and pushes what is true then.
+
+The two AI apps wait for their own saved ideas and register after that. If the controller runs before they do, the AI desk rejects a request for them at once, as it does for an app that is not there.
+
 ## Architecture
 
 ### Card → Controller

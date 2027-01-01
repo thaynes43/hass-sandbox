@@ -151,6 +151,7 @@ class CalendarClockApp(hass.Hass, VestaboardAutomation):
         self.deregister_from_controller()
 
     def _start_timer(self) -> None:
+        self._stop_timer()  # the settings come again whenever the controller starts
         cfg = self.args or {}
         interval_min = int(cfg.get("update_interval_minutes",
                                     self.DEFAULT_UI_CONFIG["update_interval_minutes"]))
@@ -194,14 +195,12 @@ class CalendarClockApp(hass.Hass, VestaboardAutomation):
         super().on_config_updated(config)
         if "enabled" in config:
             if config["enabled"]:
-                self._stop_timer()
                 self._start_timer()
                 self.create_task(self._generate_and_push())
             else:
                 self._stop_timer()
         elif "update_interval_minutes" in config:
             if self.args.get("enabled", False):
-                self._stop_timer()
                 self._start_timer()
                 self.log(
                     f"Update interval changed to {config['update_interval_minutes']} min",

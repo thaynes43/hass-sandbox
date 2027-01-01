@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 import pytest
+from conftest import start_app
 from test_vestaboard_controller_app import _make_app
 from test_vestaboard_stays_true import Moment
 from test_vestaboard_write_again import Wall
@@ -126,7 +127,7 @@ class Night(Wall):
         """AppDaemon starts anew: a new controller with an empty queue, and every app of before is gone."""
         self.timers, self.listeners, self.apps = [], [], {}
         self.app = app = _make_app()
-        app.initialize()
+        start_app(app)
         app.create_task = asyncio.ensure_future
         app.log = lambda text, level="INFO": self.lines.append((level, text))
         app._read_board_state = _nothing

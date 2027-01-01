@@ -12,6 +12,8 @@ import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from conftest import start_app
+
 # Mock hassapi before importing the app
 mock_hass = MagicMock()
 mock_hass.Hass = type("_MockHass", (), {"__init__": lambda self, *a, **kw: None})
@@ -64,7 +66,7 @@ def _run(coro):
 class TestProvisionRelayScript:
     def test_provision_creates_relay_script(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         mock_prov = MagicMock()
         mock_prov.ensure_script = AsyncMock(return_value=True)
@@ -88,7 +90,7 @@ class TestProvisionRelayScript:
 
     def test_provision_relay_script_logs_created(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         mock_prov = MagicMock()
         mock_prov.ensure_script = AsyncMock(return_value=True)
@@ -103,7 +105,7 @@ class TestProvisionRelayScript:
 
     def test_provision_relay_script_logs_existing(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         mock_prov = MagicMock()
         mock_prov.ensure_script = AsyncMock(return_value=False)
@@ -119,7 +121,7 @@ class TestProvisionRelayScript:
 class TestProvisionPickerHelper:
     def test_provision_creates_input_select(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         mock_prov = MagicMock()
         mock_prov.ensure_script = AsyncMock(return_value=False)
@@ -138,7 +140,7 @@ class TestProvisionPickerHelper:
 
     def test_provision_input_select_logs_created(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         mock_prov = MagicMock()
         mock_prov.ensure_script = AsyncMock(return_value=False)
@@ -155,7 +157,7 @@ class TestProvisionPickerHelper:
 class TestProvisionWithoutCredentials:
     def test_skips_provisioning_when_no_ha_url(self):
         app = _make_app({"ha_url": "", "ha_token_env": "TOKEN"})
-        app.initialize()
+        start_app(app)
 
         with patch("providers.ha_provisioner.HAProvisioner") as MockClass:
             _run(app._provision_entities())
@@ -166,7 +168,7 @@ class TestProvisionWithoutCredentials:
 
     def test_skips_provisioning_when_no_ha_token(self):
         app = _make_app({"ha_url": "http://ha:8123", "ha_token_env": ""})
-        app.initialize()
+        start_app(app)
 
         with patch("providers.ha_provisioner.HAProvisioner") as MockClass:
             _run(app._provision_entities())
@@ -177,7 +179,7 @@ class TestProvisionWithoutCredentials:
         app = _make_app()
         app.args.pop("ha_url", None)
         app.args.pop("ha_token_env", None)
-        app.initialize()
+        start_app(app)
 
         with patch("providers.ha_provisioner.HAProvisioner") as MockClass:
             _run(app._provision_entities())
@@ -186,7 +188,7 @@ class TestProvisionWithoutCredentials:
 
     def test_supports_ha_url_env_for_provisioning(self):
         app = _make_app({"ha_url": "", "ha_url_env": "HA_URL"})
-        app.initialize()
+        start_app(app)
 
         mock_prov = MagicMock()
         mock_prov.ensure_script = AsyncMock(return_value=False)
@@ -207,7 +209,7 @@ class TestProvisionWithoutCredentials:
 class TestProvisionErrorHandling:
     def test_relay_script_failure_is_caught_and_logged(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         mock_prov = MagicMock()
         mock_prov.ensure_script = AsyncMock(
@@ -225,7 +227,7 @@ class TestProvisionErrorHandling:
 
     def test_helper_failure_is_caught_and_logged(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         mock_prov = MagicMock()
         mock_prov.ensure_script = AsyncMock(return_value=False)
@@ -245,7 +247,7 @@ class TestEntityPrefixDerivation:
     def test_derives_prefix_from_instance_name(self):
         app = _make_app()
         app.name = "photo_frame_viewer_bedroom"
-        app.initialize()
+        start_app(app)
 
         assert app._entity_prefix == "bedroom"
         assert app._sensor_entity_id == "sensor.bedroom_photo_frame_status"
@@ -256,7 +258,7 @@ class TestEntityPrefixDerivation:
     def test_explicit_entity_prefix_overrides_name(self):
         app = _make_app({"entity_prefix": "living_room"})
         app.name = "photo_frame_viewer_wall_display"
-        app.initialize()
+        start_app(app)
 
         assert app._entity_prefix == "living_room"
         assert app._sensor_entity_id == "sensor.living_room_photo_frame_status"
@@ -264,14 +266,14 @@ class TestEntityPrefixDerivation:
     def test_falls_back_to_wall_display_when_name_has_no_marker(self):
         app = _make_app()
         app.name = "some_other_app"
-        app.initialize()
+        start_app(app)
 
         assert app._entity_prefix == "wall_display"
 
     def test_relay_event_name_matches_prefix(self):
         app = _make_app()
         app.name = "photo_frame_viewer_wall_display"
-        app.initialize()
+        start_app(app)
 
         assert app._command_event == "wall_display_photo_frame_command"
 

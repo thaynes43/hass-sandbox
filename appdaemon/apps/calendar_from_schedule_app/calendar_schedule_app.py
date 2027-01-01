@@ -25,6 +25,7 @@ from calendar_from_schedule_app.event_generator import generate_events
 from calendar_from_schedule_app.schedule_parser import compute_file_hash, load_schedule
 from calendar_from_schedule_app.sync_state import load_sync_state, save_sync_state
 from providers.file_worker import FileWorker, StorageStuck
+from providers.late_start import LateStart
 from providers.secrets import resolve_arg_secret, resolve_secret
 
 logger = logging.getLogger(__name__)
@@ -53,20 +54,19 @@ class CalendarScheduleApp(hass.Hass):
         # Every file call below: on the event loop a dead share would stop every app.
         self._files = FileWorker()
 
-        self.run_in(self._deferred_start, 2)
+        self._late = LateStart(self)
+        self._late.when_read(self._find_schedule, startup=self._async_startup)
 
-    def _deferred_start(self, kwargs: dict) -> None:
-        self.create_task(self._async_startup())
+    def _find_schedule(self) -> None:
+        # Not ``os.path.exists``: it also says no when the share only does not answer.
+        try:
+            os.stat(self._schedule_path)
+            self._found = True
+        except FileNotFoundError:
+            self._found = False
 
     async def _async_startup(self) -> None:
-        # Verify schedule file exists
-        try:
-            found = await self._files.run(os.path.exists, self._schedule_path)
-        except StorageStuck as exc:
-            # The periodic sync has to start all the same. It finds out when the share is back.
-            self.log(f"Cannot look for {self._schedule_path}: {exc}", level="WARNING")
-            found = True
-        if not found:
+        if not self._found:
             self.log(
                 f"Schedule file not found: {self._schedule_path}. "
                 "Ensure the file is copied to the schedule directory.",

@@ -94,6 +94,8 @@ class House:
         self.without_pings = False
         #: What Home Assistant answers to a service call.
         self.answer: Any = {"success": True, "ad_status": "OK"}
+        #: A button press that never comes back, as when Home Assistant hangs.
+        self.presses_return = True
         self.on_free: Optional[Callable[[], None]] = None
         self.radio_ping = "ok"
         self.app: Any = None
@@ -165,6 +167,8 @@ class House:
         entity = data["entity_id"]
         if service == "button/press":
             self.presses.append((self.t, entity))
+            if not self.presses_return:
+                return asyncio.get_running_loop().create_future()
             if self.answer is not None:
                 self.set(entity, self.now.isoformat())
             if entity in self.frees:
@@ -669,6 +673,18 @@ class TestLimits:
                 (60, RUMPUS), (90, LAUNDRY), (120, GARAGE),
             ]
 
+    def test_a_press_that_never_returns_stops_no_later_ping(self):
+        """So nothing may wait for it."""
+        async def scenario(house):
+            house.presses_return = False
+            await house.start_app()
+            house.set(CONTROLLER, "jammed")
+            await house.run_until(4 * MINUTE)
+
+        assert play(scenario).pings == [
+            (60, RUMPUS), (90, LAUNDRY), (120, GARAGE),
+        ]
+
     def test_a_press_by_hand_counts(self):
         async def scenario(house):
             await house.start_app()
@@ -952,6 +968,20 @@ class TestRestarts:
         assert first == (60, RUMPUS)
         assert second[1] == LAUNDRY and 90 <= second[0] <= 92
         assert third[1] == GARAGE and 120 <= third[0] <= 124
+
+    def test_appdaemon_with_its_clock_set_back(self):
+        """The jam then seems to begin in two hours. The grace period does not."""
+        async def scenario(house):
+            await house.start_app()
+            house.set(CONTROLLER, "jammed")
+            await house.run_until(30)
+            house.clock_error = datetime.timedelta(hours=-2)
+            await house.start_app()
+            await house.run_until(4 * MINUTE)
+
+        assert play(scenario).pings == [
+            (90, RUMPUS), (120, LAUNDRY), (150, GARAGE),
+        ]
 
     def test_appdaemon_long_after_the_jam_began(self):
         """The jam is as old as Home Assistant says, so no second grace."""

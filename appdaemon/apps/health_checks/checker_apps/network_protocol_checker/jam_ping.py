@@ -28,12 +28,14 @@ It only adds, and must stay that way
 ------------------------------------
 The checker does not know about the pings.  They hold back no restart and no
 page, change none of its state and publish nothing: the next regular check
-finds the controller ``ready``, or it does not.  That is soon enough.  The
-pings are over 150 s after the jam began, and the second check that could
-find the jam comes after 180 s at the earliest, while a restart and a page
-both need 300 s from the first one.  Two earlier versions held the restart
-and the page back "until the pings are through".  Each had patterns of short
-jams in which a page came late, was resolved too early or never came.
+finds the controller ``ready``, or it does not.  That is soon enough when the
+outage began with the jam.  The pings are over 150 s after that, and the
+second check that could find the jam comes after 180 s at the earliest, while
+a restart and a page both need 300 s from the first one.  When auto-repair is
+switched on again during a jam, a ping can go out seconds before the restart.
+Two earlier versions held the restart and the page back "until the pings are
+through".  Each had patterns of short jams in which a page came late, was
+resolved too early or never came.
 
 A press that Home Assistant accepts proves nothing: it only schedules the
 ping.  The controller's own state is the only evidence, and only the healthy

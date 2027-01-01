@@ -24,6 +24,7 @@ from weakref import WeakValueDictionary
 
 from providers.ai_providers.multimodal_text_provider import ExternalDataGenError
 from providers.file_worker import FileWorker, StorageStuck
+from providers.late_start import LateStart
 
 from vestaboard_apps._shared.ai_spending import AiSpending, Bill
 from vestaboard_apps._shared.ai_store import AiStore, clean_idea, idea_id
@@ -131,7 +132,6 @@ class AiMaker(VestaboardAutomation):
         # ``self.args`` later, and nobody may raise a limit or change the model that way.
         self._settings = dict(self.args or {})
         self._files = FileWorker(self._FILE_S)
-        self._store = AiStore(self._settings.get("ai_state_path"), lambda text, level: self.log(text, level=level))
         self._spending = AiSpending(
             self._settings.get("ai_spending_path"), lambda text, level: self.log(text, level=level)
         )
@@ -140,6 +140,15 @@ class AiMaker(VestaboardAutomation):
         self._working: set[str] = set()
         self._stopped: set[str] = set()
         self._topics_at_work: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        # The controller sends its settings and requests only to an app that has registered. Until then the
+        # panel answers for it that there is no such app.
+        self._late = LateStart(self)
+        self._late.when_read(self._open_store, self._take_part)
+
+    def _open_store(self) -> None:
+        self._store = AiStore(self._settings.get("ai_state_path"), lambda text, level: self.log(text, level=level))
+
+    def _take_part(self, _: None) -> None:
         super().register_with_controller()
         self._event_handles.append(self.listen_event(self._on_ai_event, "vb_auto_ai"))
         self.run_daily(self._on_new_day, clock(0, 0, 5))

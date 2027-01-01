@@ -58,6 +58,7 @@ def _make_app(tmp_path: Path, *, write_bundle_json: bool = True) -> DetectionSum
     ad = MagicMock()
     config = MagicMock()
     app = DetectionSummary(ad, config)
+    app.name = "detection_summary"
     app.args = args
     app.log = MagicMock()
     app.listen_state = MagicMock()

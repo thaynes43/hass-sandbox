@@ -13,6 +13,8 @@ from unittest.mock import AsyncMock, MagicMock, patch, call
 
 import pytest
 
+from conftest import start_app
+
 # Mock hassapi before importing the app
 mock_hass = MagicMock()
 mock_hass.Hass = type("_MockHass", (), {"__init__": lambda self, *a, **kw: None})
@@ -83,7 +85,7 @@ def _run(coro):
 class TestInitialization:
     def test_initialize_sets_up_state(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         # Should register carousel timer and startup callbacks
         assert app.run_every.call_count >= 1  # carousel
@@ -93,7 +95,7 @@ class TestInitialization:
     def test_initialize_no_tick_loop(self):
         """After refactor, there should be no run_every for _tick."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         # run_every should only be called for carousel, not for _tick
         run_every_callbacks = [c[0][0] for c in app.run_every.call_args_list]
@@ -102,7 +104,7 @@ class TestInitialization:
 
     def test_initialize_creates_media_dirs(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         media_dir = app._media_dir
         assert os.path.isdir(os.path.join(media_dir, "staged"))
@@ -110,7 +112,7 @@ class TestInitialization:
 
     def test_initialize_publishes_initial_state(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         app.set_state.assert_called()
         call_args = app.set_state.call_args
@@ -124,7 +126,7 @@ class TestInitialization:
                 "bundle_keys": ["garage", "front_door"],
             }
         })
-        app.initialize()
+        start_app(app)
 
         # Should have extra listen_event for detection
         event_names = [
@@ -135,7 +137,7 @@ class TestInitialization:
     def test_initialize_schedules_startup_reconcile(self):
         """Startup reconcile should be scheduled via run_in."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         run_in_callbacks = [c[0][0] for c in app.run_in.call_args_list]
         assert app._startup_reconcile in run_in_callbacks
@@ -149,7 +151,7 @@ class TestInitialization:
             }.get(key, kwargs.get("default", "")),
         ):
             app = _make_app({"media_fs_root": "", "media_fs_root_env": "MEDIA_FS_ROOT", "ha_url": "", "ha_url_env": "HA_URL"})
-            app.initialize()
+            start_app(app)
 
         assert app._media_fs_root == "/tmp/dashboard-media"
         assert app._ha_url == "http://ha:8123"
@@ -159,7 +161,7 @@ class TestInitialization:
             "notification_text_target_chars": 42,
             "notification_text_truncate_suffix": "..",
         })
-        app.initialize()
+        start_app(app)
 
         assert app._notification_text_target_chars == 42
         assert app._notification_text_truncate_suffix == ".."
@@ -168,7 +170,7 @@ class TestInitialization:
 class TestNotificationTextFormatting:
     def test_preserves_short_text_without_padding(self):
         app = _make_app({"notification_text_target_chars": 10})
-        app.initialize()
+        start_app(app)
 
         assert app._format_notification_text("Hello") == "Hello"
 
@@ -177,7 +179,7 @@ class TestNotificationTextFormatting:
             "notification_text_target_chars": 10,
             "notification_text_truncate_suffix": "...",
         })
-        app.initialize()
+        start_app(app)
 
         assert app._format_notification_text("abcdefghijklm") == "abcdefg..."
 
@@ -186,13 +188,13 @@ class TestNotificationTextFormatting:
             "notification_text_target_chars": 2,
             "notification_text_truncate_suffix": "...",
         })
-        app.initialize()
+        start_app(app)
 
         assert app._format_notification_text("abcdef") == ".."
 
     def test_normalizes_whitespace_without_padding(self):
         app = _make_app({"notification_text_target_chars": 12})
-        app.initialize()
+        start_app(app)
 
         assert app._format_notification_text("Hello\n\n   world") == "Hello world"
 
@@ -200,7 +202,7 @@ class TestNotificationTextFormatting:
 class TestProvisioning:
     def test_provision_creates_relay_script(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         mock_prov = MagicMock()
         mock_prov.ensure_script = AsyncMock(return_value=True)
@@ -223,7 +225,7 @@ class TestProvisioning:
 
     def test_skips_provisioning_without_credentials(self):
         app = _make_app({"ha_url": "", "ha_token_env": ""})
-        app.initialize()
+        start_app(app)
 
         with patch("providers.ha_provisioner.HAProvisioner") as MockClass:
             _run(app._provision_entities())
@@ -232,7 +234,7 @@ class TestProvisioning:
 
     def test_provision_error_logged(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         mock_prov = MagicMock()
         mock_prov.ensure_script = AsyncMock(side_effect=Exception("Connection refused"))
@@ -247,7 +249,7 @@ class TestProvisioning:
 class TestRelayCommands:
     def test_next_advances_index(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         for i in range(3):
@@ -264,7 +266,7 @@ class TestRelayCommands:
 
     def test_previous_wraps(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         for i in range(3):
@@ -281,7 +283,7 @@ class TestRelayCommands:
 
     def test_toggle_pause(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         assert app._paused is False
         app._handle_command("", {"command": "toggle_pause"}, {})
@@ -291,7 +293,7 @@ class TestRelayCommands:
 
     def test_toggle_pause_schedules_auto_resume_when_configured(self):
         app = _make_app({"pause_auto_resume_s": 120})
-        app.initialize()
+        start_app(app)
         app.run_in.reset_mock()
 
         app._handle_command("", {"command": "toggle_pause"}, {})
@@ -300,7 +302,7 @@ class TestRelayCommands:
 
     def test_toggle_pause_cancels_auto_resume_when_resuming_manually(self):
         app = _make_app({"pause_auto_resume_s": 120})
-        app.initialize()
+        start_app(app)
         auto_resume_handle = MagicMock()
         app._paused = True
         app._pause_auto_resume_handle = auto_resume_handle
@@ -315,7 +317,7 @@ class TestRelayCommands:
 
     def test_auto_resume_callback_resumes_and_publishes(self):
         app = _make_app({"pause_auto_resume_s": 120})
-        app.initialize()
+        start_app(app)
         app._paused = True
         app._pause_auto_resume_handle = MagicMock()
         app._pause_auto_resume_deadline = 123.0
@@ -330,7 +332,7 @@ class TestRelayCommands:
 
     def test_dismiss_removes_notification(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         app._manager.add(Notification(
@@ -347,7 +349,7 @@ class TestRelayCommands:
     def test_dismiss_cancels_expiry_timer(self):
         """Dismissing a notification should cancel its expiry timer."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         app._manager.add(Notification(
@@ -373,7 +375,7 @@ class TestConditionalDismiss:
     @pytest.fixture
     def paused(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         now = time.time()
         for i in range(3):
             app._manager.add(Notification(
@@ -451,7 +453,7 @@ class TestDetectionHook:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
 
         # Create a fake generated image at the detection-summary path structure
         run_dir = os.path.join(
@@ -486,7 +488,7 @@ class TestDetectionHook:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
 
         run_dir = os.path.join(
             app._media_fs_root, "detection-summary", "garage", "runs", "fmt123"
@@ -514,7 +516,7 @@ class TestDetectionHook:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
         app.run_in.reset_mock()
 
         run_dir = os.path.join(
@@ -544,7 +546,7 @@ class TestDetectionHook:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
         app.call_service.reset_mock()
 
         run_dir = os.path.join(
@@ -573,7 +575,7 @@ class TestDetectionHook:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
 
         app._handle_detection_published(
             "detection_summary/run_published",
@@ -595,7 +597,7 @@ class TestDetectionHook:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
 
         # No image file created, so path won't exist
         app._handle_detection_published(
@@ -619,7 +621,7 @@ class TestDetectionHook:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
 
         run_dir = os.path.join(
             app._media_fs_root, "detection-summary", "garage", "runs", "dup123"
@@ -647,7 +649,7 @@ class TestDetectionHook:
 class TestSensorPublishing:
     def test_publishes_correct_state(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         # Create a real temp file so _versioned_media_url can read its mtime
@@ -675,7 +677,7 @@ class TestSensorPublishing:
 
     def test_publishes_placeholder_when_empty(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._placeholder_url = "/local/dashboard-notify/placeholder.png"
 
         app._publish_state()
@@ -686,7 +688,7 @@ class TestSensorPublishing:
 
     def test_clamps_index(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._current_index = 5
 
         app._publish_state()
@@ -695,7 +697,7 @@ class TestSensorPublishing:
 
     def test_publish_state_includes_auto_resume_metadata(self):
         app = _make_app({"pause_auto_resume_s": 90})
-        app.initialize()
+        start_app(app)
         app._paused = True
         app._pause_auto_resume_deadline = 12345.0
 
@@ -709,7 +711,7 @@ class TestSensorPublishing:
 class TestCarouselAdvance:
     def test_advance_increments_index(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         for i in range(3):
@@ -726,7 +728,7 @@ class TestCarouselAdvance:
 
     def test_advance_wraps_around(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         for i in range(3):
@@ -743,7 +745,7 @@ class TestCarouselAdvance:
 
     def test_advance_skipped_when_paused(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         app._manager.add(Notification(
@@ -760,7 +762,7 @@ class TestCarouselAdvance:
 
     def test_advance_noop_when_empty(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._current_index = 0
         app._carousel_advance({})
         assert app._current_index == 0
@@ -772,7 +774,7 @@ class TestThreadedGeneration:
     def test_request_notification_generation_reserves_slot(self):
         """_request_notification_generation should add nid to _active_generations."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         # Prevent thread from actually starting
         with patch.object(app, "_start_generation_thread"):
             config = {
@@ -789,7 +791,7 @@ class TestThreadedGeneration:
     def test_request_notification_generation_no_provider(self):
         """Without an image provider, generation should be skipped gracefully."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._image_provider = None
 
         with patch.object(app, "_start_generation_thread") as mock_start:
@@ -801,7 +803,7 @@ class TestThreadedGeneration:
     def test_request_notification_generation_deduplicates(self):
         """Should not start a second thread if already generating."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._active_generations.add("school_bus")
 
         with patch.object(app, "_start_generation_thread") as mock_start:
@@ -812,7 +814,7 @@ class TestThreadedGeneration:
 
     def test_request_notification_generation_formats_text_to_fixed_width(self):
         app = _make_app({"notification_text_target_chars": 12})
-        app.initialize()
+        start_app(app)
 
         with patch.object(app, "_start_generation_thread") as mock_start:
             config = {
@@ -828,7 +830,7 @@ class TestThreadedGeneration:
     def test_complete_notification_generation_adds_notification(self):
         """_complete_notification_generation should add notification and publish state."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._active_generations.add("school_bus")
 
         now = time.time()
@@ -854,7 +856,7 @@ class TestThreadedGeneration:
     def test_complete_notification_generation_calls_stage_once(self):
         """Completion callback should call staging shell command exactly once."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._active_generations.add("school_bus")
         app.call_service.reset_mock()
 
@@ -880,7 +882,7 @@ class TestThreadedGeneration:
     def test_complete_notification_generation_schedules_expiry(self):
         """Completion callback should schedule an expiry timer."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._active_generations.add("school_bus")
         app.run_in.reset_mock()
 
@@ -906,7 +908,7 @@ class TestThreadedGeneration:
     def test_complete_notification_generation_clears_slot_on_failure(self):
         """Even on failure, the generation slot should be released."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._active_generations.add("school_bus")
 
         result = {
@@ -923,7 +925,7 @@ class TestThreadedGeneration:
     def test_complete_notification_generation_stale_guard(self):
         """If notification already exists, completion should skip adding it again."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         # Pre-add the notification (simulates it being added via another path)
@@ -956,7 +958,7 @@ class TestThreadedGeneration:
     def test_complete_placeholder_generation_updates_url(self):
         """_complete_placeholder_generation should set placeholder URL and publish."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._active_generations.add("placeholder")
 
         now = time.time()
@@ -977,7 +979,7 @@ class TestThreadedGeneration:
     def test_complete_placeholder_generation_discards_when_notifications_appear(self):
         """If notifications appeared while generating, placeholder should be discarded."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._active_generations.add("placeholder")
 
         # Add a notification so manager is non-empty
@@ -1004,7 +1006,7 @@ class TestThreadedGeneration:
     def test_complete_placeholder_generation_clears_slot_on_failure(self):
         """Even on failure, placeholder slot should be released."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._active_generations.add("placeholder")
 
         result = {"success": False, "error": "Provider error"}
@@ -1015,7 +1017,7 @@ class TestThreadedGeneration:
     def test_complete_placeholder_generation_schedules_refresh(self):
         """After successful placeholder generation, a refresh timer should be scheduled."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._active_generations.add("placeholder")
         app.run_in.reset_mock()
 
@@ -1056,7 +1058,7 @@ class TestNoRetryStaging:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
         app.call_service.reset_mock()
 
         run_dir = os.path.join(
@@ -1079,7 +1081,7 @@ class TestNoRetryStaging:
     def test_sync_staged_dir_single_stage_call(self):
         """_sync_staged_dir triggers exactly one shell command when files are removed."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         # Create a stale staged file
         staged_dir = os.path.join(app._media_dir, "staged")
@@ -1106,7 +1108,7 @@ class TestExplicitTimers:
     def test_startup_reconcile_scheduled(self):
         """Startup reconcile should be scheduled via run_in on initialize."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         run_in_callbacks = [c[0][0] for c in app.run_in.call_args_list]
         assert app._startup_reconcile in run_in_callbacks
@@ -1124,7 +1126,7 @@ class TestExplicitTimers:
                 }
             ]
         })
-        app.initialize()
+        start_app(app)
         app.run_in.reset_mock()
 
         # Run startup reconcile
@@ -1139,7 +1141,7 @@ class TestExplicitTimers:
     def test_on_schedule_start_requests_generation(self):
         """_on_schedule_start should request generation if notification absent."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         config = {
             "id": "bus_pickup",
@@ -1157,7 +1159,7 @@ class TestExplicitTimers:
     def test_on_schedule_start_skips_if_already_present(self):
         """_on_schedule_start should not request generation if notification exists."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         app._manager.add(Notification(
@@ -1180,7 +1182,7 @@ class TestExplicitTimers:
     def test_on_schedule_end_removes_notification(self):
         """_on_schedule_end should remove the notification and publish state."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         app._manager.add(Notification(
@@ -1203,7 +1205,7 @@ class TestExplicitTimers:
     def test_on_schedule_end_reschedules_next_end(self):
         """_on_schedule_end should schedule the next end boundary."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app.run_in.reset_mock()
 
         config = {
@@ -1220,7 +1222,7 @@ class TestExplicitTimers:
     def test_expiry_timer_fires_removal(self):
         """_on_notification_expired should remove the notification."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         app._manager.add(Notification(
@@ -1238,7 +1240,7 @@ class TestExplicitTimers:
     def test_expiry_timer_noop_if_already_removed(self):
         """_on_notification_expired should be safe if notification is already gone."""
         app = _make_app()
-        app.initialize()
+        start_app(app)
 
         # Call with a nid that doesn't exist
         app._on_notification_expired({"nid": "nonexistent"})
@@ -1266,7 +1268,7 @@ class TestStartupReconcile:
                 }
             ]
         })
-        app.initialize()
+        start_app(app)
 
         # Pin the clock like the sibling test below. The window's `end` is
         # EXCLUSIVE (`current_minutes < end_minutes`), so "00:00-23:59" is
@@ -1293,7 +1295,7 @@ class TestStartupReconcile:
                 }
             ]
         })
-        app.initialize()
+        start_app(app)
 
         # Run at a time when schedule is inactive
         with patch("time.time", return_value=1741525200.0):  # daytime
@@ -1313,7 +1315,7 @@ class TestStartupReconcile:
                  "schedule": {"start": "12:00", "end": "13:00"}, "ttl_s": 3600},
             ]
         })
-        app.initialize()
+        start_app(app)
 
         with patch.object(app, "_request_notification_generation"):
             with patch.object(app, "_request_placeholder_generation"):
@@ -1335,7 +1337,7 @@ class TestBackfillDetection:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         # Create a run that is 1 hour old (within 2hr TTL)
@@ -1367,7 +1369,7 @@ class TestBackfillDetection:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         created_at = now - 3600
@@ -1407,7 +1409,7 @@ class TestBackfillDetection:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         # Create a run that is 3 hours old (beyond 2hr TTL)
@@ -1437,7 +1439,7 @@ class TestBackfillDetection:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         created_at = now - 1800
@@ -1465,7 +1467,7 @@ class TestBackfillDetection:
                 "bundle_keys": ["garage"],
             }
         })
-        app.initialize()
+        start_app(app)
 
         now = time.time()
         created_at = now - 1800
@@ -1507,7 +1509,7 @@ class TestRetriesAndRestore:
 
     def test_failed_placeholder_retries_with_backoff_up_to_the_refresh(self):
         app = _make_app({"generation_retry_s": 300, "no_notification_refresh_s": 3600})
-        app.initialize()
+        start_app(app)
         app.run_in.reset_mock()
 
         delays = []
@@ -1523,7 +1525,7 @@ class TestRetriesAndRestore:
 
     def test_successful_placeholder_resets_the_backoff(self):
         app = _make_app({"generation_retry_s": 300})
-        app.initialize()
+        start_app(app)
         app._complete_placeholder_generation({"result": {"success": False, "error": "down"}})
         app._complete_placeholder_generation({"result": {
             "success": True,
@@ -1535,7 +1537,7 @@ class TestRetriesAndRestore:
 
     def test_failed_notification_retries_while_its_window_is_open(self):
         app = _make_app({"generation_retry_s": 120})
-        app.initialize()
+        start_app(app)
         app.run_in.reset_mock()
         app._active_generations.add("test_notif")
 
@@ -1548,7 +1550,7 @@ class TestRetriesAndRestore:
 
     def test_failed_notification_is_dropped_after_its_window(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app.run_in.reset_mock()
 
         with patch.object(app, "_is_schedule_active", return_value=False):
@@ -1560,7 +1562,7 @@ class TestRetriesAndRestore:
 
     def test_notification_retry_requests_generation_only_when_still_needed(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         with patch.object(app, "_request_notification_generation") as req:
             with patch.object(app, "_is_schedule_active", return_value=True):
                 app._on_notification_retry({"nid": "test_notif"})
@@ -1572,7 +1574,7 @@ class TestRetriesAndRestore:
 
     def test_startup_restores_the_newest_placeholder_and_stages_it(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         self._write_render(app, "no_notifications_100.png", age_s=7200)
         self._write_render(app, "no_notifications_200.png", age_s=600)
         self._write_render(app, "school_bus_pickup_300.png", age_s=60)
@@ -1589,7 +1591,7 @@ class TestRetriesAndRestore:
 
     def test_restored_placeholder_still_refreshes_when_stale(self):
         app = _make_app({"no_notification_refresh_s": 3600})
-        app.initialize()
+        start_app(app)
         self._write_render(app, "no_notifications_100.png", age_s=7200)
         assert app._restore_last_placeholder() is True
         with patch.object(app, "_start_generation_thread") as start:
@@ -1598,7 +1600,7 @@ class TestRetriesAndRestore:
 
     def test_restored_placeholder_is_not_rerendered_while_fresh(self):
         app = _make_app({"no_notification_refresh_s": 3600})
-        app.initialize()
+        start_app(app)
         self._write_render(app, "no_notifications_100.png", age_s=60)
         assert app._restore_last_placeholder() is True
         with patch.object(app, "_start_generation_thread") as start:
@@ -1608,7 +1610,7 @@ class TestRetriesAndRestore:
     def test_startup_with_a_fresh_restored_placeholder_schedules_its_refresh(self):
         """Otherwise the restored image would never refresh until a notification expired."""
         app = _make_app({"no_notification_refresh_s": 3600})
-        app.initialize()
+        start_app(app)
         self._write_render(app, "no_notifications_100.png", age_s=1200)
         app.run_in.reset_mock()
 
@@ -1620,7 +1622,7 @@ class TestRetriesAndRestore:
 
     def test_startup_with_a_stale_restored_placeholder_renders_now(self):
         app = _make_app({"no_notification_refresh_s": 3600, "notifications": []})
-        app.initialize()
+        start_app(app)
         self._write_render(app, "no_notifications_100.png", age_s=7200)
         app.run_in.reset_mock()
 
@@ -1632,13 +1634,13 @@ class TestRetriesAndRestore:
 
     def test_nothing_to_restore_leaves_the_placeholder_unset(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         assert app._restore_last_placeholder() is False
         assert app._placeholder_url == ""
 
     def test_prune_keeps_recent_and_in_use_images(self):
         app = _make_app({"generated_retention_days": 14})
-        app.initialize()
+        start_app(app)
         old = self._write_render(app, "no_more_snacks_1.png", age_s=20 * 86400)
         recent = self._write_render(app, "no_more_snacks_2.png", age_s=86400)
         shown = self._write_render(app, "no_notifications_3.png", age_s=30 * 86400)
@@ -1660,7 +1662,7 @@ class TestRetriesAndRestore:
 
     def test_prune_disabled_with_zero_retention(self):
         app = _make_app({"generated_retention_days": 0})
-        app.initialize()
+        start_app(app)
         old = self._write_render(app, "no_more_snacks_1.png", age_s=400 * 86400)
         app._prune_generated()
         assert os.path.exists(old)
@@ -1671,7 +1673,7 @@ class TestDetectionLookup:
         app = _make_app({
             "detection_summary_hook": {"enabled": True, "ttl_s": 7200, "bundle_keys": ["front_door"]}
         })
-        app.initialize()
+        start_app(app)
         return app
 
     def _publish(self, app, run_id):
@@ -1716,7 +1718,7 @@ class TestDetectionLookup:
 class TestReviewFollowUps:
     def test_render_finishing_after_its_window_is_discarded(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app._active_generations.add("test_notif")
         now = time.time()
         with patch.object(app, "_is_schedule_active", return_value=False):
@@ -1731,7 +1733,7 @@ class TestReviewFollowUps:
 
     def test_failed_notification_keeps_the_idle_image_current(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         with patch.object(app, "_is_schedule_active", return_value=False):
             with patch.object(app, "_maybe_request_placeholder") as ph:
                 app._complete_notification_generation({"result": {
@@ -1741,7 +1743,7 @@ class TestReviewFollowUps:
 
     def test_placeholder_failures_keep_a_single_pending_timer(self):
         app = _make_app()
-        app.initialize()
+        start_app(app)
         app.timer_running = MagicMock(return_value=True)
         app.run_in = MagicMock(side_effect=["h1", "h2", "h3"])
         for _ in range(3):
@@ -1754,13 +1756,13 @@ class TestReviewFollowUps:
         provider = MagicMock()
         provider.capabilities.supports_text_to_image = False
         with patch("dashboard_notify.dashboard_notify_app.build_image_provider", return_value=provider):
-            app.initialize()
+            start_app(app)
         assert app._image_provider is None
         assert any(c.kwargs.get("level") == "ERROR" for c in app.log.call_args_list)
 
     def test_backfill_does_not_walk_archives(self):
         app = _make_app({"detection_summary_hook": {"enabled": True, "bundle_keys": ["garage"]}})
-        app.initialize()
+        start_app(app)
         root = os.path.join(app._media_fs_root, "detection-summary", "garage", "runs")
         os.makedirs(os.path.join(root, "archive", "2026-09", "old"))
         walked = []

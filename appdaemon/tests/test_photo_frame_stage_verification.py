@@ -24,6 +24,8 @@ import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from conftest import start_app
+
 import pytest
 
 # Mock hassapi before importing the app
@@ -230,7 +232,7 @@ def _init_with_current_gen(gen_id: str = "3", **kwargs) -> PhotoFrameViewerApp:
     app = _make_app(
         current_url=f"/local/photo-frame/live/{gen_id}/IMG_001.jpg", **kwargs
     )
-    app.initialize()
+    start_app(app)
     return app
 
 
@@ -489,7 +491,7 @@ class TestStaleCallbacks:
 
         # An AppDaemon reload constructs a newer instance for the same prefix.
         newer = _make_app()
-        newer.initialize()
+        start_app(newer)
         assert app._is_active_owner() is False
 
         app._on_stage_verify({"gen_id": gen})
@@ -502,7 +504,7 @@ class TestStaleCallbacks:
         app = _init_with_current_gen()
         gen = app._staging_gen_id
         newer = _make_app()
-        newer.initialize()
+        start_app(newer)
 
         app._on_stage_verify_result({"gen_id": gen, "status": 200})
 
@@ -527,7 +529,7 @@ class TestStaleCallbacks:
 class TestVerificationDisabled:
     def test_warns_once_at_startup(self):
         app = _make_app(extra_args={"ha_url": ""})
-        app.initialize()
+        start_app(app)
 
         assert app._stage_verification_enabled is False
         assert len(_logs(app, "WARNING", "staging verification is DISABLED")) == 1
@@ -562,7 +564,7 @@ class TestVerificationDisabled:
         app = _make_app(extra_args={"ha_url": "", "ha_url_env": "PFV_TEST_MISSING_URL"})
         os.environ.pop("PFV_TEST_MISSING_URL", None)
 
-        app.initialize()
+        start_app(app)
 
         assert app._ha_url == ""
         assert app._stage_verification_enabled is False
@@ -755,7 +757,7 @@ class TestLatchIsNeverStranded:
         app = _init_with_current_gen()
         gen = app._staging_gen_id
         newer = _make_app()
-        newer.initialize()
+        start_app(newer)
         app.call_service.reset_mock()
 
         app._on_stage_watchdog({"gen_id": gen})
@@ -856,7 +858,7 @@ class TestKeepGens:
 
     def test_keep_gens_is_empty_on_a_first_ever_stage(self):
         app = _make_app(current_url="")
-        app.initialize()
+        start_app(app)
         stage = _stage_calls(app)
         assert stage[0].kwargs["gen_id"] == "1"
         assert stage[0].kwargs["keep_gens"] == "", (
@@ -1268,7 +1270,7 @@ class TestFilterNameSnapshot:
     def test_recovered_title_survives_an_untitled_generation(self):
         """A startup re-stage has no batch_ready; the displayed title stays."""
         app = _make_app(current_url="/local/photo-frame/live/10/IMG_001.jpg")
-        app.initialize()
+        start_app(app)
         # As if recovered from the sensor / state file on startup.
         app._displaying_filter_name = "Robot"
         assert app._staging_filter_name == "", "the startup stage has no title"
@@ -1670,7 +1672,7 @@ class TestGenerationIdUniqueness:
         url = "/local/photo-frame/live/18/IMG_001.jpg"
 
         first = _make_app(source_dir=shared, current_url=url)
-        first.initialize()
+        start_app(first)
         in_flight = first._staging_gen_id
         assert in_flight == "19"
         assert first._staging_in_progress is True, "still unverified"
@@ -1678,7 +1680,7 @@ class TestGenerationIdUniqueness:
         # AppDaemon constructs a new instance; the sensor still says gen 18
         # because gen 19 was never promoted.
         second = _make_app(source_dir=shared, current_url=url)
-        second.initialize()
+        start_app(second)
 
         assert second._staging_gen_id != in_flight, (
             "a reload must not hand out the id already in flight"
@@ -1691,7 +1693,7 @@ class TestGenerationIdUniqueness:
         first = _make_app(
             source_dir=shared, current_url="/local/photo-frame/live/18/IMG_001.jpg"
         )
-        first.initialize()
+        start_app(first)
         _verify_round(first, exists=True)
         first._on_tick({})
         promoted = first._current_gen_id
@@ -1701,7 +1703,7 @@ class TestGenerationIdUniqueness:
             source_dir=shared,
             current_url=f"/local/photo-frame/live/{promoted}/IMG_001.jpg",
         )
-        second.initialize()
+        start_app(second)
 
         assert second._staging_gen_id == "20"
         assert set(self._staged_ids(first)) & set(self._staged_ids(second)) == set()
@@ -1712,7 +1714,7 @@ class TestGenerationIdUniqueness:
         seen: list[str] = []
         for _ in range(5):
             app = _make_app(source_dir=shared, current_url=url)
-            app.initialize()
+            start_app(app)
             seen.append(app._staging_gen_id)
         assert len(set(seen)) == len(seen), f"ids repeated across reloads: {seen}"
         assert seen == sorted(seen, key=int)
@@ -1725,7 +1727,7 @@ class TestGenerationIdUniqueness:
         app = _make_app(
             source_dir=shared, current_url="/local/photo-frame/live/7/IMG_001.jpg"
         )
-        app.initialize()
+        start_app(app)
         assert app._staging_gen_id == "500"
 
     def test_sensor_value_wins_over_a_lower_persisted_value(self):
@@ -1737,7 +1739,7 @@ class TestGenerationIdUniqueness:
         app = _make_app(
             source_dir=shared, current_url="/local/photo-frame/live/40/IMG_001.jpg"
         )
-        app.initialize()
+        start_app(app)
         assert app._staging_gen_id == "41"
 
     def test_missing_next_gen_falls_back_to_the_sensor_value(self):
@@ -1748,7 +1750,7 @@ class TestGenerationIdUniqueness:
         app = _make_app(
             source_dir=shared, current_url="/local/photo-frame/live/8/IMG_001.jpg"
         )
-        app.initialize()
+        start_app(app)
         assert app._staging_gen_id == "9"
 
     @pytest.mark.parametrize(
@@ -1767,7 +1769,7 @@ class TestGenerationIdUniqueness:
         app = _make_app(
             source_dir=shared, current_url="/local/photo-frame/live/8/IMG_001.jpg"
         )
-        app.initialize()
+        start_app(app)
         assert app._staging_gen_id == "9", (
             f"next_gen={bad!r} should have been rejected"
         )
@@ -1781,7 +1783,7 @@ class TestGenerationIdUniqueness:
         app = _make_app(
             source_dir=shared, current_url="/local/photo-frame/live/8/IMG_001.jpg"
         )
-        app.initialize()
+        start_app(app)
         assert app._staging_gen_id == "999999"
 
     def test_unreadable_state_file_is_tolerated(self):
@@ -1790,7 +1792,7 @@ class TestGenerationIdUniqueness:
         app = _make_app(
             source_dir=shared, current_url="/local/photo-frame/live/8/IMG_001.jpg"
         )
-        app.initialize()
+        start_app(app)
         assert app._staging_gen_id == "9"
 
     def test_counter_is_persisted_before_the_stage_call(self):
@@ -1826,7 +1828,7 @@ class TestGenerationIdUniqueness:
             current_url="/local/photo-frame/live/3/IMG_001.jpg",
             extra_args={"state_dir": "/proc/pfv-not-writable/state"},
         )
-        app.initialize()
+        start_app(app)
 
         assert len(_stage_calls(app)) == 1, "staging must proceed"
         assert app._staging_gen_id == "4"
@@ -1855,13 +1857,13 @@ class TestGenerationIdUniqueness:
         first = _make_app(
             source_dir=shared, current_url="/local/photo-frame/live/18/IMG_001.jpg"
         )
-        first.initialize()
+        start_app(first)
         first._handle_set_interval({"seconds": 33})
 
         second = _make_app(
             source_dir=shared, current_url="/local/photo-frame/live/18/IMG_001.jpg"
         )
-        second.initialize()
+        start_app(second)
         assert second._staging_gen_id == "20"
         assert second._interval == 33
 
@@ -1869,7 +1871,7 @@ class TestGenerationIdUniqueness:
         shared = tempfile.mkdtemp(prefix="pfv_zombie_")
         url = "/local/photo-frame/live/18/IMG_001.jpg"
         zombie = _make_app(source_dir=shared, current_url=url)
-        zombie.initialize()
+        start_app(zombie)
         # Resolve its startup stage so the staging latch is NOT what stops it
         # below — the ownership guard has to be what does.
         _verify_round(zombie, exists=True)
@@ -1878,7 +1880,7 @@ class TestGenerationIdUniqueness:
 
         # A newer instance for the same prefix takes ownership.
         owner = _make_app(source_dir=shared, current_url=url)
-        owner.initialize()
+        start_app(owner)
         assert zombie._is_active_owner() is False
 
         counter_before = zombie._next_gen_counter

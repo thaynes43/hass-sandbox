@@ -52,6 +52,7 @@ _CHECKERS: tuple[tuple[str, str, bool], ...] = (
     ("spa", "Spa", False),
     ("protect", "UniFi Protect", True),
     ("imagegen", "Image Gen", False),
+    ("app_start", "App Start", False),
 )
 # The sign of each dependency, after its icon on the deployed card. Like the drawings of the
 # rooms it travels with the row, so Home needs no shape of its own before it is up.
@@ -391,7 +392,7 @@ def _details(entry: Mapping[str, Any]) -> _Details | None:
 def compact_checkers(raw: object) -> CheckerReport | None:
     """The table rows a published ``checkers`` value reports, or ``None`` when it has none.
 
-    Only the 27 table IDs are looked up, so the size of the published value never matters.
+    Only the 28 table IDs are looked up, so the size of the published value never matters.
     A status outside ok, warning, degraded and critical reads as unreported (``None``). A
     failed repair shows as at least a warning.
     """

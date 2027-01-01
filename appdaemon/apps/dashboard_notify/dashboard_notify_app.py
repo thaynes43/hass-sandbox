@@ -31,6 +31,7 @@ from providers.ai_providers.registry import (
     build_image_provider,
     provider_config_from_appdaemon_args,
 )
+from providers.late_start import LateStart
 from providers.secrets import resolve_arg_secret
 
 
@@ -206,10 +207,26 @@ class DashboardNotify(hass.Hass):
             self.log("Failed to build image provider: %s", e, level="WARNING")
             self._image_provider = None
 
-        # Ensure directories exist
+        self._late = LateStart(self)
+
+        # Listen for detection summary events. A detection from before the wait is no news any more.
+        if _as_bool(self._detection_hook.get("enabled"), False):
+            self.listen_event(
+                self._late.holds(self._handle_detection_published, target=lambda data: data.get("bundle_key")),
+                "detection_summary/run_published",
+            )
+            self.log(
+                "Detection summary hook enabled for bundles: %s",
+                self._detection_hook.get("bundle_keys", []),
+            )
+
+        self._late.when_read(self._make_folders, self._start)
+
+    def _make_folders(self) -> None:
         os.makedirs(os.path.join(self._media_dir, "staged"), exist_ok=True)
         os.makedirs(os.path.join(self._media_dir, "generated"), exist_ok=True)
 
+    def _start(self, _: None) -> None:
         # Schedule async startup (provisioning)
         self.run_in(self._async_startup, 0)
 
@@ -222,19 +239,9 @@ class DashboardNotify(hass.Hass):
         # Daily cleanup of old renders (the first pass runs in startup reconcile)
         self.run_every(self._prune_generated, "now+86400", 86400)
 
-        # Listen for relay commands from the card
+        # Listen for relay commands from the card. Not before: each means the notice that is shown at that
+        # moment, and until here the card still shows those from before the restart.
         self.listen_event(self._handle_command, self.COMMAND_EVENT)
-
-        # Listen for detection summary events
-        if _as_bool(self._detection_hook.get("enabled"), False):
-            self.listen_event(
-                self._handle_detection_published,
-                "detection_summary/run_published",
-            )
-            self.log(
-                "Detection summary hook enabled for bundles: %s",
-                self._detection_hook.get("bundle_keys", []),
-            )
 
         # Publish initial sensor state
         self._publish_state()

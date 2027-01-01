@@ -206,7 +206,9 @@ def _app(candidate: Candidate, result: Result) -> Any:
 
     app.run_in_executor, app.log_cost = run_in_executor, log_cost
     app.run_daily = MagicMock()
+    app.create_task = lambda start: start.close()  # it saves nothing here, so there is no file to wait for
     app.initialize()
+    app._open_store()
     app.log = log
     read_answer = app.read_answer
 

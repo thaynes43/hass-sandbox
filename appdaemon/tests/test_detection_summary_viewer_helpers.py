@@ -47,6 +47,7 @@ def _make_viewer(args: dict) -> DetectionSummaryViewer:
     ad = MagicMock()
     config = MagicMock()
     app = DetectionSummaryViewer(ad, config)
+    app.name = "viewer"
     app.args = args
     app.log = MagicMock()
     app.listen_state = MagicMock()
