@@ -6,10 +6,9 @@ ones that follow it, each at its own second. The controller plays them (``_share
 * Until five minutes before midnight each step has its own firework. Every minute it changes its shape and its
   colors. When a step of five minutes comes, the whole board turns to color and then opens on the new time.
 * The board shows one picture in about 15 seconds, however many it says yes to. So nothing can send it 60, 59, 58. But
-  one picture may take its time: the board turns it column by column, at the pace it is told. The last minute is three
-  such sweeps. A picture has a number in each column, and every second the next column turns: its number becomes
-  color, and below it a later number comes up. The first number that is left is the time that is left. The last sweep
-  draws the year in gold.
+  it turns one picture as slowly as it is told, column by column. The last minute is 60 and 45 in tall digits, then
+  GET READY above ``10 9 8 7 6 5 4 3 2 1``. The last picture wipes that line away, a number a second, and draws the
+  year in gold above it. Each picture can be read by itself.
 """
 
 from __future__ import annotations
@@ -164,45 +163,49 @@ def count_film(left_s: int, write_at: float, until: float) -> Film:
 # The last minute
 # ---------------------------------------------------------------------------
 
-#: The pictures of the last minute by the number of sweeps: the seconds left when the board begins to turn to it, and
-#: the picture. Each picture after the first is a sweep, 22 columns in 22 seconds, and the next begins when it is done.
-#: One sweep alone is the way out should the board not take them one after the other.
-ROLLS = {3: ((84, 0), (64, 1), (42, 2), (20, 3)), 1: ((44, 2), (20, 3))}
-#: Every second the next column. The board keeps that time by itself.
-_SWEEP = _look("column", 1000)
-#: The number in column 0 of the pictures 0, 1 and 2. A number stands upright in its column, in two rows of its own.
-_FIRST = (65, 43, 21)
-_TRAIL = "ROYGBV"
+#: The pictures of the last minute: 60 and 45 in tall digits, GET READY above the last ten numbers, and the sweep.
+SIXTY, FORTY_FIVE, READY, SWEEP = range(4)
+#: The seconds left when the board begins to sweep. A column takes half a second, a number two columns: 9 is the first
+#: number when 9 seconds are left, and the last one goes at midnight.
+SWEEP_AT = 9.5
+_SWEEP = _look("column", 500)
+_LAST_TEN = "10 9 8 7 6 5 4 3 2 1"
 
 
-def _numbers(part: int, year: int) -> Grid:
-    """Picture *part*: the numbers that are left, first to last, color where numbers were, dark where more will come.
-    The picture after the last number is the year in gold."""
-    if part == len(_FIRST):
-        return _tall(year, "YYYY")
-    grid = _board(["".join(_TRAIL[(col // 2 + row) % 6] for col in range(COLS)) if row < 2 * part else "." * COLS
-                   for row in range(ROWS)])
-    for col in range(COLS):
-        number = _FIRST[part] - col
-        if 1 <= number <= 60:
-            for row, char in enumerate(f"{number:2d}"):
-                grid[2 * part + row][col] = CHAR_TO_CODE[char] if char != " " else 0
-    if part == 0:
-        scenes._write(grid, 4, "THE LAST MINUTE", 0, COLS)
-        scenes._write(grid, 5, f"OF {year - 1}", 0, COLS)
+def _tall_seconds(seconds: int, colors: str) -> Grid:
+    """Two tall digits, and nothing beside them but a band of color at each edge."""
+    digits = [scenes._DIGITS[digit] for digit in str(seconds)]
+    lines = [".".join(digit[row] for digit in digits).replace("X", colors[0]) for row in range(ROWS - 1)]
+    grid = _board([(colors[1] * 3 + "...." + line).ljust(COLS - 3, ".") + colors[1] * 3 for line in lines] + ["." * COLS])
+    scenes._write(grid, ROWS - 1, "SECONDS", 0, COLS)
     return grid
 
 
-def roll_film(part: int, year: int, sweeps: int = 3, since_s: float = 0) -> Film:
-    """Picture *part* of the last minute, *since_s* after the board began with it. Who comes late to a sweep gets its
-    last picture at once, from which the next sweep starts. Only the last sweep is joined where it is, and stands still
-    there: the year must not come early."""
-    if part == ROLLS[sweeps][0][1] or 0 < since_s and part < len(_FIRST):
-        return Film(_numbers(part, year), _look("column", 90))
+def last_minute(part: int, year: int) -> Grid:
+    """Picture *part* of the last minute, as it stands when its last flap has turned."""
+    if part == SIXTY:
+        return _tall_seconds(60, "YB")
+    if part == FORTY_FIVE:
+        return _tall_seconds(45, "YR")
+    if part == SWEEP:
+        return _tall(year, "YYYY")
+    stripe = ("ROYGBV" * 4)[:COLS]
+    grid = _board([stripe, "." * COLS, "." * COLS, "." * COLS, stripe[::-1], "." * COLS])
+    scenes._write(grid, 2, "GET READY", 0, COLS)
+    for col, char in enumerate(_LAST_TEN):
+        grid[ROWS - 1][col] = CHAR_TO_CODE[char] if char != " " else 0
+    return grid
+
+
+def roll_film(part: int, year: int, since_s: float = 0) -> Film:
+    """Picture *part* of the last minute, *since_s* after the board began with it: who comes late to the sweep joins it
+    where it is, and it stands still there."""
+    if part != SWEEP:
+        return Film(last_minute(part, year))
     if since_s <= 0:
-        return Film(_numbers(part, year), _SWEEP)
-    over = math.floor(since_s) + 1
-    return Film([new[:over] + old[over:] for new, old in zip(_numbers(part, year), _numbers(part - 1, year))])
+        return Film(last_minute(part, year), _SWEEP)
+    over = math.floor(2 * since_s) + 1
+    return Film([new[:over] + old[over:] for new, old in zip(last_minute(SWEEP, year), last_minute(READY, year))])
 
 
 def _year_cells(year: int) -> dict[tuple[int, int], int]:

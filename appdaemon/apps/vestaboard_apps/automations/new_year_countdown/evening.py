@@ -14,7 +14,7 @@ A timer that comes late never pushes a count that is false when it settles: it p
 step is near. Midnight is pushed however late; the scene after it then keeps its distance or is left out.
 
 With ``show`` a step brings a film: a transition, and pictures that follow it by themselves (``show.py``). With
-``roll`` sweeps replace the last minute's steps: the board turns each by itself, one column a second until midnight. Every two pictures are ``MIN_GAP_S`` apart, in a film too: sent faster, the real board
+``roll`` four pictures replace the last minute's steps. The board turns the last one slowly by itself, until midnight. Every two pictures are ``MIN_GAP_S`` apart, in a film too: sent faster, the real board
 answered yes to each and showed one in 15 seconds (31 Dec 2026).
 """
 
@@ -90,14 +90,13 @@ class Evening:
 
     def __init__(self, starts_at: float, midnight: float, ends_at: float, year: int, lead_s: float = 5,
                  holds_until: Optional[float] = None, show: bool = False, roll: bool = False,
-                 roll_lead_s: float = ROLL_LEAD_S, roll_sweeps: int = 3) -> None:
+                 roll_lead_s: float = ROLL_LEAD_S) -> None:
         if not starts_at <= midnight < ends_at:
             raise ValueError("starts_at <= midnight < ends_at is needed")
         self.starts_at, self.midnight, self.ends_at, self.year = starts_at, midnight, ends_at, year
         self.lead_s = min(MAX_LEAD_S, max(0.0, float(lead_s)))
         self.show, self.roll = show, roll
         self.roll_lead_s = min(MAX_LEAD_S, max(0.0, float(roll_lead_s)))
-        self.roll_sweeps = 1 if int(roll_sweeps) == 1 else 3
         #: The board belongs to the countdown until then, and from ``holds_from_all`` to everybody's frames.
         self.holds_until = ends_at if holds_until is None else holds_until
         self.holds_from_all = midnight - QUIET_S
@@ -116,18 +115,18 @@ class Evening:
         found += [(m - 60 * k, "count", 60 * k) for k in range(60, 5, -1)]  # down to 6 minutes: every minute
         seconds = [*range(300, 60, -30), 60, 45, 30, 10]
         if self.roll:
-            rolls = films.ROLLS[self.roll_sweeps]
-            seconds = [s for s in seconds if s >= rolls[0][0] + MIN_GAP_S]
+            seconds = [s for s in seconds if s > 60]
         found += [(m - s, "count", s) for s in seconds]
         if self.roll:
-            found += [(m - left - self.roll_lead_s + self.lead_s, "roll", part) for left, part in rolls]
+            found += [(m - 60, "roll", films.SIXTY), (m - 45, "roll", films.FORTY_FIVE), (m - 27, "roll", films.READY),
+                      (m - films.SWEEP_AT - self.roll_lead_s + self.lead_s, "roll", films.SWEEP)]
         found += [(m, "midnight", 0), (m + 20, "cheers", 0)]
         found += [(m + 300 * n, "afterglow", n) for n in range(1, 1 + math.ceil((self.ends_at - m) / 300))]
         return [moment for moment in found if self.starts_at <= moment[0] < self.ends_at]
 
     @staticmethod
     def _gap(before: str, after: str) -> float:
-        return MIDNIGHT_GAP_S if "midnight" in (before, after) else MIN_GAP_S
+        return MIDNIGHT_GAP_S if "midnight" in (before, after) and before != "roll" else MIN_GAP_S
 
     def _steps(self) -> list[Step]:
         writes: list[list] = []  # [write_at, moment, kind, number]
@@ -138,7 +137,7 @@ class Evening:
                 # Midnight is not written after midnight to keep the distance: the step before it moves earlier.
                 write_at = max(write_at, min(moment, after) if kind == "midnight" else after)
             if kind == "midnight" and self.roll:
-                write_at = moment  # the sweep has drawn the year by then, and nothing may cut off its last seconds
+                write_at = max(moment, after)  # the sweep has drawn the year by then: the wish may come after it
             if kind == "count" and number <= 300 and write_at + self.lead_s > moment + ON_TIME_S:
                 continue  # it would settle too late to be true: left out
             writes.append([write_at, moment, kind, number])
@@ -176,8 +175,8 @@ class Evening:
         return max(write_at, min(limit, true_until - self.lead_s))
 
     def _sweeps(self, kind: str, number: int) -> bool:
-        """A picture of the last minute that the board turns to slowly: all but the first."""
-        return kind == "roll" and number != films.ROLLS[self.roll_sweeps][0][1]
+        """The picture of the last minute that the board turns to slowly."""
+        return kind == "roll" and number == films.SWEEP
 
     def _on_time_until(self, step: Step) -> float:
         return max(step.write_at + ON_TIME_S, step.retry_until)
@@ -193,7 +192,7 @@ class Evening:
 
     def _film(self, step: Step) -> films.Film:
         if step.kind == "roll":
-            return films.roll_film(step.number, self.year, self.roll_sweeps)
+            return films.roll_film(step.number, self.year)
         if self.show and step.kind == "count":
             return films.count_film(step.number, step.write_at, step.until)
         if self.show and step.kind in ("cheers", "afterglow"):
@@ -215,10 +214,12 @@ class Evening:
     def present(self, now: float, following: float) -> Push:
         """The frame that is true when a push of *now* has settled. *following* is the next push."""
         settles = now + self.lead_s
-        rolls = [s for s in self.steps if s.kind == "roll" and s.write_at <= now < self.midnight]
+        # The line of the last ten comes a little early rather than not at all: the last picture wipes it away.
+        rolls = [s for s in self.steps if s.kind == "roll" and now < self.midnight
+                 and s.write_at <= now + (MIN_GAP_S if s.number == films.READY else 0)]
         if rolls:
             part = rolls[-1].number
-            film = films.roll_film(part, self.year, self.roll_sweeps, now - rolls[-1].write_at)
+            film = films.roll_film(part, self.year, now - rolls[-1].write_at)
             return Push(film.grid, now, now, self._label("roll", part, now) + " (now)", look=film.look)
         if settles < self.midnight:
             left = max(1, round(self.midnight - settles))
