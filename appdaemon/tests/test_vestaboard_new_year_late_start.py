@@ -275,12 +275,13 @@ def test_what_moves_goes_on_where_it_is_when_the_settings_come_late(
         await house.until(MIDNIGHT + 5)
         written = house.grids(at(answers), MIDNIGHT + 5)
         assert written[0][0] <= at(answers) + 17
-        assert next(moment for moment, grid in written if grid == show.midnight(2027)) <= MIDNIGHT + 0.1
-        numbers = {str(show.rolling(n, 2027, 3.0)): n for n in range(1, 61)}
-        rolled = [(moment, numbers[str(grid)]) for moment, grid in written if str(grid) in numbers]
+        assert next(moment for moment, grid in written if grid == show.midnight(2027, wish=False)) <= MIDNIGHT + 0.1
+        assert written[-1][1] == show.midnight(2027)
+        roll = show.roll_film(MIDNIGHT, 2027, 3.0).reel
+        rolled = [(moment, grid) for moment, grid in written if roll[0].at < moment < MIDNIGHT]
         assert len(rolled) >= 10
-        for moment, number in rolled:
-            assert -0.1 <= moment - (MIDNIGHT - number - 3.0) < 1.0, (hms(moment), number)
+        for moment, grid in rolled:
+            assert grid == [shot.grid for shot in roll if shot.at <= moment + 0.1][-1], hms(moment)
         assert house.displayed_source() == COUNTDOWN and len(house.timers_of(COUNTDOWN)) == 1
 
     asyncio.run(story())
