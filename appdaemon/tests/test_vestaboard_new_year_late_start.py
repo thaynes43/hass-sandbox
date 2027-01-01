@@ -304,3 +304,16 @@ def test_a_start_in_the_last_sweep_has_as_much_of_the_year_as_is_due_and_stands_
     year, before = show.roll_film(3, 2027).grid, show.roll_film(2, 2027).grid
     assert push.look is None and push.grid == [new[:7] + old[7:] for new, old in zip(year, before)]
     assert push.grid not in (year, before)
+
+
+@pytest.mark.parametrize("alone", [False, True])
+def test_the_firework_changes_every_minute_after_a_late_start_too(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Any, alone: bool) -> None:
+    """The reel of the kept step plays when the reel of the present comes, and must not keep it from starting."""
+    async def story() -> None:
+        house = await _evening(LateShow(monkeypatch, str(tmp_path / "late.yaml"), at("22:30")), "22:41:10", alone)
+        pictures = house.grids(at("22:41:10"), at("22:44:54"))
+        assert len({str(grid) for _, grid in pictures}) >= 4, [hms(moment) for moment, _ in pictures]
+        assert max(b - a for (a, _), (b, _) in zip(pictures, pictures[1:])) <= 61
+
+    asyncio.run(story())
