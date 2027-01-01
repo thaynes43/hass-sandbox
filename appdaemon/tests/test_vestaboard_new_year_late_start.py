@@ -23,7 +23,7 @@ from test_vestaboard_new_year_show import MOVES, Show
 from providers.vestaboard.character_encoding import text_to_grid
 from vestaboard_apps._shared.config_store import AutomationConfigStore
 from vestaboard_apps.automations.new_year_countdown import show
-from vestaboard_apps.automations.new_year_countdown.evening import MIN_GAP_S
+from vestaboard_apps.automations.new_year_countdown.evening import MIN_GAP_S, Evening
 from vestaboard_apps.vestaboard_configuration.vestaboard_configuration_app import VestaboardConfigurationApp
 
 
@@ -295,3 +295,12 @@ def test_what_moves_goes_on_where_it_is_when_the_settings_come_late(
         assert _shown(late, MIDNIGHT) == show.midnight(2027)
 
     asyncio.run(story())
+
+
+def test_a_start_in_the_last_sweep_has_as_much_of_the_year_as_is_due_and_stands_still() -> None:
+    plan = Evening(at("23:00"), MIDNIGHT, END, 2027, **MOVES)
+    begins = next(step.write_at for step in plan.steps if step.kind == "roll" and step.number == 3)
+    push = plan.present(begins + 6.5, MIDNIGHT)
+    year, before = show.roll_film(3, 2027).grid, show.roll_film(2, 2027).grid
+    assert push.look is None and push.grid == [new[:7] + old[7:] for new, old in zip(year, before)]
+    assert push.grid not in (year, before)
