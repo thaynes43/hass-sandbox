@@ -114,7 +114,8 @@ class Evening:
         found += [(m - 60 * k, "count", 60 * k) for k in range(60, 5, -1)]  # down to 6 minutes: every minute
         found += [(m - s, "count", s) for s in range(300, 60, -30)]  # 5:00 to 1:30
         if self.roll:
-            found.append((max(self.starts_at, m - films.ROLL_S + self.lead_s), "roll", 0))
+            # Twice: the whole last minute hangs on it, and the second push goes on where the first is.
+            found += [(max(self.starts_at, m - s + self.lead_s), "roll", 0) for s in (films.ROLL_S, films.ROLL_AGAIN_S)]
         else:
             found += [(m - s, "count", s) for s in (60, 45, 30, 10)]
         found += [(m, "midnight", 0), (m + 20, "cheers", 0)]
@@ -183,7 +184,7 @@ class Evening:
 
     def _film(self, step: Step) -> films.Film:
         if step.kind == "roll":
-            return films.roll_film(self.midnight, self.year, self.roll_lead_s)
+            return films.roll_film(self.midnight, self.year, self.roll_lead_s).at(step.write_at)
         if self.show and step.kind == "count":
             return films.count_film(step.number, step.write_at, step.until)
         if self.show and step.kind in ("cheers", "afterglow"):
@@ -220,7 +221,8 @@ class Evening:
                                retry_until=self._retry_until(last.kind, last.number, now, following - MIN_GAP_S))
             kind, left = last.kind, last.number
         retry = self._retry_until(kind, left, now, following - MIN_GAP_S)
-        return Push(self._grid(kind, left), now, retry, self._label(kind, left, now) + " (now)")
+        reel = films.sparkles(left, now, following) if self.show and kind == "count" else ()
+        return Push(self._grid(kind, left), now, retry, self._label(kind, left, now) + " (now)", reel=reel)
 
     # ------------------------------------------------------------------
     # What to do now

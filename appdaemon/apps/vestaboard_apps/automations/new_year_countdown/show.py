@@ -139,6 +139,14 @@ def wipe(number: int) -> Grid:
     return _board(["".join(colors[band(row, col) % len(colors)] for col in range(COLS)) for row in range(ROWS)])
 
 
+def sparkles(left_s: int, write_at: float, until: float) -> tuple[Shot, ...]:
+    """Another firework every minute beside the same words, until the next step."""
+    if left_s <= 300:
+        return ()
+    count = max(0, math.ceil((until - 20 - write_at) / 60) - 1)
+    return tuple(Shot(write_at + 60 * n, countdown(left_s, math.ceil(left_s / 60) - n), _SPARKLE) for n in range(1, count + 1))
+
+
 def count_film(left_s: int, write_at: float, until: float) -> Film:
     """A step of the countdown, written at *write_at*. *until* is the write of the next one."""
     if left_s <= 300:
@@ -148,12 +156,8 @@ def count_film(left_s: int, write_at: float, until: float) -> Film:
     if minutes % 5:
         return Film(countdown(left_s), opening)
     number = minutes // 5
-    reel = [Shot(write_at + WIPE_S, countdown(left_s), opening)]
-    minute = 1
-    while write_at + 60 * minute < until - 20:
-        reel.append(Shot(write_at + 60 * minute, countdown(left_s, minutes - minute), _SPARKLE))
-        minute += 1
-    return Film(wipe(number), _OPENINGS[(number + 1) % len(_OPENINGS)], tuple(reel))
+    opens = Shot(write_at + WIPE_S, countdown(left_s), opening)
+    return Film(wipe(number), _OPENINGS[(number + 1) % len(_OPENINGS)], (opens, *sparkles(left_s, write_at, until)))
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +166,8 @@ def count_film(left_s: int, write_at: float, until: float) -> Film:
 
 #: The roll is announced so long before midnight. The words have settled and can be read before the first number.
 ROLL_S = 78
+#: And once more, between two numbers, in case the first push got lost.
+ROLL_AGAIN_S = 61.5
 #: A number keeps its place so long after it has landed. Then its flaps turn to color.
 _STAYS_S = 1
 #: At midnight only a few flaps turn.

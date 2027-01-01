@@ -259,7 +259,8 @@ class NewYearCountdownApp(hass.Hass, VestaboardAutomation):
             count_s = min(REHEARSAL_S[1], max(REHEARSAL_S[0], int(float(seconds))))
         except (TypeError, ValueError):
             count_s = REHEARSAL_S[0]
-        moves = self._moves() | {key: bool(wishes[key]) for key in ("show", "roll") if key in wishes}
+        moves = self._moves() | {key: str(wishes[key]).lower() in ("true", "1", "on", "yes") for key in ("show", "roll")
+                                 if key in wishes}
         try:
             moves["roll_lead_s"] = float(wishes.get("roll_lead_s", moves["roll_lead_s"]))
         except (TypeError, ValueError):

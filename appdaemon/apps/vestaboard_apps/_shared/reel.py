@@ -32,8 +32,9 @@ def clean_look(look: Any) -> Optional[dict[str, Any]]:
         return None
     clean: dict[str, Any] = {"strategy": look["strategy"]}
     for key in ("step_interval_ms", "step_size"):
-        if look.get(key):
-            clean[key] = int(look[key])
+        value = look.get(key)
+        if isinstance(value, (int, float)) and value > 0:
+            clean[key] = int(value)
     return clean
 
 
