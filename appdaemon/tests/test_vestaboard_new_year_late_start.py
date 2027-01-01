@@ -288,21 +288,25 @@ def test_what_moves_goes_on_where_it_is_when_the_settings_come_late(
         pictures = right.grids(at("23:40"), at("23:50"))
         assert len(pictures) > 10 and len({str(grid) for _, grid in pictures}) > 10, "nothing moves, so nothing is tested"
         late = await _evening(LateShow(monkeypatch, str(tmp_path / "late.yaml"), at("23:30")), answers, alone)
+        ready = show.roll_film(show.READY, 2027).grid
         for moment, grid in late.grids(at(answers), MIDNIGHT + 60):
-            assert grid == _shown(right, moment) or grid not in [other for _, other in right.writes], hms(moment)
+            # The line of the last ten may come a little early: better than not at all.
+            in_time = grid in (_shown(right, moment), _shown(right, moment + MIN_GAP_S) if grid == ready else None)
+            assert in_time or grid not in [other for _, other in right.writes], hms(moment)
         assert not [hms(second) for second in range(int(at(answers)) + same_after_s, int(MIDNIGHT) + 60)
                     if _shown(late, second) != _shown(right, second)]
-        assert _shown(late, MIDNIGHT) == show.midnight(2027)
+        assert _shown(late, MIDNIGHT) == show.roll_film(show.SWEEP, 2027).grid, "the year is there at midnight"
+        assert _shown(late, MIDNIGHT + 5) == show.midnight(2027)
 
     asyncio.run(story())
 
 
 def test_a_start_in_the_last_sweep_has_as_much_of_the_year_as_is_due_and_stands_still() -> None:
     plan = Evening(at("23:00"), MIDNIGHT, END, 2027, **MOVES)
-    begins = next(step.write_at for step in plan.steps if step.kind == "roll" and step.number == 3)
-    push = plan.present(begins + 6.5, MIDNIGHT)
-    year, before = show.roll_film(3, 2027).grid, show.roll_film(2, 2027).grid
-    assert push.look is None and push.grid == [new[:7] + old[7:] for new, old in zip(year, before)]
+    begins = next(step.write_at for step in plan.steps if step.kind == "roll" and step.number == show.SWEEP)
+    push = plan.present(begins + 3.2, MIDNIGHT)
+    year, before = show.roll_film(show.SWEEP, 2027).grid, show.roll_film(show.READY, 2027).grid
+    assert push.look is None and push.grid == [new[:7] + old[7:] for new, old in zip(year, before)]  # two columns a second
     assert push.grid not in (year, before)
 
 
