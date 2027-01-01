@@ -12,6 +12,11 @@ distance is ``MIDNIGHT_GAP_S``: the 10 seconds are written 2 seconds early and s
 
 A timer that comes late never pushes a count that is false when it settles: it pushes the present, or nothing when a
 step is near. Midnight is pushed however late; the scene after it then keeps its distance or is left out.
+
+With ``show`` a step brings a film: a transition, and pictures that follow it by themselves (``show.py``). With
+``roll`` one film replaces the last minute's steps: a number every second, and midnight. Midnight is a step of its own
+all the same, and writes the same cells once more. The distances are those between the steps. The pictures of a film
+come faster, because the board takes them on its local API; one that got lost is mended by the next.
 """
 
 from __future__ import annotations
@@ -20,9 +25,10 @@ import bisect
 import math
 import time
 from dataclasses import dataclass, replace
-from typing import Optional
+from typing import Any, Optional
 
-from vestaboard_apps.automations.new_year_countdown import scenes
+from vestaboard_apps._shared.reel import Shot
+from vestaboard_apps.automations.new_year_countdown import scenes, show as films
 
 #: The shortest time between two writes. Vestaboard may drop a second one within 15 seconds.
 MIN_GAP_S = 15
@@ -38,6 +44,8 @@ REPEAT_S = 17
 QUIET_S = 600
 #: The lead may be from 0 to 10 seconds. Longer would push a step before the one ahead of it has settled.
 MAX_LEAD_S = 10
+#: The flaps of a rolling number start so long before it is due.
+ROLL_LEAD_S = 3.0
 
 
 @dataclass(frozen=True)
@@ -46,10 +54,11 @@ class Step:
 
     write_at: float
     moment: float
-    kind: str  # "count", "midnight", "cheers" or "afterglow"
+    kind: str  # "count", "roll", "midnight", "cheers" or "afterglow"
     number: int = 0  # the seconds left of a count, the number of an afterglow
     retry_until: float = 0.0
     must: bool = False  # midnight is never left out
+    until: float = 0.0  # the write of the next step
 
 
 @dataclass(frozen=True)
@@ -61,6 +70,8 @@ class Push:
     retry_until: float
     label: str
     first: bool = False  # pushed when the controller may have nothing of the countdown
+    look: Optional[dict[str, Any]] = None  # the transition to it
+    reel: tuple[Shot, ...] = ()  # the pictures that follow it
 
 
 @dataclass(frozen=True)
@@ -77,11 +88,14 @@ class Evening:
     """One countdown to *midnight*, from *starts_at* until *ends_at*. All times are Unix seconds."""
 
     def __init__(self, starts_at: float, midnight: float, ends_at: float, year: int, lead_s: float = 5,
-                 holds_until: Optional[float] = None) -> None:
+                 holds_until: Optional[float] = None, show: bool = False, roll: bool = False,
+                 roll_lead_s: float = ROLL_LEAD_S) -> None:
         if not starts_at <= midnight < ends_at:
             raise ValueError("starts_at <= midnight < ends_at is needed")
         self.starts_at, self.midnight, self.ends_at, self.year = starts_at, midnight, ends_at, year
         self.lead_s = min(MAX_LEAD_S, max(0.0, float(lead_s)))
+        self.show, self.roll = show, roll
+        self.roll_lead_s = min(MAX_LEAD_S, max(0.0, float(roll_lead_s)))
         #: The board belongs to the countdown until then, and from ``holds_from_all`` to everybody's frames.
         self.holds_until = ends_at if holds_until is None else holds_until
         self.holds_from_all = midnight - QUIET_S
@@ -99,7 +113,11 @@ class Evening:
         found += [(m - 300 * k, "count", 300 * k) for k in range(k, 12, -1)]  # more than an hour: every 5 minutes
         found += [(m - 60 * k, "count", 60 * k) for k in range(60, 5, -1)]  # down to 6 minutes: every minute
         found += [(m - s, "count", s) for s in range(300, 60, -30)]  # 5:00 to 1:30
-        found += [(m - s, "count", s) for s in (60, 45, 30, 10)]
+        if self.roll:
+            # Twice: the whole last minute hangs on it, and the second push goes on where the first is.
+            found += [(max(self.starts_at, m - s + self.lead_s), "roll", 0) for s in (films.ROLL_S, films.ROLL_AGAIN_S)]
+        else:
+            found += [(m - s, "count", s) for s in (60, 45, 30, 10)]
         found += [(m, "midnight", 0), (m + 20, "cheers", 0)]
         found += [(m + 300 * n, "afterglow", n) for n in range(1, 1 + math.ceil((self.ends_at - m) / 300))]
         return [moment for moment in found if self.starts_at <= moment[0] < self.ends_at]
@@ -116,6 +134,8 @@ class Evening:
                 after = writes[-1][0] + self._gap(writes[-1][2], kind)
                 # Midnight is not written after midnight to keep the distance: the step before it moves earlier.
                 write_at = max(write_at, min(moment, after) if kind == "midnight" else after)
+            if kind == "midnight" and self.roll:
+                write_at = moment  # the roll brings midnight by itself, and nothing may cut off its last seconds
             if kind == "count" and number <= 300 and write_at + self.lead_s > moment + ON_TIME_S:
                 continue  # it would settle too late to be true: left out
             writes.append([write_at, moment, kind, number])
@@ -134,8 +154,9 @@ class Evening:
         steps = []
         for index, (write_at, moment, kind, number) in enumerate(writes):
             limit = writes[index + 1][0] - MIN_GAP_S if index + 1 < len(writes) else self.ends_at
+            until = writes[index + 1][0] if index + 1 < len(writes) else self.ends_at
             steps.append(Step(write_at, moment, kind, number, self._retry_until(kind, number, write_at, limit),
-                              must=kind == "midnight"))
+                              must=kind == "midnight", until=until))
         return steps
 
     def _retry_until(self, kind: str, number: int, write_at: float, limit: float) -> float:
@@ -154,12 +175,21 @@ class Evening:
 
     def _grid(self, kind: str, number: int) -> list[list[int]]:
         if kind == "count":
-            return scenes.countdown(number)
+            return films.countdown(number) if self.show else scenes.countdown(number)
         if kind == "midnight":
-            return scenes.midnight(self.year)
+            return films.midnight(self.year) if self.roll else scenes.midnight(self.year)
         if kind == "cheers":
             return scenes.cheers(self.year)
         return scenes.afterglow(number, self.year)
+
+    def _film(self, step: Step) -> films.Film:
+        if step.kind == "roll":
+            return films.roll_film(self.midnight, self.year, self.roll_lead_s).at(step.write_at)
+        if self.show and step.kind == "count":
+            return films.count_film(step.number, step.write_at, step.until)
+        if self.show and step.kind in ("cheers", "afterglow"):
+            return films.party_film(step.number, self.year, step.write_at, step.until)
+        return films.Film(self._grid(step.kind, step.number))
 
     def _label(self, kind: str, number: int, at: float) -> str:
         what = " ".join(scenes.left_lines(number)) if kind == "count" else kind if kind != "afterglow" else f"afterglow {number}"
@@ -167,20 +197,32 @@ class Evening:
 
     def _of(self, step: Step, now: float) -> Push:
         slot = step.write_at if now <= step.write_at + ON_TIME_S else now
-        return Push(self._grid(step.kind, step.number), slot, max(slot, step.retry_until),
-                    self._label(step.kind, step.number, slot))
+        film = self._film(step)
+        if slot > step.write_at:
+            film = film.at(now)  # late: without what is over
+        return Push(film.grid, slot, max(slot, step.retry_until), self._label(step.kind, step.number, slot),
+                    look=film.look, reel=film.reel)
 
     def present(self, now: float, following: float) -> Push:
         """The frame that is true when a push of *now* has settled. *following* is the next push."""
         settles = now + self.lead_s
+        rolls = next((s for s in self.steps if s.kind == "roll"), None)
+        if rolls is not None and rolls.write_at <= now < self.midnight:
+            push = self._of(rolls, now)
+            return replace(push, label=push.label + " (now)")
         if settles < self.midnight:
             left = max(1, round(self.midnight - settles))
             kind = "count"
         else:
             last = max((s for s in self.steps if s.kind != "count" and s.moment <= settles), key=lambda s: s.moment)
+            if self.show and last.kind != "midnight":
+                push = self._of(last, max(now, last.write_at))
+                return replace(push, slot=now, label=push.label + " (now)",
+                               retry_until=self._retry_until(last.kind, last.number, now, following - MIN_GAP_S))
             kind, left = last.kind, last.number
         retry = self._retry_until(kind, left, now, following - MIN_GAP_S)
-        return Push(self._grid(kind, left), now, retry, self._label(kind, left, now) + " (now)")
+        reel = films.sparkles(left, now, following) if self.show and kind == "count" else ()
+        return Push(self._grid(kind, left), now, retry, self._label(kind, left, now) + " (now)", reel=reel)
 
     # ------------------------------------------------------------------
     # What to do now

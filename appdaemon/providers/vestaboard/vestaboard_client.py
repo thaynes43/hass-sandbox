@@ -77,13 +77,17 @@ class VestaboardClient:
     # Public API
     # ------------------------------------------------------------------
 
-    async def write_frame(self, characters: list[list[int]]) -> bool:
+    async def write_frame(self, characters: list[list[int]], look: Optional[dict] = None) -> bool:
         """POST a 6x22 character grid to the board.
 
         Parameters
         ----------
         characters:
             A 6-row x 22-column list of integer character codes.
+        look:
+            A transition of the board: ``strategy`` ("column", "reverse-column", "edges-to-center", "row",
+            "diagonal" or "random"), and if wanted ``step_interval_ms`` and ``step_size``. None = all flaps at once.
+            https://docs.vestaboard.com/docs/local-api/endpoints
 
         Returns
         -------
@@ -96,7 +100,7 @@ class VestaboardClient:
         logger.debug("write_frame POST %s", url)
         try:
             async with self._active_session.post(
-                url, json=characters, headers=self._headers()
+                url, json={"characters": characters, **look} if look else characters, headers=self._headers()
             ) as resp:
                 logger.debug("write_frame -> %d", resp.status)
                 self.last_error = "" if resp.status < 300 else f"HTTP {resp.status}"
