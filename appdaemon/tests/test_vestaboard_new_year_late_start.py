@@ -18,8 +18,11 @@ from test_vestaboard_new_year_countdown import (
     COUNTDOWN, END, MIDNIGHT, Night, _nothing, at, countdown_writes, hms, true_when_settled, words,
 )
 
+from test_vestaboard_new_year_show import MOVES, Show
+
 from providers.vestaboard.character_encoding import text_to_grid
 from vestaboard_apps._shared.config_store import AutomationConfigStore
+from vestaboard_apps.automations.new_year_countdown import show
 from vestaboard_apps.automations.new_year_countdown.evening import MIN_GAP_S
 from vestaboard_apps.vestaboard_configuration.vestaboard_configuration_app import VestaboardConfigurationApp
 
@@ -234,5 +237,50 @@ def test_a_library_that_starts_late_does_not_take_the_board_from_the_countdown(
         by_time = {hms(moment): text for moment, text in house.written()}
         assert by_time["23:59:43"].endswith("10 SECONDS") and by_time["00:00:00"] == by_time["00:00:17"] == "HAPPY NEW YEAR"
         assert path.read_text(encoding="utf-8") == saved
+
+    asyncio.run(story())
+
+
+class LateShow(LateNight, Show):
+    """``LateNight`` with what moves, as in production."""
+
+    def controller_waits(self, alone: bool = False) -> asyncio.Event:
+        answers = super().controller_waits(alone)
+
+        async def nap(seconds: float) -> None:
+            done = asyncio.get_running_loop().create_future()
+            self._timer(self.now + seconds, lambda _: done.done() or done.set_result(None), {})
+            await done
+        self.app._nap = nap
+        return answers
+
+
+@pytest.mark.parametrize("alone", [False, True])
+@pytest.mark.parametrize("answers", ["23:57:20", "23:59:20", "23:59:31", "23:59:44"])
+def test_what_moves_goes_on_where_it_is_when_the_settings_come_late(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Any, answers: str, alone: bool) -> None:
+    """A reel that waited with the controller is not played from its beginning, and midnight is there in time."""
+    async def story() -> None:
+        house = LateShow(monkeypatch, str(tmp_path / "automation-config.yaml"), at("23:50"))
+        house.app._read_board_state = _nothing
+        house.countdown(**MOVES)
+        begins = at(answers) - 100
+        await house.until(begins)
+        files = house.controller_waits(alone)
+        if not alone:
+            house.countdown(**MOVES)
+        await house.until(at(answers))
+        assert not house.grids(begins + 1, END)
+        files.set()
+        await house.until(MIDNIGHT + 5)
+        written = house.grids(at(answers), MIDNIGHT + 5)
+        assert written[0][0] <= at(answers) + 17
+        assert next(moment for moment, grid in written if grid == show.midnight(2027)) <= MIDNIGHT + 0.1
+        numbers = {str(show.rolling(n, 2027, 3.0)): n for n in range(1, 61)}
+        rolled = [(moment, numbers[str(grid)]) for moment, grid in written if str(grid) in numbers]
+        assert len(rolled) >= 10
+        for moment, number in rolled:
+            assert -0.1 <= moment - (MIDNIGHT - number - 3.0) < 1.0, (hms(moment), number)
+        assert house.displayed_source() == COUNTDOWN and len(house.timers_of(COUNTDOWN)) == 1
 
     asyncio.run(story())
