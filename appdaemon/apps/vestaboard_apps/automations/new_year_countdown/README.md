@@ -52,27 +52,30 @@ without a deploy; the change counts from the next step. With both off it is the 
 - Every step has its own firework: 8 large and 3 small shapes in 11 palettes, with the words left, right or in the
   middle for five minutes at a time.
 - At every five-minute mark until five minutes before midnight the whole board turns to color in one of 5 patterns,
-  and 9 seconds later opens on the new time. Both use one of the board's own transitions.
+  and 18 seconds later opens on the new time. Both use one of the board's own transitions.
 - While more than an hour is left, the firework also changes once a minute between those marks. The words stand still.
 - From 5:00 on all flaps turn at once, so that the seconds are true.
 - After midnight a new scene comes every 20 seconds for five minutes, then every minute.
 
-`roll` replaces the steps 60, 45, 30 and 10:
+`roll` replaces the steps of the last 90 seconds by four pictures. Three of them are sweeps:
 
-- 78 seconds before midnight the board says THE LAST MINUTE. The film is pushed again at 61.5 seconds, where it is by
-  then, because the whole minute hangs on it.
-- Then each second one number lands beside the one before, ten in a row: 60 to 51, 50 to 41, and so on. A second after
-  it has landed its flaps turn to color. The colors draw the new year.
-- 10 to 1 stand in a line at the bottom before they are needed. Each second the first of them becomes an exclamation
-  mark, so the first number that is left is the count. That is ten flaps at most: nothing spins beside the number.
-- A flap only turns forward, and a digit needs seconds to come round. So every number has its own place, and its flaps
-  start `roll_lead_s` before it is due. That value has to fit the board; see it in a rehearsal.
-- 0.4 seconds before midnight red and orange turn to gold and the rest goes dark. That is a few flaps. HAPPY NEW YEAR
-  takes the place of the exclamation marks 4 seconds later. The step of
-  midnight writes the same cells again at 00:00:00, in case that picture got lost.
+- The board shows one picture in about 15 seconds. It answers yes to more, and its API then reports the newest one, but
+  the flaps do not follow. 1.39.0 and 1.39.1 sent a picture every second: the log was perfect, and the board stood
+  on 60 and then jumped (seen by the owner on 31 Dec 2026). So no two writes are less than 15 seconds apart any more.
+- But the board turns one picture as slowly as it is told. A sweep is the transition `column` with a step of 1000 ms:
+  22 columns in 22 seconds, without another write.
+- The first picture stands from 84 seconds on: THE LAST MINUTE, and the numbers from 60 down, each upright in its own
+  column. At 64, 42 and 20 seconds a sweep begins. Each second the next column turns: its number becomes color, and
+  two rows lower a number of the next sweep comes up. The first number that is left is the time that is left.
+- The last sweep draws the year in gold. HAPPY NEW YEAR is written at 00:00:00.
+- `roll_lead_s` is the time from a write to the first flap. The numbers are true when it fits the board.
+- A sweep that begins up to 5 seconds late is still a sweep; the count is late by as much. A restart in the last
+  minute shows the numbers of the next sweep and waits for it, or writes nothing when a sweep is less than 15 seconds
+  away. Do not change `roll` in the last 90 seconds.
+- `roll_sweeps: 1` is the way out should the board not take one sweep after the other: 90 and 60 seconds as before,
+  then the numbers from 21 down and the last sweep alone.
 
-The pictures travel with the frame as a reel, and the controller plays them (see "Reels" in the controller's README).
-They come faster than the 15 seconds between steps. Vestaboard documents no limit for its local API.
+The API tells only what the board was sent, not where its flaps are. How it looks can only be seen on the board.
 
 ### The board belongs to the event
 
@@ -91,11 +94,11 @@ A frame with `holds_until` holds the board until that time, whatever comes:
 
 ### Rehearsal
 
-`vb_auto_generate` with `generate_kwargs: {"rehearsal_s": 75}` plays the last stretch once with a midnight that many
+`vb_auto_generate` with `generate_kwargs: {"rehearsal_s": 105}` plays the last stretch once with a midnight that many
 seconds from now (clamped to 60–300 s): the last minute with the fuse, both midnight scenes for a minute, then the true
 countdown again (before `starts_at`: a free board). It runs only while the automation is on, so that nothing of a
-switched-off countdown holds the board. `show`, `roll` and `roll_lead_s` in the same request are tried in that
-rehearsal only. With `roll` use 78 or more seconds, or the first numbers are missing. A second request while one runs is ignored. From 23:30 a rehearsal is refused.
+switched-off countdown holds the board. `show`, `roll`, `roll_lead_s` and `roll_sweeps` in the same request are tried in
+that rehearsal only. With `roll` use 105 or more seconds, or the first picture is missing. A second request while one runs is ignored. From 23:30 a rehearsal is refused.
 Switching off ends it. Any other preview request shows the countdown of now (or a 30-second preview frame when it is
 off or before `starts_at`). AppDaemon calls the request handler on its main thread; it hands the request to a worker
 thread with a 0-second timer, so all looks run on worker threads.
@@ -141,8 +144,9 @@ Preview for it, and its board status calls what the board shows "Other source", 
 | `midnight` | Yes | — | `YYYY-MM-DD HH:MM:SS`. The moment counted down to; its year is the year shown |
 | `ends_at` | Yes | — | `YYYY-MM-DD HH:MM:SS`. The hold ends and the app does nothing more |
 | `show` | No | `false` | Changing fireworks, transitions and scenes |
-| `roll` | No | `false` | The last minute rolls over the board, a number every second |
-| `roll_lead_s` | No | `3` | Seconds the flaps of a rolling number start before it is due (0 to 10) |
+| `roll` | No | `false` | The last minute is swept off the board, a number every second |
+| `roll_lead_s` | No | `2.5` | Seconds from a write until the board begins to turn (0 to 10) |
+| `roll_sweeps` | No | `3` | Sweeps in the last minute: 3, or 1 for the last 20 seconds only |
 | `lead_s` | No | `5` | Seconds a step is written before it is true (0 to 10) |
 
 ### UI-editable config (stored in controller's `automation_config_path`)
@@ -151,7 +155,7 @@ Preview for it, and its board status calls what the board shows "Other source", 
 |-----|------|---------|-------------|
 | `enabled` | bool | `true` | Off gives the board back at once and stops the timer |
 | `show` | bool | from YAML | Changing fireworks and transitions |
-| `roll` | bool | from YAML | Rolling last minute |
+| `roll` | bool | from YAML | Last minute second by second |
 
 ### YAML example
 
@@ -166,7 +170,7 @@ new_year_countdown:
   lead_s: 5
   show: true
   roll: true
-  roll_lead_s: 3
+  roll_lead_s: 2.5
 ```
 
 For another year, change the three dates. The words and pictures need no change.

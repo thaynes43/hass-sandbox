@@ -14,9 +14,8 @@ A timer that comes late never pushes a count that is false when it settles: it p
 step is near. Midnight is pushed however late; the scene after it then keeps its distance or is left out.
 
 With ``show`` a step brings a film: a transition, and pictures that follow it by themselves (``show.py``). With
-``roll`` one film replaces the last minute's steps: a number every second, and midnight. Midnight is a step of its own
-all the same, and writes the same cells once more. The distances are those between the steps. The pictures of a film
-come faster, because the board takes them on its local API; one that got lost is mended by the next.
+``roll`` sweeps replace the last minute's steps: the board turns each by itself, one column a second until midnight. Every two pictures are ``MIN_GAP_S`` apart, in a film too: sent faster, the real board
+answered yes to each and showed one in 15 seconds (31 Dec 2026).
 """
 
 from __future__ import annotations
@@ -37,6 +36,8 @@ MIDNIGHT_GAP_S = MIN_GAP_S + 2
 #: A push this late still stands for its step: it was planned ``lead_s`` ahead, so it still settles close to its moment.
 #: On the live system a timer came up to 0.4 seconds late (30 of them measured, 31 Dec 2026).
 ON_TIME_S = 2
+#: A sweep may begin so much later. The count is late then, but it goes on. The next write is still far enough.
+SWEEP_LATE_S = 5
 #: After a first push (a start, a controller that started anew, a switch on) the frame is pushed once more so much
 #: later. When the board took a second write in the same second it may have dropped the first.
 REPEAT_S = 17
@@ -44,8 +45,8 @@ REPEAT_S = 17
 QUIET_S = 600
 #: The lead may be from 0 to 10 seconds. Longer would push a step before the one ahead of it has settled.
 MAX_LEAD_S = 10
-#: The flaps of a rolling number start so long before it is due.
-ROLL_LEAD_S = 3.0
+#: The board begins to turn so long after a write. The pictures of the last minute are written so much earlier.
+ROLL_LEAD_S = 2.5
 
 
 @dataclass(frozen=True)
@@ -89,13 +90,14 @@ class Evening:
 
     def __init__(self, starts_at: float, midnight: float, ends_at: float, year: int, lead_s: float = 5,
                  holds_until: Optional[float] = None, show: bool = False, roll: bool = False,
-                 roll_lead_s: float = ROLL_LEAD_S) -> None:
+                 roll_lead_s: float = ROLL_LEAD_S, roll_sweeps: int = 3) -> None:
         if not starts_at <= midnight < ends_at:
             raise ValueError("starts_at <= midnight < ends_at is needed")
         self.starts_at, self.midnight, self.ends_at, self.year = starts_at, midnight, ends_at, year
         self.lead_s = min(MAX_LEAD_S, max(0.0, float(lead_s)))
         self.show, self.roll = show, roll
         self.roll_lead_s = min(MAX_LEAD_S, max(0.0, float(roll_lead_s)))
+        self.roll_sweeps = 1 if int(roll_sweeps) == 1 else 3
         #: The board belongs to the countdown until then, and from ``holds_from_all`` to everybody's frames.
         self.holds_until = ends_at if holds_until is None else holds_until
         self.holds_from_all = midnight - QUIET_S
@@ -112,12 +114,13 @@ class Evening:
         k = math.floor((m - self.starts_at) / 300)
         found += [(m - 300 * k, "count", 300 * k) for k in range(k, 12, -1)]  # more than an hour: every 5 minutes
         found += [(m - 60 * k, "count", 60 * k) for k in range(60, 5, -1)]  # down to 6 minutes: every minute
-        found += [(m - s, "count", s) for s in range(300, 60, -30)]  # 5:00 to 1:30
+        seconds = [*range(300, 60, -30), 60, 45, 30, 10]
         if self.roll:
-            # Twice: the whole last minute hangs on it, and the second push goes on where the first is.
-            found += [(max(self.starts_at, m - s + self.lead_s), "roll", 0) for s in (films.ROLL_S, films.ROLL_AGAIN_S)]
-        else:
-            found += [(m - s, "count", s) for s in (60, 45, 30, 10)]
+            rolls = films.ROLLS[self.roll_sweeps]
+            seconds = [s for s in seconds if s >= rolls[0][0] + MIN_GAP_S]
+        found += [(m - s, "count", s) for s in seconds]
+        if self.roll:
+            found += [(m - left - self.roll_lead_s + self.lead_s, "roll", part) for left, part in rolls]
         found += [(m, "midnight", 0), (m + 20, "cheers", 0)]
         found += [(m + 300 * n, "afterglow", n) for n in range(1, 1 + math.ceil((self.ends_at - m) / 300))]
         return [moment for moment in found if self.starts_at <= moment[0] < self.ends_at]
@@ -135,7 +138,7 @@ class Evening:
                 # Midnight is not written after midnight to keep the distance: the step before it moves earlier.
                 write_at = max(write_at, min(moment, after) if kind == "midnight" else after)
             if kind == "midnight" and self.roll:
-                write_at = moment  # the roll brings midnight by itself, and nothing may cut off its last seconds
+                write_at = moment  # the sweep has drawn the year by then, and nothing may cut off its last seconds
             if kind == "count" and number <= 300 and write_at + self.lead_s > moment + ON_TIME_S:
                 continue  # it would settle too late to be true: left out
             writes.append([write_at, moment, kind, number])
@@ -162,6 +165,8 @@ class Evening:
     def _retry_until(self, kind: str, number: int, write_at: float, limit: float) -> float:
         """Until when it may still be pushed or written: while it settles true and the next push stays far enough.
         *limit* is the time from which the next push would be too near."""
+        if self._sweeps(kind, number):
+            return write_at + SWEEP_LATE_S
         if kind != "count":
             return max(write_at, limit)  # a scene is true until the next
         if number > 300:  # minutes are counted up: 22:59 left is still 23 minutes
@@ -169,6 +174,10 @@ class Evening:
         else:
             true_until = self.midnight - number + ON_TIME_S
         return max(write_at, min(limit, true_until - self.lead_s))
+
+    def _sweeps(self, kind: str, number: int) -> bool:
+        """A picture of the last minute that the board turns to slowly: all but the first."""
+        return kind == "roll" and number != films.ROLLS[self.roll_sweeps][0][1]
 
     def _on_time_until(self, step: Step) -> float:
         return max(step.write_at + ON_TIME_S, step.retry_until)
@@ -184,9 +193,7 @@ class Evening:
 
     def _film(self, step: Step) -> films.Film:
         if step.kind == "roll":
-            return films.roll_film(self.midnight, self.year, self.roll_lead_s).at(step.write_at)
-        if self.roll and step.kind == "midnight":
-            return films.midnight_film(self.midnight, self.year)
+            return films.roll_film(step.number, self.year, self.roll_sweeps)
         if self.show and step.kind == "count":
             return films.count_film(step.number, step.write_at, step.until)
         if self.show and step.kind in ("cheers", "afterglow"):
@@ -194,24 +201,25 @@ class Evening:
         return films.Film(self._grid(step.kind, step.number))
 
     def _label(self, kind: str, number: int, at: float) -> str:
-        what = " ".join(scenes.left_lines(number)) if kind == "count" else kind if kind != "afterglow" else f"afterglow {number}"
+        what = " ".join(scenes.left_lines(number)) if kind == "count" else kind if kind in ("midnight", "cheers") else f"{kind} {number}"
         return f"{clock(at)} {what}"
 
     def _of(self, step: Step, now: float) -> Push:
         slot = step.write_at if now <= step.write_at + ON_TIME_S else now
         film = self._film(step)
         if slot > step.write_at:
-            film = film.at(now)  # late: without what is over
+            film = film.at(now + MIN_GAP_S)  # late: without what is over or comes too soon
         return Push(film.grid, slot, max(slot, step.retry_until), self._label(step.kind, step.number, slot),
                     look=film.look, reel=film.reel)
 
     def present(self, now: float, following: float) -> Push:
         """The frame that is true when a push of *now* has settled. *following* is the next push."""
         settles = now + self.lead_s
-        rolls = next((s for s in self.steps if s.kind == "roll"), None)
-        if rolls is not None and rolls.write_at <= now < self.midnight:
-            push = self._of(rolls, now)
-            return replace(push, label=push.label + " (now)")
+        rolls = [s for s in self.steps if s.kind == "roll" and s.write_at <= now < self.midnight]
+        if rolls:
+            part = rolls[-1].number
+            film = films.roll_film(part, self.year, self.roll_sweeps, now - rolls[-1].write_at)
+            return Push(film.grid, now, now, self._label("roll", part, now) + " (now)", look=film.look)
         if settles < self.midnight:
             left = max(1, round(self.midnight - settles))
             kind = "count"
@@ -268,11 +276,11 @@ class Evening:
             push: Optional[Push] = self._of(due, now)
         else:
             # Late or a start: the present, which is true when it settles. A start pushes it at once and leaves out
-            # what is near, except midnight; a late timer only when no step is near, because the board is the
+            # what is near, except midnight and a sweep; a late timer only when no step is near, because the board is the
             # countdown's already.
             soon = [s for s in ahead if s.write_at < now + MIN_GAP_S]
             push = None
-            if not any(s.must for s in soon) and (last is None or not soon):
+            if not any(s.must or self._sweeps(s.kind, s.number) for s in soon) and (last is None or not soon):
                 push = self.present(now, next((s.write_at for s in ahead if s.write_at >= now + MIN_GAP_S),
                                               self.ends_at))
         if push is not None and last is not None and (push.grid == last.grid or max(push.slot, now) < last.slot + MIN_GAP_S):
