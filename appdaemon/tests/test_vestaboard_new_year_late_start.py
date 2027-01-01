@@ -278,11 +278,14 @@ def _shown(house: LateShow, moment: float) -> Any:
 
 @pytest.mark.parametrize("alone", [False, True])
 @pytest.mark.parametrize("answers, same_after_s", [
-    ("23:39:00", 60), ("23:40:25", 60), ("23:57:20", 40), ("23:58:50", 40), ("23:59:20", 40), ("23:59:31", 40),
+    ("23:39:00", 60), ("23:40:25", 60), ("23:57:20", 40), ("23:58:50", 40), ("23:59:03", 40), ("23:59:20", 40), ("23:59:31", 40),
     ("23:59:44", 40)])
 def test_what_moves_goes_on_where_it_is_when_the_settings_come_late(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Any, answers: str, same_after_s: int, alone: bool) -> None:
-    """No picture of the evening comes before or after its time, and soon the board is as on an undisturbed evening."""
+    """No picture of the evening comes before or after its time, and soon the board is as on an undisturbed evening.
+
+    Known and left out: settings that come in the last 12 seconds, when the sweep is over or late. Then the year is
+    whole only some seconds after midnight, as after any start at that moment."""
     async def story() -> None:
         right = await _evening(LateShow(monkeypatch, str(tmp_path / "right.yaml"), at("23:30")))
         pictures = right.grids(at("23:40"), at("23:50"))
