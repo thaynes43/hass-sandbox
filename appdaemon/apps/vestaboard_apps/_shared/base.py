@@ -10,6 +10,8 @@ from abc import abstractmethod
 from contextvars import ContextVar
 from typing import Any, Optional
 
+from vestaboard_apps._shared.reel import Shot, pack
+
 #: How the frame that somebody asked for is pushed. Each request has its own, so a scheduled
 #: frame that is made in the meantime keeps its own time on the board.
 _PUSH_OVERRIDES: ContextVar[Optional[dict[str, Any]]] = ContextVar("push_overrides", default=None)
@@ -320,6 +322,8 @@ class VestaboardAutomation:
         holds_until: Optional[float] = None,
         holds_from_all: Optional[float] = None,
         retry_until: Optional[float] = None,
+        look: Optional[dict[str, Any]] = None,
+        reel: Optional[list[Shot]] = None,
     ) -> None:
         """Push a frame to the controller's queue via event.
 
@@ -341,6 +345,8 @@ class VestaboardAutomation:
             holds_from_all: Unix time from which a person's frame waits too.
             retry_until: Unix time after which a failed write of it is not
                 tried again, because it would no longer be true.
+            look: The board's transition to this grid (None = all at once).
+            reel: The pictures that follow, which the controller plays.
         """
         # Apply preview overrides if set by _handle_generate_request.
         # Preview overrides intentionally do not affect template/refresh fields —
@@ -374,6 +380,10 @@ class VestaboardAutomation:
         for key, value in (("holds_until", holds_until), ("holds_from_all", holds_from_all), ("retry_until", retry_until)):
             if value is not None:
                 payload[key] = value
+        if look:
+            payload["look"] = look
+        if reel:
+            payload["reel"] = pack(grid, reel)
 
         self.fire_event(
             "vestaboard_controller_command",

@@ -30,7 +30,7 @@ from providers.secrets import resolve_arg_secret
 from providers.vestaboard.character_encoding import blank_grid, decode_grid
 from providers.vestaboard.vestaboard_client import VestaboardClient
 
-from vestaboard_apps._shared.frame_queue import FrameQueue
+from vestaboard_apps._shared.frame_queue import BoardFrame, FrameQueue
 from vestaboard_apps._shared.live_frame import fill_template
 from vestaboard_apps._shared.template_resolver import find_template_readings, has_template
 
@@ -59,6 +59,10 @@ class VestaboardControllerApp(hass.Hass):
     SENSOR_ENTITY = "sensor.vestaboard_controller_status"
     RELAY_SCRIPT_ID = "vestaboard_controller_relay"
     CLEARED = "clear_board"
+    #: A picture of a reel gets so long to reach the board, then the next one has its turn.
+    REEL_WRITE_S = 4
+    #: Between two pictures it is looked so often whether the frame is still on the board.
+    REEL_NAP_S = 10
     COMMAND_EVENT = "vestaboard_controller_command"
 
     #: Commands that change what is saved, or who is there, and put nothing on the board.
@@ -132,6 +136,7 @@ class VestaboardControllerApp(hass.Hass):
         self._was_sleeping: bool = False
         self._last_tick: Optional[float] = None
         self._board_lock = asyncio.Lock()
+        self._playing: Optional[str] = None  # the frame whose reel is played
         self._writers = 0  # with those that wait: the lock itself looks free while it goes from one to the next
         self._told: tuple = ()  # what the sensor last said about the writes
 
@@ -571,6 +576,7 @@ class VestaboardControllerApp(hass.Hass):
             await self._write_in_turn(characters, source, waited)
         finally:
             self._writers -= 1
+        self._start_reel()
         # Not with every try, only when something else is so.
         if self._writes() != self._told:
             self._publish_status()
@@ -583,6 +589,7 @@ class VestaboardControllerApp(hass.Hass):
                 return
             displayed = self._queue._displayed
             if displayed:
+                displayed.advance(time.time())  # it may have waited while its reel went on
                 characters, source = displayed.characters, displayed.source
             elif source != self.CLEARED:
                 return
@@ -594,7 +601,11 @@ class VestaboardControllerApp(hass.Hass):
                 async with VestaboardClient(
                     ip=self._vb_ip, api_key=self._vb_api_key
                 ) as client:
-                    ok = await client.write_frame(characters)
+                    if displayed and (displayed.look or displayed.reel):
+                        # The next picture may be a second away: one that hangs must not hold it up for long.
+                        ok = await asyncio.wait_for(client.write_frame(characters, displayed.look), self.REEL_WRITE_S)
+                    else:
+                        ok = await client.write_frame(characters)
                     reason = client.last_error
             except Exception as exc:
                 ok, reason = False, repr(exc)
@@ -612,6 +623,38 @@ class VestaboardControllerApp(hass.Hass):
                     ". What should hang there is tried again until it does.",
                     level="WARNING" if first else "DEBUG",
                 )
+
+    # ------------------------------------------------------------------
+    # Reels
+    # ------------------------------------------------------------------
+
+    def _start_reel(self) -> None:
+        """Play what follows the displayed frame, unless it is played already."""
+        displayed = self._queue._displayed
+        if displayed is not None and displayed.reel and self._playing != displayed.frame_id:
+            self._playing = displayed.frame_id
+            self.create_task(self._play(displayed))
+
+    async def _play(self, frame: BoardFrame) -> None:
+        """Write each picture of the frame's reel at its time, as long as the frame is on the board. A picture that is
+        late is left out for the one that is due now, and one that the board did not take is not waited for."""
+        try:
+            while frame.reel and self._queue._displayed is frame and self._playing == frame.frame_id:
+                wait = frame.reel[0].at - time.time()
+                if wait > 0:
+                    await self._nap(min(wait, self.REEL_NAP_S))
+                elif frame.advance(time.time()):
+                    await self._write_to_board(frame.characters, source=frame.source)
+                    if not frame.reel or frame.reel[0].at - time.time() > self.REEL_WRITE_S:
+                        self._publish_status()  # not every second: the cards show it when it stays for a while
+        except Exception as exc:
+            self.log(f"The reel of {frame.source!r} stopped: {exc!r}", level="WARNING")
+        finally:
+            if self._playing == frame.frame_id:
+                self._playing = None
+
+    async def _nap(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
 
     def _suppressed(self, source: str) -> bool:
         """Whether the board sleeps. Waking up writes the displayed frame, and clears a board that was cleared."""
