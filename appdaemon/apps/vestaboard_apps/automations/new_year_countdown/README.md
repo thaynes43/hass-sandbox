@@ -62,10 +62,13 @@ without a deploy; the change counts from the next step. With both off it is the 
 - 78 seconds before midnight the board says THE LAST MINUTE. The film is pushed again at 61.5 seconds, where it is by
   then, because the whole minute hangs on it.
 - Then each second one number lands beside the one before, ten in a row: 60 to 51, 50 to 41, and so on. A second after
-  it has landed its flaps turn to color. The colors draw the new year. 10 to 1 stay in a line at the bottom.
+  it has landed its flaps turn to color. The colors draw the new year.
+- 10 to 1 stand in a line at the bottom before they are needed. Each second the first of them becomes an exclamation
+  mark, so the first number that is left is the count. That is ten flaps at most: nothing spins beside the number.
 - A flap only turns forward, and a digit needs seconds to come round. So every number has its own place, and its flaps
   start `roll_lead_s` before it is due. That value has to fit the board; see it in a rehearsal.
-- 0.4 seconds before midnight red and orange turn to gold and the rest goes dark. That is a few flaps. The step of
+- 0.4 seconds before midnight red and orange turn to gold and the rest goes dark. That is a few flaps. HAPPY NEW YEAR
+  takes the place of the exclamation marks 4 seconds later. The step of
   midnight writes the same cells again at 00:00:00, in case that picture got lost.
 
 The pictures travel with the frame as a reel, and the controller plays them (see "Reels" in the controller's README).
