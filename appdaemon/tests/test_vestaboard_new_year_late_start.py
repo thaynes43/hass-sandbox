@@ -255,33 +255,35 @@ class LateShow(LateNight, Show):
         return answers
 
 
-@pytest.mark.parametrize("alone", [False, True])
-@pytest.mark.parametrize("answers", ["23:57:20", "23:59:20", "23:59:31", "23:59:44"])
-def test_what_moves_goes_on_where_it_is_when_the_settings_come_late(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Any, answers: str, alone: bool) -> None:
-    """A reel that waited with the controller is not played from its beginning, and midnight is there in time."""
-    async def story() -> None:
-        house = LateShow(monkeypatch, str(tmp_path / "automation-config.yaml"), at("23:50"))
-        house.app._read_board_state = _nothing
-        house.countdown(**MOVES)
-        begins = at(answers) - 100
-        await house.until(begins)
+async def _what_it_shows(house: LateShow, answers: str = "", alone: bool = False) -> Callable[[float], Any]:
+    """What the board shows at a moment of the evening. With *answers* the controller waited 100 seconds until then."""
+    house.app._read_board_state = _nothing
+    house.countdown(**MOVES)
+    if answers:
+        await house.until(at(answers) - 100)
         files = house.controller_waits(alone)
         if not alone:
             house.countdown(**MOVES)
         await house.until(at(answers))
-        assert not house.grids(begins + 1, END)
+        assert not house.grids(at(answers) - 99, END)
         files.set()
-        await house.until(MIDNIGHT + 5)
-        written = house.grids(at(answers), MIDNIGHT + 5)
-        assert written[0][0] <= at(answers) + 17
-        assert next(moment for moment, grid in written if grid == show.midnight(2027, wish=False)) <= MIDNIGHT + 0.1
-        assert written[-1][1] == show.midnight(2027)
-        roll = show.roll_film(MIDNIGHT, 2027, 3.0).reel
-        rolled = [(moment, grid) for moment, grid in written if roll[0].at < moment < MIDNIGHT]
-        assert len(rolled) >= 10
-        for moment, grid in rolled:
-            assert grid == [shot.grid for shot in roll if shot.at <= moment + 0.1][-1], hms(moment)
-        assert house.displayed_source() == COUNTDOWN and len(house.timers_of(COUNTDOWN)) == 1
+    await house.until(MIDNIGHT + 60)
+    assert house.displayed_source() == COUNTDOWN and len(house.timers_of(COUNTDOWN)) == 1
+    return lambda moment: [grid for written, grid in house.writes if written <= moment + 0.1][-1]
+
+
+@pytest.mark.parametrize("alone", [False, True])
+@pytest.mark.parametrize("answers, same_after_s", [
+    ("23:39:00", 60), ("23:40:20", 60), ("23:57:20", 40), ("23:58:50", 40), ("23:59:20", 40), ("23:59:31", 40), ("23:59:44", 40)])
+def test_what_moves_goes_on_where_it_is_when_the_settings_come_late(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Any, answers: str, same_after_s: int, alone: bool) -> None:
+    """Soon the board shows second by second what it shows on an evening that nothing disturbed."""
+    async def story() -> None:
+        undisturbed = await _what_it_shows(LateShow(monkeypatch, str(tmp_path / "undisturbed.yaml"), at("23:30")))
+        late = await _what_it_shows(LateShow(monkeypatch, str(tmp_path / "late.yaml"), at("23:30")), answers, alone)
+        other = [hms(second) for second in range(int(at(answers)) + same_after_s, int(MIDNIGHT) + 60)
+                 if late(second) != undisturbed(second)]
+        assert not other
+        assert late(MIDNIGHT) == undisturbed(MIDNIGHT) == show.midnight(2027)
 
     asyncio.run(story())
